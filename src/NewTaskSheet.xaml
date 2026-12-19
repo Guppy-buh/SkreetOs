@@ -1,0 +1,156 @@
+<UserControl x:Class="SkreetOs.NewTaskSheet"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False">
+    <!-- New task, after Kairos IDE's sheet: a dimmed window with a card near the top. You write the prompt; the title and
+         priority can be left to a helper model. "Launch an agent now" starts a pane on it, now or at a set time.
+         Ctrl+Enter submits and closes at once (MainWindow.Tasks.cs queues the launch; the task rail shows its progress).
+         Esc, Cancel or a click outside closes and keeps what was typed as a draft for next time (NewTaskDrafts.cs). -->
+    <Grid>
+        <Border Background="#000000" Opacity="0.45" MouseLeftButtonDown="Scrim_MouseDown"/>
+
+        <Grid Width="620" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,56,0,24">
+            <!-- The shadow sits on its own layer, so the card's text isn't rendered through the effect. -->
+            <Border Background="{StaticResource Card}" CornerRadius="{DynamicResource RadiusCard}">
+                <Border.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="32" ShadowDepth="8" Direction="270" Opacity="0.5"/>
+                </Border.Effect>
+            </Border>
+            <Border Background="{StaticResource Card}" BorderBrush="{StaticResource FloatLine}" BorderThickness="1"
+                    CornerRadius="{DynamicResource RadiusCard}" PreviewKeyDown="Card_PreviewKeyDown">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="20,16,20,10">
+                        <TextBlock x:Name="Heading" Text="New task" FontSize="17" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="SubHeading" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0" TextWrapping="Wrap"
+                                   Text="Describe the work. Leave the title empty and a helper model names it."/>
+                    </StackPanel>
+
+                    <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="20,10">
+                        <DockPanel>
+                            <Button x:Name="SubmitBtn" DockPanel.Dock="Right" Content="Create task" Padding="16,5" Margin="8,0,0,0"
+                                    Click="Submit_Click" Style="{DynamicResource AccentButtonStyle}"/>
+                            <Button DockPanel.Dock="Right" Content="Cancel" Padding="14,5" Click="Cancel_Click"/>
+                            <TextBlock x:Name="Problem" Foreground="{StaticResource Danger}" FontSize="12" VerticalAlignment="Center"
+                                       TextWrapping="Wrap" Visibility="Collapsed"/>
+                            <TextBlock x:Name="KeysHint" Text="Ctrl+Enter to create · Esc to close" FontSize="11"
+                                       Foreground="{StaticResource Faint}" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Border>
+
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="620">
+                        <StackPanel Margin="20,0,20,14">
+                            <!-- prompt -->
+                            <Grid>
+                                <TextBox x:Name="PromptBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="110" MaxHeight="260"
+                                         VerticalScrollBarVisibility="Auto" FontSize="13" TextChanged="PromptBox_TextChanged"
+                                         AutomationProperties.Name="Task prompt"/>
+                                <TextBlock x:Name="PromptHint" IsHitTestVisible="False" Foreground="{StaticResource Faint}" Margin="12,7,12,0"
+                                           TextWrapping="Wrap" FontSize="13"
+                                           Text="What should be done? Naming a task key (like ABC-012) adds this to that task."/>
+                            </Grid>
+                            <Border x:Name="RouteNote" Visibility="Collapsed" Margin="0,8,0,0" Padding="10,6"
+                                    Background="{StaticResource AccentSoft}" CornerRadius="{DynamicResource RadiusSm}">
+                                <CheckBox x:Name="RouteCheck" IsChecked="True" Checked="Route_Changed" Unchecked="Route_Changed">
+                                    <TextBlock x:Name="RouteText" TextWrapping="Wrap" FontSize="12"/>
+                                </CheckBox>
+                            </Border>
+
+                            <!-- project and title -->
+                            <Grid x:Name="DetailsRow" Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="14"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="Project folder" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="Browse…" Padding="10,4" Margin="6,0,0,0" Click="Browse_Click"/>
+                                        <TextBox x:Name="FolderBox" AutomationProperties.Name="Project folder"/>
+                                    </DockPanel>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Title" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                    <Grid>
+                                        <TextBox x:Name="TitleBox" TextChanged="TitleBox_TextChanged" AutomationProperties.Name="Task title"/>
+                                        <TextBlock x:Name="TitleHint" IsHitTestVisible="False" Foreground="{StaticResource Faint}" Margin="12,6,0,0"
+                                                   Text="Named for you from the prompt"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- priority -->
+                            <StackPanel x:Name="PriorityRow" Margin="0,12,0,0">
+                                <TextBlock Text="Priority" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                <WrapPanel x:Name="PriorityChips"/>
+                            </StackPanel>
+
+                            <!-- agent -->
+                            <Border Height="1" Background="{StaticResource Line}" Margin="0,14,0,10"/>
+                            <CheckBox x:Name="LaunchCheck" Content="Launch an agent now" IsChecked="True"
+                                      Checked="Launch_Changed" Unchecked="Launch_Changed"/>
+                            <StackPanel x:Name="LaunchPanel" Margin="0,8,0,0">
+                                <WrapPanel x:Name="ProviderChips"/>
+                                <CheckBox x:Name="WorktreeCheck" Margin="0,8,0,0"
+                                          ToolTip="The agent works on its own branch in a separate folder, so your checkout isn't touched. Check and merge its changes on the Review page.">
+                                    <TextBlock x:Name="WorktreeText" Text="Work in its own git worktree (review and merge it after)" TextWrapping="Wrap"/>
+                                </CheckBox>
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,10,0">
+                                        <TextBlock Text="Start" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                        <ComboBox x:Name="WhenBox" Width="110" SelectionChanged="When_Changed" AutomationProperties.Name="Start">
+                                            <ComboBoxItem Content="Now" IsSelected="True"/>
+                                            <ComboBoxItem Content="Later"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel x:Name="LaterDate" Grid.Column="1" Margin="0,0,10,0" Visibility="Collapsed">
+                                        <TextBlock Text="Day" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                        <DatePicker x:Name="DateBox" Width="150" AutomationProperties.Name="Start day"/>
+                                    </StackPanel>
+                                    <StackPanel x:Name="LaterTime" Grid.Column="2" Margin="0,0,10,0" Visibility="Collapsed">
+                                        <TextBlock Text="Time" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                        <TextBox x:Name="TimeBox" Width="90" AutomationProperties.Name="Start time" ToolTip="24-hour time, like 14:30"/>
+                                    </StackPanel>
+                                    <StackPanel x:Name="RepeatPanel" Grid.Column="3" Visibility="Collapsed">
+                                        <TextBlock Text="Repeat" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                        <ComboBox x:Name="RepeatBox" Width="130" HorizontalAlignment="Left" AutomationProperties.Name="Repeat"/>
+                                    </StackPanel>
+                                </Grid>
+                                <Expander x:Name="Advanced" Header="Advanced" Margin="0,10,0,0" Foreground="{StaticResource Muted}">
+                                    <Grid Margin="0,8,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="10"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="10"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="Model" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                            <ComboBox x:Name="ModelBox" IsEditable="True" AutomationProperties.Name="Model"
+                                                      ToolTip="Pick one, or type a model name. Empty = the CLI's default."/>
+                                        </StackPanel>
+                                        <StackPanel x:Name="EffortPanel" Grid.Column="2">
+                                            <TextBlock Text="Effort" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                            <ComboBox x:Name="EffortBox" AutomationProperties.Name="Effort"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4">
+                                            <TextBlock Text="Permissions" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                            <ComboBox x:Name="PermissionBox" AutomationProperties.Name="Permissions"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Expander>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

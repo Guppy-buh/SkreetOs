@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../src/SkreetOs.csproj" />
+    <!-- Built alongside so ApprovalTests can run the real SkreetOs.Hook.exe from the test's folder. -->
+    <ProjectReference Include="../hook/SkreetOs.Hook.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <Target Name="CopyApprovalHook" AfterTargets="Build">
+    <Copy SourceFiles="../hook/bin/$(Configuration)/$(TargetFramework)/SkreetOs.Hook.dll" DestinationFolder="$(TargetDir)" />
+  </Target>
+</Project>

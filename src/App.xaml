@@ -1,0 +1,363 @@
+<Application x:Class="SkreetOs.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <ResourceDictionary xmlns:local="clr-namespace:SkreetOs">
+            <!-- WPF's built-in Fluent theme: gives every control (buttons, tables, dropdowns, scrollbars, tabs) its styling.
+                 Themes.Apply swaps this for Fluent.Light.xaml in light mode. -->
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Shared brushes stay live even when controls hold a StaticResource reference. -->
+            <SolidColorBrush x:Key="Page" Color="{Binding Palette.Page, Source={x:Static local:Themes.Current}}"/>        <!-- window background -->
+            <SolidColorBrush x:Key="Sidebar" Color="{Binding Palette.Sidebar, Source={x:Static local:Themes.Current}}"/>     <!-- side columns -->
+            <SolidColorBrush x:Key="Sunken" Color="{Binding Palette.Sunken, Source={x:Static local:Themes.Current}}"/>      <!-- recessed areas, status bar -->
+            <SolidColorBrush x:Key="Card" Color="{Binding Palette.Card, Source={x:Static local:Themes.Current}}"/>        <!-- surface -->
+            <SolidColorBrush x:Key="Bubble" Color="{Binding Palette.Bubble, Source={x:Static local:Themes.Current}}"/>      <!-- surface 2: rows, inputs, bubbles -->
+            <SolidColorBrush x:Key="Hover" Color="{Binding Palette.Hover, Source={x:Static local:Themes.Current}}"/>       <!-- surface under the pointer -->
+            <SolidColorBrush x:Key="UserBubble" Color="{Binding Palette.UserBubble, Source={x:Static local:Themes.Current}}"/>  <!-- your messages, selected rows: accent over surface -->
+            <SolidColorBrush x:Key="Line" Color="{Binding Palette.Line, Source={x:Static local:Themes.Current}}"/>      <!-- border: white at 9% (black-alpha in light mode) -->
+            <SolidColorBrush x:Key="LineStrong" Color="{Binding Palette.LineStrong, Source={x:Static local:Themes.Current}}"/><!-- strong border -->
+            <SolidColorBrush x:Key="Text" Color="{Binding Palette.Text, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="Muted" Color="{Binding Palette.Muted, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="Faint" Color="{Binding Palette.Faint, Source={x:Static local:Themes.Current}}"/>       <!-- ages, metadata -->
+            <SolidColorBrush x:Key="Accent" Color="{Binding Palette.Accent, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="AccentText" Color="{Binding Palette.AccentText, Source={x:Static local:Themes.Current}}"/>  <!-- accent used as text or a thin mark -->
+            <SolidColorBrush x:Key="AccentSoft" Color="{Binding Palette.AccentSoft, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="Good" Color="{Binding Palette.Good, Source={x:Static local:Themes.Current}}"/>        <!-- success -->
+            <SolidColorBrush x:Key="Warning" Color="{Binding Palette.Warning, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="WarningSoft" Color="{Binding Palette.WarningSoft, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="Danger" Color="{Binding Palette.Danger, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="DangerSoft" Color="{Binding Palette.DangerSoft, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="OnAccent" Color="{Binding Palette.OnAccent, Source={x:Static local:Themes.Current}}"/>    <!-- text on an Accent fill -->
+            <SolidColorBrush x:Key="RowAlt" Color="{Binding Palette.RowAlt, Source={x:Static local:Themes.Current}}"/>      <!-- alternating table rows -->
+            <SolidColorBrush x:Key="Overlay" Color="{Binding Palette.Overlay, Source={x:Static local:Themes.Current}}"/>     <!-- popups floating over content: near-opaque even in Liquid Glass -->
+            <SolidColorBrush x:Key="PageSolid" Color="{Binding Palette.PageSolid, Source={x:Static local:Themes.Current}}"/>   <!-- drawers covering the page: near-opaque even in Liquid Glass -->
+            <SolidColorBrush x:Key="CardSolid" Color="{Binding Palette.CardSolid, Source={x:Static local:Themes.Current}}"/>   <!-- Card flattened to an opaque colour -->
+            <SolidColorBrush x:Key="Raised" Color="{Binding Palette.Raised, Source={x:Static local:Themes.Current}}"/>      <!-- selected segment: Page, or brighter frosted glass -->
+
+            <!-- Agent status tones (see StatusTone.cs): accent working, orange needs you, green ready for review,
+                 grey idle (seen), red error, faint stale. Each has a soft fill for pill backgrounds. Settings → Appearance
+                 → Accent style recolours them (Vibrant, Pastel, Muted, No color). -->
+            <SolidColorBrush x:Key="ToneWorking" Color="{Binding Palette.Working, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="ToneWorkingSoft" Color="{Binding Palette.WorkingSoft, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="ToneNeedsYou" Color="{Binding Palette.NeedsYou, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="ToneNeedsYouSoft" Color="{Binding Palette.NeedsYouSoft, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="ToneReview" Color="{Binding Palette.Review, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="ToneReviewSoft" Color="{Binding Palette.ReviewSoft, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="ToneIdle" Color="{Binding Palette.Muted, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="ToneIdleSoft" Color="{Binding Palette.IdleSoft, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="ToneError" Color="{Binding Palette.Error, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="ToneErrorSoft" Color="{Binding Palette.ErrorSoft, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="ToneStale" Color="{Binding Palette.Faint, Source={x:Static local:Themes.Current}}"/>
+            <SolidColorBrush x:Key="ToneStaleSoft" Color="#00000000"/>
+
+            <!-- Corner radii: small controls, panels, cards, pills. Themes.Apply replaces RadiusSm/Radius/RadiusCard to follow
+                 Appearance → Corner scale, so XAML reads them with DynamicResource. -->
+            <CornerRadius x:Key="RadiusSm">6</CornerRadius>
+            <CornerRadius x:Key="Radius">10</CornerRadius>
+            <CornerRadius x:Key="RadiusCard">16</CornerRadius>
+            <!-- Labels, status tags and chips are rounded rectangles (radius 4), never pills or circles. Do not raise this. -->
+            <CornerRadius x:Key="RadiusPill">4</CornerRadius>
+
+            <!-- Table row height. Appearance → Density switches it between comfortable (31) and compact (25) by replacing this
+                 resource (Themes.Apply), so the grid styles read it with DynamicResource. -->
+            <sys:Double x:Key="GridRowHeight" xmlns:sys="clr-namespace:System;assembly=System.Runtime">31</sys:Double>
+
+            <!-- Edges of cards, panels, panes and sidebars (SurfaceLine), and of popups, sheets and drawers (FloatLine).
+                 Exactly Line / LineStrong in every theme but Liquid Glass, where they become a specular rim: bright along
+                 the top, faint down the sides, catching light again at the bottom (ThemePalette.RimTop…). -->
+            <LinearGradientBrush x:Key="SurfaceLine" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="{Binding Palette.RimTop, Source={x:Static local:Themes.Current}}" Offset="0"/>
+                <GradientStop Color="{Binding Palette.RimMid, Source={x:Static local:Themes.Current}}" Offset="0.4"/>
+                <GradientStop Color="{Binding Palette.RimBottom, Source={x:Static local:Themes.Current}}" Offset="1"/>
+            </LinearGradientBrush>
+            <LinearGradientBrush x:Key="FloatLine" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="{Binding Palette.FloatRimTop, Source={x:Static local:Themes.Current}}" Offset="0"/>
+                <GradientStop Color="{Binding Palette.FloatRimMid, Source={x:Static local:Themes.Current}}" Offset="0.4"/>
+                <GradientStop Color="{Binding Palette.FloatRimBottom, Source={x:Static local:Themes.Current}}" Offset="1"/>
+            </LinearGradientBrush>
+
+            <!-- Liquid Glass polish, replaced by Themes.Apply (read with DynamicResource): a soft sheen down from the top
+                 of glass surfaces (transparent in other themes), the shadow colour for floating glass, and FloatShadow,
+                 the diffuse shadow under floating glass (only defined while glass is on, so other themes get no effect). -->
+            <LinearGradientBrush x:Key="GlassHighlight" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#00FFFFFF" Offset="0"/>
+                <GradientStop Color="#00FFFFFF" Offset="1"/>
+            </LinearGradientBrush>
+            <Color x:Key="GlassShadow">#66000000</Color>
+
+            <BooleanToVisibilityConverter x:Key="BoolVis"/>
+            <local:ToneBrushConverter x:Key="ToneBrush"/>
+            <local:ToneBrushConverter x:Key="ToneSoftBrush" Soft="True"/>
+
+            <!-- A status pill: soft tone fill, tone-coloured text. Its DataContext supplies Tone (AgentTone) and PillText. -->
+            <DataTemplate x:Key="TonePill">
+                <Border CornerRadius="{StaticResource RadiusPill}" Padding="8,2,8,3" VerticalAlignment="Center"
+                        Background="{Binding Tone, Converter={StaticResource ToneSoftBrush}}">
+                    <TextBlock Text="{Binding PillText}" FontSize="11" Foreground="{Binding Tone, Converter={StaticResource ToneBrush}}"
+                               TextTrimming="CharacterEllipsis"/>
+                </Border>
+            </DataTemplate>
+
+            <!-- Overview surfaces and compact session tables -->
+            <Style x:Key="OverviewPanel" TargetType="Border">
+                <Setter Property="Background" Value="{StaticResource Card}"/>
+                <Setter Property="CornerRadius" Value="{DynamicResource RadiusCard}"/>
+                <Setter Property="BorderBrush" Value="{StaticResource SurfaceLine}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+            </Style>
+            <Style x:Key="OverviewCell" TargetType="TextBlock">
+                <Setter Property="Margin" Value="4,0"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+            </Style>
+            <Style x:Key="OverviewHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                <Setter Property="SeparatorVisibility" Value="Collapsed"/>
+                <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+                <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                <Setter Property="Padding" Value="4,5"/>
+                <Setter Property="FontSize" Value="12"/>
+            </Style>
+            <Style x:Key="OverviewGrid" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
+                <Setter Property="AutoGenerateColumns" Value="False"/>
+                <Setter Property="IsReadOnly" Value="True"/>
+                <Setter Property="HeadersVisibility" Value="Column"/>
+                <Setter Property="GridLinesVisibility" Value="None"/>
+                <Setter Property="AlternatingRowBackground" Value="{StaticResource RowAlt}"/>
+                <Setter Property="BorderThickness" Value="0"/>
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="RowBackground" Value="Transparent"/>
+                <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                <Setter Property="RowHeight" Value="{DynamicResource GridRowHeight}"/>
+                <Setter Property="SelectionMode" Value="Single"/>
+                <Setter Property="CanUserResizeRows" Value="False"/>
+            </Style>
+            <Style x:Key="PaneTitle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="14"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+            </Style>
+            <!-- Keep the share scales aligned while leaving room for long names. -->
+            <DataTemplate x:Key="ShareRow">
+                <StackPanel Margin="0,0,0,9" ToolTip="{Binding Tip}" Background="Transparent">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Width="48" TextAlignment="Right"
+                                   Text="{Binding ShareText}" FontWeight="SemiBold"/>
+                        <Grid DockPanel.Dock="Right" Width="88" Height="4" VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="{Binding ShareStar}"/>
+                                <ColumnDefinition Width="{Binding RestStar}"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.ColumnSpan="2" CornerRadius="2" Background="{StaticResource Line}"/>
+                            <Border CornerRadius="2" Background="{StaticResource Accent}"/>
+                        </Grid>
+                        <TextBlock Text="{Binding Name}" Margin="0,0,10,0" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                    <TextBlock Text="{Binding Detail}" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
+                </StackPanel>
+            </DataTemplate>
+
+            <Style TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
+                <Setter Property="AutoGenerateColumns" Value="False"/>
+                <Setter Property="IsReadOnly" Value="True"/>
+                <Setter Property="HeadersVisibility" Value="Column"/>
+                <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+                <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource Line}"/>
+                <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+                <Setter Property="Background" Value="{StaticResource Card}"/>
+                <Setter Property="RowBackground" Value="{StaticResource Card}"/>
+                <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                <Setter Property="RowHeight" Value="{DynamicResource GridRowHeight}"/>
+                <Setter Property="SelectionMode" Value="Single"/>
+                <Setter Property="CanUserResizeRows" Value="False"/>
+            </Style>
+            <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+                <Setter Property="BorderThickness" Value="0"/>
+                <Style.Triggers>
+                    <Trigger Property="IsSelected" Value="True">
+                        <Setter Property="Background" Value="{StaticResource UserBubble}"/>
+                        <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+
+            <!-- Message bubbles, shared by the transcript drawer and the chat panes. -->
+            <Style x:Key="PlainItem" TargetType="ListBoxItem">
+                <Setter Property="Focusable" Value="False"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <DataTemplate x:Key="MessageTemplate">
+                <Border x:Name="Bubble" Margin="4,2" Padding="8,5" CornerRadius="6" Background="{StaticResource Bubble}">
+                    <StackPanel>
+                        <TextBlock Text="{Binding Header}" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,4"/>
+                        <local:MarkdownView
+                                IsReadOnly="True" IsDocumentEnabled="True" IsUndoEnabled="False"
+                                VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
+                                BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text}"
+                                Padding="0" FontSize="14" FontFamily="Segoe UI"
+                                Visibility="{Binding HasText, Converter={StaticResource BoolVis}}"/>
+                        <TextBox Text="{Binding ToolsText, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent"
+                                 FontFamily="Consolas" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0"
+                                 Visibility="{Binding HasTools, Converter={StaticResource BoolVis}}"/>
+                    </StackPanel>
+                </Border>
+                <DataTemplate.Triggers>
+                    <DataTrigger Binding="{Binding IsUser}" Value="True">
+                        <Setter TargetName="Bubble" Property="Background" Value="{StaticResource UserBubble}"/>
+                    </DataTrigger>
+                </DataTemplate.Triggers>
+            </DataTemplate>
+            <!-- Chat panes: text only. Tool calls ("› Edit: …") are left out because the pane's activity banner shows them;
+                 a message holding only tool calls is collapsed altogether. -->
+            <DataTemplate x:Key="ChatMessageTemplate">
+                <Border x:Name="Bubble" Margin="4,2" Padding="8,5" CornerRadius="6" Background="{StaticResource Bubble}">
+                    <StackPanel>
+                        <TextBlock Text="{Binding Header}" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,4"/>
+                        <local:MarkdownView
+                                IsReadOnly="True" IsDocumentEnabled="True" IsUndoEnabled="False"
+                                VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
+                                BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text}"
+                                Padding="0" FontSize="14" FontFamily="Segoe UI"/>
+                    </StackPanel>
+                </Border>
+                <DataTemplate.Triggers>
+                    <DataTrigger Binding="{Binding IsUser}" Value="True">
+                        <Setter TargetName="Bubble" Property="Background" Value="{StaticResource UserBubble}"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding HasText}" Value="False">
+                        <Setter TargetName="Bubble" Property="Visibility" Value="Collapsed"/>
+                    </DataTrigger>
+                </DataTemplate.Triggers>
+            </DataTemplate>
+            <Style x:Key="SectionTitle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="15"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="Margin" Value="0,12,0,6"/>
+            </Style>
+
+            <!-- Label / value row used in the Overview tool cards. -->
+            <DataTemplate x:Key="DetailRow">
+                <Grid Margin="0,0,0,3">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="120"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding Label}" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,1,12,0"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" ToolTip="{Binding Value}"/>
+                </Grid>
+            </DataTemplate>
+
+            <!-- Small caption above a group of controls. -->
+            <Style x:Key="Caption" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="11"/>
+                <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                <Setter Property="Margin" Value="0,0,0,8"/>
+            </Style>
+
+            <!-- A flat card. -->
+            <Style x:Key="Panel" TargetType="Border">
+                <Setter Property="Background" Value="{StaticResource Card}"/>
+                <Setter Property="BorderBrush" Value="{StaticResource SurfaceLine}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="10"/>
+                <Setter Property="Padding" Value="12"/>
+            </Style>
+
+            <!-- Borderless text button for quiet actions (Copy, Clear, ✕). -->
+            <Style x:Key="Quiet" TargetType="Button">
+                <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Padding" Value="8,3"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="B" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="B" Property="Background" Value="{StaticResource Hover}"/>
+                                    <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.4"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- Tabs: plain text with a thin accent underline under the selected one. -->
+            <Style TargetType="TabControl">
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="BorderThickness" Value="0"/>
+                <Setter Property="Padding" Value="0"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="TabControl">
+                            <DockPanel>
+                                <TabPanel DockPanel.Dock="Top" IsItemsHost="True" Margin="0,0,0,6"/>
+                                <ContentPresenter ContentSource="SelectedContent"/>
+                            </DockPanel>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style TargetType="TabItem">
+                <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                <Setter Property="FontSize" Value="13"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="TabItem">
+                            <Grid Background="Transparent" Margin="0,0,20,0">
+                                <ContentPresenter ContentSource="Header" Margin="0,2,0,6"/>
+                                <Border x:Name="Bar" Height="2" CornerRadius="1" VerticalAlignment="Bottom" Background="{StaticResource Accent}"
+                                        RenderTransformOrigin="0,0.5" Opacity="0">
+                                    <Border.RenderTransform><ScaleTransform x:Name="BarScale" ScaleX="0"/></Border.RenderTransform>
+                                </Border>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                                </Trigger>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                                    <Trigger.EnterActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="BarScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.22">
+                                                    <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                                </DoubleAnimation>
+                                                <DoubleAnimation Storyboard.TargetName="Bar" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12"/>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </Trigger.EnterActions>
+                                    <Trigger.ExitActions>
+                                        <BeginStoryboard>
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="BarScale" Storyboard.TargetProperty="ScaleX" To="0" Duration="0:0:0.12"/>
+                                                <DoubleAnimation Storyboard.TargetName="Bar" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </Trigger.ExitActions>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

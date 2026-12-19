@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>SkreetOs</AssemblyName>
+    <RootNamespace>SkreetOs</RootNamespace>
+    <Product>SkreetOs</Product>
+    <AssemblyTitle>SkreetOs</AssemblyTitle>
+    <ApplicationIcon>SkreetOs.ico</ApplicationIcon>
+    <Description>SkreetOs</Description>
+    <Version>1.0.0</Version>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- WPF's ThemeMode (Fluent dark theme) is marked experimental. -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+
+  <!-- build.ps1 passes the published hook's SHA-256: SkreetOs only runs a hook copy with this hash (HookGuard.cs). -->
+  <ItemGroup Condition="'$(HookSha256)' != ''">
+    <AssemblyMetadata Include="HookSha256" Value="$(HookSha256)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Discovery" />
+    <PackageReference Include="Markdig" Version="1.6.0" />
+    <None Update="Markdig.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

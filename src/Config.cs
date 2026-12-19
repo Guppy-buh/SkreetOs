@@ -1,0 +1,257 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using Microsoft.Win32;
+
+namespace SkreetOs
+{
+    public class SourceConfig
+    {
+        public bool Enabled { get; set; }
+        public string Path { get; set; } = "";
+    }
+
+    public class PaneState
+    {
+        public string AgentName { get; set; }
+        public string Tool { get; set; }
+        public string SessionId { get; set; }
+        public string Folder { get; set; }
+        public string Permission { get; set; }
+        public string Model { get; set; }   // null = the CLI's own default
+        public string Effort { get; set; }  // null = the CLI's own default
+        public List<string> ExtraDirs { get; set; }  // more folders the agent may use (--add-dir)
+        public string Name { get; set; }    // your own name for the pane (Rename); null = named after its model
+        public long? TaskId { get; set; }   // the task queue item this pane's agent works on (Store.Tasks.cs); null = none
+        public long? AgentId { get; set; }  // that agent's row in the history database
+        public double? Scale { get; set; }  // the pane's Ctrl+wheel size (ChatPane.Scale.cs); null = 100%
+    }
+
+    // What "New task" last used for one framework, so the next launch starts from it.
+    public class LaunchPrefs
+    {
+        public string Model { get; set; }
+        public string Effort { get; set; }
+        public string Permission { get; set; }
+    }
+
+    public class TaskSettings
+    {
+        public string Provider { get; set; } = "claude";    // the framework "New task" launches with
+        public string Folder { get; set; }                  // the project folder it last used
+        public bool LaunchNow { get; set; } = true;
+        public bool Worktree { get; set; }                  // "Work in its own git worktree" (Git.cs) for new tasks
+        public bool RailPinned { get; set; }                // the task queue stays out instead of hiding (MainWindow.TitleBar.cs)
+        public Dictionary<string, LaunchPrefs> Launch { get; set; } = new();
+        public LaunchPrefs For(string provider)
+        {
+            if (!Launch.TryGetValue(provider ?? "", out var p)) { p = new LaunchPrefs(); Launch[provider ?? ""] = p; }
+            return p;
+        }
+    }
+
+    // Task worktree cleanup (WorktreeArchive.cs, the Review page): every worktree is archived before it's removed.
+    public class WorktreeSettings
+    {
+        public bool AutoClean { get; set; } = true;   // archive and remove the worktrees of resolved and cancelled tasks
+        public int ArchiveRetentionDays { get; set; } = WorktreeArchive.DefaultRetentionDays;   // 0 = keep archives forever
+    }
+
+    // The orchestrator chat (MainWindow.Orchestrator.cs).
+    public class OrchestratorSettings
+    {
+        public string Provider { get; set; } = "auto";   // auto, claude, codex or gemini
+        public bool Watch { get; set; }                  // react to agents finishing, asking or failing (costs a few model turns an hour)
+    }
+
+    // The terminal drawer under the chat panes (MainWindow.Terminals.cs).
+    public class TerminalSettings
+    {
+        public bool Open { get; set; }                       // the drawer is showing
+        public double Height { get; set; } = 280;            // its height in pixels
+        public string Shell { get; set; }                    // command line new terminals start; null = Shells.Default()
+        public double FontSize { get; set; } = 13;
+        public List<string> Folders { get; set; } = new();   // the open terminals' folders, reopened next launch
+    }
+
+    public class AlertSettings
+    {
+        public bool Desktop { get; set; } = true;        // Windows notifications when the dashboard isn't in front
+        public bool Sound { get; set; } = true;
+        public bool ChatsElsewhere { get; set; } = true; // chats in terminals, IDEs and the desktop apps
+        public bool NewChats { get; set; } = true;
+        public bool Subagents { get; set; } = true;
+        public bool Waiting { get; set; } = true;        // a chat stopped mid-turn (likely waiting for permission)
+    }
+
+    public class HelperSettings
+    {
+        public bool LiveStatus { get; set; } = true;     // a one-phrase status for each prompt, in the pane's header
+        public string Provider { get; set; } = "auto";   // auto, claude, codex or gemini (HelperModels.Choices)
+    }
+
+    // Settings → Appearance (Themes.cs). Strings so config.json stays readable; Normalized() fixes anything invalid.
+    public class AppearanceSettings
+    {
+        public const string DefaultCustomBase = "#121214";
+        public string Mode { get; set; } = "Dark";               // System, Light or Dark (AppearanceMode)
+        public string Background { get; set; } = "neutral";      // a Themes.Backgrounds id
+        public string Highlight { get; set; } = "purple";        // a Themes.Highlights id
+        public string AccentStyle { get; set; } = "Vibrant";     // status tone colours: Muted, Pastel, NoColor or Vibrant
+        public double GlassOpacity { get; set; } = 0.55;         // Liquid Glass surface opacity, 0.2–1.0
+        public bool ReduceTransparency { get; set; }             // Liquid Glass falls back to opaque Neutral
+        public string CustomBase { get; set; } = DefaultCustomBase;  // the Custom background's base colour
+        public double CornerScale { get; set; } = 1.0;           // 0.5–1.5, scales RadiusSm / Radius / RadiusCard
+        public string Density { get; set; } = "Comfortable";     // Comfortable or Compact (table row height)
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public AppearanceMode ModeValue => Enum.TryParse<AppearanceMode>(Mode ?? "", true, out var m) ? m : AppearanceMode.Dark;
+        [System.Text.Json.Serialization.JsonIgnore]
+        public SkreetOs.AccentStyle AccentStyleValue =>
+            Enum.TryParse<SkreetOs.AccentStyle>(AccentStyle ?? "", true, out var a) ? a : SkreetOs.AccentStyle.Vibrant;
+
+        public AppearanceSettings Clone() => (AppearanceSettings)MemberwiseClone();
+
+        // A copy with every field valid: known ids, clamped numbers, a parseable custom colour.
+        public AppearanceSettings Normalized()
+        {
+            var n = Clone();
+            n.Mode = ModeValue.ToString();
+            n.AccentStyle = AccentStyleValue.ToString();
+            n.Background = (Background ?? "").Trim().ToLowerInvariant();
+            if (!System.Linq.Enumerable.Any(Themes.BackgroundList, b => b.Id == n.Background)) n.Background = "neutral";
+            n.Highlight = (Highlight ?? "").Trim().ToLowerInvariant();
+            if (!System.Linq.Enumerable.Any(Themes.HighlightList, h => h.Id == n.Highlight)) n.Highlight = "purple";
+            n.GlassOpacity = double.IsFinite(GlassOpacity) ? Math.Clamp(GlassOpacity, 0.2, 1.0) : 0.55;
+            n.CornerScale = double.IsFinite(CornerScale) ? Math.Clamp(CornerScale, 0.5, 1.5) : 1.0;
+            n.CustomBase = Themes.TryParse(CustomBase, out var c) ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : DefaultCustomBase;
+            n.Density = string.Equals(Density, "Compact", StringComparison.OrdinalIgnoreCase) ? "Compact" : "Comfortable";
+            return n;
+        }
+    }
+
+    public class AppConfig
+    {
+        public string Theme { get; set; } = "SkreetOs";
+        public AlertSettings Alerts { get; set; } = new AlertSettings();
+        public bool StartWithWindows { get; set; } = true;
+        public bool CompactRows { get; set; }   // tables use compact rows (25px) instead of comfortable (31px)
+        public string OverviewChartMetric { get; set; } = "sessions";   // Overview activity chart: sessions, messages or tokens
+        public bool FirstRunDone { get; set; }
+        public string EccScriptPath { get; set; } = "";
+        public string ChatFolder { get; set; } = "";        public Dictionary<string, SourceConfig> Sources { get; set; } = new Dictionary<string, SourceConfig>();
+        public List<PaneState> Panes { get; set; } = new List<PaneState>();   // chat panes open when the app last closed
+        public List<string> RecentClaudeAgents { get; set; } = new();
+        public List<string> RecentAgents { get; set; } = new();
+        public Dictionary<string, string[]> AgentStarters { get; set; } = new();
+        public List<AgentAutomation> AgentAutomations { get; set; } = new();
+        public int MaxAgents { get; set; } = AgentLimit.Auto;   // most chat panes open at once; 0 = Auto (AgentLimit.cs)
+        public string PaneLayout { get; set; } = "auto";   // Chat tab layout: auto, single, row, grid, columns, main (MainWindow.Panes.cs)
+        // Chats you've opened: "source|id" -> the session's Updated ticks at the time. A newer update makes it unread
+        // ("ready for review") again. Entries older than 30 days are dropped on save.
+        public Dictionary<string, long> Viewed { get; set; } = new Dictionary<string, long>();
+        // Context engine (Settings → Context, ContextStore.cs): suggest facts from your own prompts (you approve each one),
+        // and add your saved facts to every chat a pane starts.
+        public bool ContextSuggest { get; set; } = true;
+        public bool ContextInject { get; set; } = true;
+        // Helper models (HelperModels.cs): small no-tool calls for chores such as a live status phrase per prompt.
+        public HelperSettings Helpers { get; set; } = new HelperSettings();
+        // Task queue (MainWindow.Tasks.cs, NewTaskSheet.xaml): the rail, and what "New task" launches with.
+        public TaskSettings Tasks { get; set; } = new TaskSettings();
+        // Task worktrees: auto-clean and how long their archives are kept (WorktreeArchive.cs).
+        public WorktreeSettings Worktrees { get; set; } = new WorktreeSettings();
+        // Built-in terminals (Terminal/, MainWindow.Terminals.cs).
+        public TerminalSettings Terminal { get; set; } = new TerminalSettings();
+        // The orchestrator chat (Orchestrator.cs, MainWindow.Orchestrator.cs).
+        public OrchestratorSettings Orchestrator { get; set; } = new OrchestratorSettings();
+        // Appearance (Themes.cs): mode, background, highlight, glass, corners, density. Null in older files: Load fills it.
+        public AppearanceSettings Appearance { get; set; }
+
+        public static readonly string Dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".skreetos");
+        public static readonly string FilePath = System.IO.Path.Combine(Dir, "config.json");
+        static readonly JsonSerializerOptions Opts = new JsonSerializerOptions { WriteIndented = true };
+
+        public SourceConfig For(string id)
+        {
+            if (!Sources.TryGetValue(id, out var c)) { c = new SourceConfig(); Sources[id] = c; }
+            return c;
+        }
+
+        internal static void ImportPreviousSettings()
+        {
+            if (File.Exists(FilePath)) return;
+            var previous = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".agent-dashboard", "config.json");
+            if (!File.Exists(previous)) return;
+            Directory.CreateDirectory(Dir);
+            File.Copy(previous, FilePath);
+        }
+
+        public static AppConfig Load()
+        {
+            string text = null;
+            try { if (File.Exists(FilePath)) text = File.ReadAllText(FilePath); } catch { }
+            if (text == null) return WithDefaults(new AppConfig());
+            try { return WithDefaults(JsonSerializer.Deserialize<AppConfig>(text) ?? new AppConfig()); }
+            catch { }
+            // Unreadable: keep a copy (config.json.bak), then try again without Appearance, so one bad appearance value
+            // (hand-edited, or from a newer build) costs only the appearance and not every other setting.
+            try { File.Copy(FilePath, FilePath + ".bak", true); } catch { }
+            try
+            {
+                if (System.Text.Json.Nodes.JsonNode.Parse(text) is System.Text.Json.Nodes.JsonObject o && o.Remove("Appearance"))
+                    return WithDefaults(o.Deserialize<AppConfig>() ?? new AppConfig());
+            }
+            catch { /* corrupt file: start fresh */ }
+            return WithDefaults(new AppConfig());
+        }
+
+        // Older config files have no Appearance yet: start from the defaults, keeping the old compact-rows choice.
+        static AppConfig WithDefaults(AppConfig c)
+        {
+            c.Appearance ??= new AppearanceSettings { Density = c.CompactRows ? "Compact" : "Comfortable" };
+            c.MaxAgents = AgentLimit.Normalize(c.MaxAgents);
+            c.Worktrees ??= new WorktreeSettings();
+            if (c.Worktrees.ArchiveRetentionDays < 0) c.Worktrees.ArchiveRetentionDays = WorktreeArchive.DefaultRetentionDays;
+            return c;
+        }
+
+        public void Save()
+        {
+            if (Viewed != null)
+            {
+                var cutoff = DateTime.UtcNow.AddDays(-30).Ticks;
+                foreach (var key in new List<string>(Viewed.Keys))
+                    if (Viewed[key] < cutoff) Viewed.Remove(key);
+            }
+            Directory.CreateDirectory(Dir);
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(this, Opts));
+            File.Move(tmp, FilePath, true);
+        }
+    }
+
+    public static class Autostart
+    {
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string Name = "SkreetOs";
+
+        public static void Apply(bool on)
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey, true) ?? Registry.CurrentUser.CreateSubKey(RunKey);
+            if (on) key.SetValue(Name, "\"" + Environment.ProcessPath + "\" --maximized");
+            else if (key.GetValue(Name) != null) key.DeleteValue(Name);
+            var previous = Path.Combine(AppContext.BaseDirectory, "AgentDashboard.exe");
+            if (key.GetValue("AgentDashboard") is string command &&
+                command.Equals("\"" + previous + "\" --minimized", StringComparison.OrdinalIgnoreCase))
+                key.DeleteValue("AgentDashboard", false);
+        }
+
+        public static bool IsOn()
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey, false);
+            return key?.GetValue(Name) is string s && s.Contains(Environment.ProcessPath ?? "\u0000", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+}

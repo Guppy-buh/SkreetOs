@@ -1,0 +1,195 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace SkreetOs
+{
+    public enum LaunchState { Queued, MakingWorktree, Launching, Failed, Done }
+
+    // One New task submission working its way through the queue. Steps that already succeeded (Filed, WorktreeReady)
+    // are remembered, so Retry picks up where it failed instead of filing the task twice.
+    public sealed class LaunchJob
+    {
+        public long Id { get; init; }
+        public NewTaskRequest Request { get; init; }
+        public NewTaskDraft Draft { get; init; }        // what the sheet held, to restore on failure; null = not from the sheet
+        public LaunchState State { get; internal set; } = LaunchState.Queued;
+        public string Error { get; internal set; }
+        public DateTime FinishedUtc { get; internal set; }
+
+        // Filled in by the steps as they go.
+        public long? TaskId { get; set; }
+        public string TaskKey { get; set; }
+        public string Repo { get; set; }
+        public (string Path, string Branch, string BaseBranch, string BaseCommit)? Worktree { get; set; }   // made, maybe not yet saved
+        public bool Scheduled { get; set; }
+        public bool Filed { get; internal set; }
+        public bool WorktreeReady { get; internal set; }
+        public bool Launched { get; internal set; }
+
+        public string Label => (TaskKey != null ? TaskKey + " · " : "") + Util.OneLine(Request.Title ?? Request.Prompt ?? "New task", 70);
+
+        internal TaskCompletionSource<bool> Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Completes with true once the job is Done, false when it fails (a retry gets a fresh one).
+        public Task<bool> Completion => Finished.Task;
+    }
+
+    // What the queue does for each job. File runs until it succeeds once; NeedsWorktree/MakeWorktree until a worktree
+    // exists; Launch once. Each throws to fail the job with its message.
+    public sealed class LaunchSteps
+    {
+        public Func<LaunchJob, Task> File { get; init; } = _ => Task.CompletedTask;
+        public Func<LaunchJob, bool> NeedsWorktree { get; init; } = _ => false;
+        public Func<LaunchJob, Task> MakeWorktree { get; init; } = _ => Task.CompletedTask;
+        public Func<LaunchJob, Task> Launch { get; init; } = _ => Task.CompletedTask;
+    }
+
+    // New task submissions, run one at a time in the order they came in, so two worktrees are never made at once
+    // (git worktree add and branch naming would race). The sheet closes as soon as a job is queued; the task rail
+    // shows each job's state (MainWindow.Tasks.cs). Done jobs are pruned after a while; failed ones stay for Retry.
+    public sealed class TaskLaunchQueue
+    {
+        readonly LaunchSteps steps;
+        readonly object gate = new();
+        readonly List<LaunchJob> jobs = new();
+        long nextId = 1;
+        bool pumping;
+
+        public TaskLaunchQueue(LaunchSteps steps) => this.steps = steps;
+
+        // Raised on whatever thread ran the step (the UI thread in the app: the steps await on it).
+        public event Action Changed;
+        public event Action<LaunchJob> Succeeded;
+        public event Action<LaunchJob> Failed;
+
+        public IReadOnlyList<LaunchJob> Jobs { get { lock (gate) return jobs.ToList(); } }
+        public bool Busy { get { lock (gate) return pumping; } }
+
+        public LaunchJob Enqueue(NewTaskRequest request, NewTaskDraft draft = null)
+        {
+            LaunchJob job;
+            lock (gate)
+            {
+                job = new LaunchJob { Id = nextId++, Request = request, Draft = draft };
+                // Resubmitting an edited failed job replaces its row.
+                if (draft?.JobId is long old) jobs.RemoveAll(j => j.Id == old && j.State == LaunchState.Failed);
+                jobs.Add(job);
+            }
+            Raise();
+            Pump();
+            return job;
+        }
+
+        public bool Retry(long id)
+        {
+            lock (gate)
+            {
+                var job = jobs.FirstOrDefault(j => j.Id == id);
+                if (job == null || job.State != LaunchState.Failed) return false;
+                job.State = LaunchState.Queued;
+                job.Error = null;
+                job.Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                // back of the line, behind anything submitted meanwhile
+                jobs.Remove(job);
+                jobs.Add(job);
+            }
+            Raise();
+            Pump();
+            return true;
+        }
+
+        // Removes a finished (Done or Failed) job's row. A queued or running one can't be dismissed.
+        public bool Dismiss(long id)
+        {
+            bool removed;
+            lock (gate) removed = jobs.RemoveAll(j => j.Id == id && (j.State == LaunchState.Done || j.State == LaunchState.Failed)) > 0;
+            if (removed) Raise();
+            return removed;
+        }
+
+        // Drops Done rows older than maxAge.
+        public bool Prune(TimeSpan maxAge, DateTime nowUtc)
+        {
+            bool removed;
+            lock (gate) removed = jobs.RemoveAll(j => j.State == LaunchState.Done && nowUtc - j.FinishedUtc > maxAge) > 0;
+            if (removed) Raise();
+            return removed;
+        }
+
+        async void Pump()
+        {
+            lock (gate)
+            {
+                if (pumping) return;
+                pumping = true;
+            }
+            try
+            {
+                // Never runs inside the caller: the sheet has closed (and handed focus back) before any step starts.
+                await Task.Yield();
+                while (true)
+                {
+                    LaunchJob job;
+                    lock (gate)
+                    {
+                        job = jobs.FirstOrDefault(j => j.State == LaunchState.Queued);
+                        if (job == null) { pumping = false; return; }
+                    }
+                    await Run(job);
+                }
+            }
+            catch
+            {
+                lock (gate) pumping = false;   // Run catches everything; this only guards the loop itself
+            }
+        }
+
+        async Task Run(LaunchJob job)
+        {
+            try
+            {
+                if (!job.Filed) { await steps.File(job); job.Filed = true; }
+                if (!job.WorktreeReady)
+                {
+                    if (steps.NeedsWorktree(job))
+                    {
+                        Set(job, LaunchState.MakingWorktree);
+                        await steps.MakeWorktree(job);
+                    }
+                    job.WorktreeReady = true;
+                }
+                if (!job.Launched)
+                {
+                    Set(job, LaunchState.Launching);
+                    await steps.Launch(job);
+                    job.Launched = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                job.Error = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
+                job.FinishedUtc = DateTime.UtcNow;
+                Set(job, LaunchState.Failed);
+                try { Failed?.Invoke(job); } catch { }
+                job.Finished.TrySetResult(false);
+                return;
+            }
+            job.FinishedUtc = DateTime.UtcNow;
+            Set(job, LaunchState.Done);
+            try { Succeeded?.Invoke(job); } catch { }
+            job.Finished.TrySetResult(true);
+        }
+
+        void Set(LaunchJob job, LaunchState state)
+        {
+            lock (gate) job.State = state;
+            Raise();
+        }
+
+        void Raise()
+        {
+            try { Changed?.Invoke(); } catch { }
+        }
+    }
+}

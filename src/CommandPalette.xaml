@@ -1,0 +1,112 @@
+<UserControl x:Class="SkreetOs.CommandPalette"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False">
+    <!-- Ctrl+K command palette, after Kairos IDE's: a dimmed window with a search card near the top.
+         Typing filters commands, panes and chats; Up/Down pick, Enter runs, Esc or a click outside closes. -->
+    <Grid>
+        <Border Background="#000000" Opacity="0.45" MouseLeftButtonDown="Scrim_MouseDown"/>
+
+        <Grid Width="560" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,72,0,24">
+            <!-- The shadow sits on its own layer, so the card's text isn't rendered through the effect (which blurs it). -->
+            <Border Background="{StaticResource Card}" CornerRadius="{DynamicResource RadiusCard}">
+                <Border.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="32" ShadowDepth="8" Direction="270" Opacity="0.5"/>
+                </Border.Effect>
+            </Border>
+            <Border Background="{StaticResource Card}" BorderBrush="{StaticResource FloatLine}" BorderThickness="1"
+                    CornerRadius="{DynamicResource RadiusCard}">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Margin="18,14,18,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE721;" FontSize="14"
+                                   Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                        <TextBox x:Name="Query" Grid.Column="1" FontSize="15" Foreground="{StaticResource Text}"
+                                 CaretBrush="{StaticResource Text}" SelectionBrush="{StaticResource Accent}"
+                                 AutomationProperties.Name="Command palette search"
+                                 TextChanged="Query_TextChanged" PreviewKeyDown="Query_PreviewKeyDown">
+                            <!-- A bare text box: no theme border or focus underline inside the card. -->
+                            <TextBox.Template>
+                                <ControlTemplate TargetType="TextBox">
+                                    <ScrollViewer x:Name="PART_ContentHost" Background="Transparent" Focusable="False"
+                                                  HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                                </ControlTemplate>
+                            </TextBox.Template>
+                        </TextBox>
+                        <TextBlock x:Name="Hint" Grid.Column="1" Text="Type a command or search chats" FontSize="15"
+                                   Foreground="{StaticResource Faint}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="2,0,0,0"/>
+                    </Grid>
+                    <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource Line}"/>
+
+                    <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="18,7,18,8">
+                        <TextBlock Text="↑↓ to move · Enter to run · Esc to close" FontSize="11" Foreground="{StaticResource Faint}"/>
+                    </Border>
+
+                    <TextBlock x:Name="NoMatches" DockPanel.Dock="Top" Text="No matches" Foreground="{StaticResource Muted}"
+                               Margin="18,14" Visibility="Collapsed"/>
+
+                    <ListBox x:Name="Results" MaxHeight="440" Focusable="False" BorderThickness="0" Background="Transparent"
+                             Padding="0,6" HorizontalContentAlignment="Stretch"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel"
+                             KeyboardNavigation.TabNavigation="None" KeyboardNavigation.DirectionalNavigation="None">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Focusable" Value="False"/>
+                                <Setter Property="Margin" Value="6,0"/>
+                                <Setter Property="Cursor" Value="Hand"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="Bg" Background="Transparent" CornerRadius="{DynamicResource RadiusSm}">
+                                                <ContentPresenter/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Bg" Property="Background" Value="{StaticResource UserBubble}"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                                <Style.Triggers>
+                                    <!-- Group captions can't be picked or clicked. -->
+                                    <DataTrigger Binding="{Binding IsHeader}" Value="True">
+                                        <Setter Property="IsHitTestVisible" Value="False"/>
+                                        <Setter Property="Cursor" Value="Arrow"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <TextBlock x:Name="Caption" Text="{Binding Group}" FontSize="11" Foreground="{StaticResource Faint}"
+                                               Margin="12,8,0,4" Visibility="Collapsed"/>
+                                    <DockPanel x:Name="Row" Margin="12,6,12,6" Background="Transparent"
+                                               MouseLeftButtonDown="Row_MouseDown" MouseLeftButtonUp="Row_MouseUp" MouseMove="Row_MouseMove">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Shortcut}" FontSize="12" Foreground="{StaticResource Faint}"
+                                                   VerticalAlignment="Center" Margin="12,0,0,0"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Title}" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Subtitle}" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"
+                                                       Margin="0,1,0,0" Visibility="{Binding HasSubtitle, Converter={StaticResource BoolVis}}"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsHeader}" Value="True">
+                                        <Setter TargetName="Caption" Property="Visibility" Value="Visible"/>
+                                        <Setter TargetName="Row" Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

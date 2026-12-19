@@ -1,0 +1,9 @@
+bin/
+obj/
+.vs/
+*.user
+# the built app and a staged update (build.ps1 recreates them)
+App/
+
+# local Claude Code settings
+.claude/settings.local.json

@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/SkreetOs.csproj" />
+  <Project Path="hook/SkreetOs.Hook.csproj" />
+  <Project Path="tests/Discovery.csproj" />
+</Solution>

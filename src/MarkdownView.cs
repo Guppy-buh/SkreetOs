@@ -1,0 +1,202 @@
+using System;
+using System.Diagnostics;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Media;
+using Markdig;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
+using Tables = Markdig.Extensions.Tables;
+
+namespace SkreetOs
+{
+    // Render the parsed syntax directly. Never load HTML, XAML or remote images from a chat.
+    public sealed class MarkdownView : RichTextBox
+    {
+        static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
+            .DisableHtml().UsePipeTables()
+            .UseEmphasisExtras(Markdig.Extensions.EmphasisExtras.EmphasisExtraOptions.Strikethrough)
+            .UseAutoLinks().UseTaskLists().Build();
+        static readonly FontFamily Mono = new("Consolas");
+        static Brush Code => (Brush)Application.Current.FindResource("Sunken");
+        static Brush LinkColor => (Brush)Application.Current.FindResource("AccentText");
+        static Brush Rule => (Brush)Application.Current.FindResource("LineStrong");
+
+        public MarkdownView()
+        {
+            DataContextChanged += (_, e) => RenderMessage(e.NewValue as ChatMessage);
+            var menu = new ContextMenu();
+            menu.Items.Add(new MenuItem { Header = "Copy selection", Command = System.Windows.Input.ApplicationCommands.Copy, CommandTarget = this });
+            var copy = new MenuItem { Header = "Copy original Markdown" };
+            copy.Click += (_, _) =>
+            {
+                if (DataContext is ChatMessage m && m.HasText)
+                    try { Clipboard.SetDataObject(m.Text, true); }
+                    catch (System.Runtime.InteropServices.COMException) { System.Media.SystemSounds.Beep.Play(); }
+            };
+            menu.Items.Add(copy);
+            ContextMenu = menu;
+        }
+
+        void RenderMessage(ChatMessage message)
+        {
+            var doc = new FlowDocument { PagePadding = new Thickness(0) };
+            var text = message?.Text ?? "";
+            bool literal = message == null || message.IsUser || message.Speaker == "SkreetOs" ||
+                message.Tools.Any(t => t.Name == "shell" || t.Name?.StartsWith("shell (exit ", StringComparison.Ordinal) == true);
+            if (!literal && text.Length > 0 && text.Length <= 100000)
+            {
+                try
+                {
+                    var tree = Markdown.Parse(text, Pipeline);
+                    RenderBlocks(tree, doc.Blocks);
+                }
+                catch (Exception) { doc.Blocks.Clear(); }
+            }
+            if (doc.Blocks.Count == 0) doc.Blocks.Add(new Paragraph(new Run(text)));
+            doc.Blocks.LastBlock.Margin = new Thickness(0);
+            Document = doc;
+        }
+
+        void RenderBlocks(ContainerBlock source, BlockCollection output)
+        {
+            foreach (var block in source)
+            {
+                System.Windows.Documents.Block result;
+                switch (block)
+                {
+                    case CodeBlock code:
+                        result = new Paragraph(new Run(code.Lines.ToString().TrimEnd('\r', '\n')))
+                        {
+                            FontFamily = Mono, FontSize = 13, Background = Code, Padding = new Thickness(10, 7, 10, 7)
+                        };
+                        break;
+                    case ThematicBreakBlock:
+                        result = new Paragraph { BorderBrush = Rule, BorderThickness = new Thickness(0, 1, 0, 0), LineHeight = 2 };
+                        break;
+                    case QuoteBlock quote:
+                        var section = new Section { BorderBrush = LinkColor, BorderThickness = new Thickness(3, 0, 0, 0), Padding = new Thickness(10, 0, 0, 0) };
+                        RenderBlocks(quote, section.Blocks);
+                        result = section;
+                        break;
+                    case ListBlock items:
+                        var list = new List
+                        {
+                            MarkerStyle = items.IsOrdered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc,
+                            Padding = new Thickness(26, 0, 0, 0)
+                        };
+                        if (int.TryParse(items.OrderedStart, out int start) && start > 0) list.StartIndex = start;
+                        foreach (var item in items.OfType<ListItemBlock>())
+                        {
+                            var entry = new ListItem { Margin = new Thickness(0, 0, 0, 3) };
+                            RenderBlocks(item, entry.Blocks);
+                            list.ListItems.Add(entry);
+                        }
+                        result = list;
+                        break;
+                    case Tables.Table table:
+                        result = RenderTable(table);
+                        break;
+                    case LeafBlock leaf:
+                        var paragraph = new Paragraph();
+                        if (leaf is HeadingBlock heading)
+                        {
+                            paragraph.FontSize = heading.Level switch { 1 => 21, 2 => 18, _ => 15 };
+                            paragraph.FontWeight = FontWeights.SemiBold;
+                        }
+                        if (leaf.Inline != null) RenderInlines(leaf.Inline, paragraph.Inlines);
+                        result = paragraph;
+                        break;
+                    default: continue;
+                }
+                result.Margin = new Thickness(0, 0, 0, 7);
+                output.Add(result);
+            }
+            if (output.LastBlock != null) output.LastBlock.Margin = new Thickness(0);
+        }
+
+        Table RenderTable(Tables.Table source)
+        {
+            var table = new Table { CellSpacing = 0, FontSize = 13 };
+            var group = new TableRowGroup();
+            table.RowGroups.Add(group);
+            foreach (var row in source.OfType<Tables.TableRow>())
+            {
+                var line = new TableRow();
+                if (row.IsHeader) { line.Background = Code; line.FontWeight = FontWeights.SemiBold; }
+                foreach (var cell in row.OfType<Tables.TableCell>())
+                {
+                    var value = new TableCell { Padding = new Thickness(7, 5, 7, 5), BorderBrush = Rule, BorderThickness = new Thickness(0, 0, 0, 1) };
+                    int column = line.Cells.Count;
+                    if (column < source.ColumnDefinitions.Count)
+                        value.TextAlignment = source.ColumnDefinitions[column].Alignment switch
+                        {
+                            Tables.TableColumnAlign.Right => TextAlignment.Right,
+                            Tables.TableColumnAlign.Center => TextAlignment.Center,
+                            _ => TextAlignment.Left
+                        };
+                    RenderBlocks(cell, value.Blocks);
+                    line.Cells.Add(value);
+                }
+                group.Rows.Add(line);
+            }
+            return table;
+        }
+
+        void RenderInlines(ContainerInline source, InlineCollection output, bool insideLink = false)
+        {
+            foreach (var token in source)
+            {
+                switch (token)
+                {
+                    case LiteralInline literal: output.Add(new Run(literal.Content.ToString())); break;
+                    case HtmlEntityInline entity: output.Add(new Run(entity.Transcoded.ToString())); break;
+                    case CodeInline code:
+                        var run = new Run(code.Content) { FontFamily = Mono, Background = Code, Foreground = LinkColor };
+                        if (!insideLink && LocalLink.IsDrivePath(code.Content) &&
+                            LocalLink.Resolve(code.Content, null, literal: true) is string path)
+                            output.Add(LocalLink.Create(path, LinkColor, run));
+                        else output.Add(run);
+                        break;
+                    case LineBreakInline: output.Add(new LineBreak()); break;
+                    case Markdig.Extensions.TaskLists.TaskList check: output.Add(new Run(check.Checked ? "☑ " : "☐ ")); break;
+                    case AutolinkInline auto:
+                        var url = MakeLink(auto.Url);
+                        url.Inlines.Add(new Run(auto.Url));
+                        output.Add(url);
+                        break;
+                    case ContainerInline inner:
+                        Span span = inner is LinkInline link && !link.IsImage ? MakeLink(link.Url) : new Span();
+                        if (inner is EmphasisInline emphasis)
+                        {
+                            if (emphasis.DelimiterChar == '~') span.TextDecorations = TextDecorations.Strikethrough;
+                            else if (emphasis.DelimiterCount == 2) span.FontWeight = FontWeights.Bold;
+                            else span.FontStyle = FontStyles.Italic;
+                        }
+                        RenderInlines(inner, span.Inlines, insideLink || inner is LinkInline);
+                        output.Add(span);
+                        break;
+                    default: output.Add(new Run(token.ToString())); break;
+                }
+            }
+        }
+
+        Span MakeLink(string target)
+        {
+            if (LocalLink.Resolve(target, (DataContext as ChatMessage)?.ProjectFolder) is string path)
+                return LocalLink.Create(path, LinkColor);
+            if (!Uri.TryCreate(target, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != "https" && uri.Scheme != "http") || string.IsNullOrEmpty(uri.Host))
+                return new Span { ToolTip = target };
+            var link = new Hyperlink { Foreground = LinkColor, ToolTip = uri.AbsoluteUri };
+            link.Click += (_, _) =>
+            {
+                try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
+                catch (System.ComponentModel.Win32Exception) { MessageBox.Show("Unable to open this link in the default browser."); }
+            };
+            return link;
+        }
+    }
+}

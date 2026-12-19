@@ -1,0 +1,198 @@
+# SkreetOs
+
+A native Windows app for watching and driving AI coding agents in one window.
+
+SkreetOs shows your **Claude Code**, **Codex**, **Gemini CLI** and **OpenCode** sessions, subagents, agent definitions and skills side by side. You can chat with several agents at once, give tasks to agents working in their own git worktrees, approve their actions live, and review and merge their changes. Everything runs locally: no server, no network port.
+
+Built with WPF on .NET 10.
+
+---
+
+## Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Getting started](#getting-started)
+- [Building](#building)
+- [Project layout](#project-layout)
+- [How it works](#how-it-works)
+- [Where data lives](#where-data-lives)
+- [Security notes](#security-notes)
+- [Uninstall](#uninstall)
+
+---
+
+## Features
+
+### Chat panes
+- Each pane runs **Claude Code**, **Codex** or **Gemini CLI**. Pick one from the pane's model menu.
+- Codex chats default to **GPT-6.3 Astra** with **medium** reasoning effort.
+- Panes show live status, such as working, done or **Needs you**, reported by Claude Code hooks.
+- **Helper models** add a short live status line to the pane header. They are small calls with no tools: Claude Haiku, Codex at low effort, or Gemini Flash-Lite.
+- **Pane size:** Ctrl+mouse wheel resizes one pane (60–200%) and Ctrl+Shift+wheel resizes all of them. Ctrl+0 / Ctrl+Shift+0 reset the size, and Ctrl+plus/minus step it. Each pane remembers its size.
+- Each pane stays scrolled to the newest message, including after a resize or reopening it.
+
+### Live approvals
+When a Claude agent wants to do something its permission mode doesn't allow, it **waits for you** instead of being refused. A card shows:
+- the exact command, file or URL
+- how risky it looks
+- how long the agent will wait
+
+It offers **Allow once**, **Allow for this chat**, **Deny** and **Deny and stop**. The request also appears in the status bar alerts (with a desktop notification) and in the command palette. If you don't answer within about 4½ minutes, the agent falls back to normal behaviour.
+
+### Task queue and Tasks board
+- Move the mouse to the **left edge** of the window to open the task queue. It shows today's focus: pinned tasks first, then priority, then your drag order.
+- The **Tasks** page is a board with Backlog, In progress, QA and Resolved columns.
+- **New task** (the rail's +, Ctrl+Shift+N or Ctrl+K) creates a task from a prompt. A helper model names it and sets its priority if you leave those blank.
+- A task can start a Claude, Codex or Gemini agent right away or on a schedule (once, hourly, daily, weekdays or weekly). When the agent finishes cleanly, the task moves to **QA**. Only you can resolve, cancel or reopen a task.
+- Mentioning a task key (like `AGE-012`) in a new prompt offers to add that prompt to the task.
+
+### Worktrees and Review
+- Tick **Work in its own git worktree** and the agent works on its own branch (`skreetos/<KEY>`) under `%USERPROFILE%\.skreetos\worktrees`, so your checkout is never touched.
+- The **Review** page lists those tasks with the files changed (+/− counts) and a coloured diff.
+- **Commit and merge** commits the worktree, merges it into the branch it came from (if a merge conflicts, it is undone), removes the worktree and resolves the task. **Discard** deletes the worktree and its branch. Both need a second click to confirm.
+
+### Orchestrator
+- A single chat (sidebar → **Orchestrator**) that sees every task and agent. It creates tasks, writes a full brief for each agent, starts agents (in parallel where possible), follows up and reschedules.
+- It raises **NEEDS YOU** cards for decisions only you can make. They appear on the Orchestrator page and at the top of the task queue, with **Open**, **Reply** and **Done** buttons.
+- With **Watch agents** on, it also reacts when agents finish, ask a question or fail, using at most a few model turns per hour.
+
+### Facts (shared context)
+- Short notes that every chat receives, so you don't have to repeat yourself. There are three scopes: **About me**, **per project** and **per task**.
+- They are plain Markdown files in `%USERPROFILE%\.skreetos\context`. Every `- ` line is one fact.
+- Each chat gets at most about 800 tokens of facts, newest first, split fairly across the three scopes.
+- Facts are checked again at every launch. A fact that looks like a secret or tries to steer the agent ("ignore previous instructions", fake system messages, download-and-run, disabling approvals) is **held back** and flagged on the Context page.
+
+### Terminals
+- **Ctrl+`** opens a terminal drawer below the chat panes. It runs real PowerShell 7, Windows PowerShell or Command Prompt in a ConPTY with full colour, and full-screen apps like vim or the Claude Code CLI work in it.
+- Ctrl+Shift+` opens a new tab. Ctrl+wheel changes the font size. Select text to copy it, and Ctrl+V pastes.
+- You can open a terminal in a pane's folder or a task's worktree from the palette, a task card or the Review page. Open terminals come back on the next launch.
+
+### Agents, skills, plugins and automations
+- **Settings → Agents & subagents → Directory** searches local agent definitions and installed plugins.
+- **Create agent** writes a native Codex TOML or Claude Code Markdown definition, with a live preview and starter prompts.
+- **Subagent runs**, **Skills** and **Automations** pages. Automations run manually or on a schedule while SkreetOs is open (including from the tray), and keep their last 12 runs.
+- **Settings → Plugins** checks the Gmail, Google Drive and Dropbox connections in Codex. **Use in chat** adds one to your draft.
+- **Settings → ECC** runs [ECC](https://www.npmjs.com/package/ecc-universal)'s tools.
+
+### Everything else
+- System tray app that can start when you sign in (turn this off under **Settings → Connections**).
+- Refreshes every 5 seconds while the window is open.
+- Dark theme (`src\Themes.cs`).
+
+---
+
+## Requirements
+
+| | |
+|---|---|
+| OS | Windows 10/11 (x64) |
+| Build | [.NET 10 SDK](https://dotnet.microsoft.com/download) |
+| Agents (optional) | Any of: [Claude Code](https://docs.claude.com/en/docs/claude-code), Codex CLI, `npm install -g @google/gemini-cli` (then run `gemini` once to sign in), OpenCode |
+| ECC page (optional) | Node.js plus `npm install -g ecc-universal` |
+
+---
+
+## Getting started
+
+```powershell
+git clone <this repo>
+cd SkreetOs
+.\Build SkreetOs.cmd       # builds into App\
+.\Open SkreetOs.cmd        # starts App\SkreetOs.exe
+```
+
+On first launch, SkreetOs finds agent sessions in the default folders (see [Where data lives](#where-data-lives)). You can change any of those folders under **Settings → Connections**.
+
+---
+
+## Building
+
+| Command | What it does |
+|---|---|
+| `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Check` | Compile check only. `App\` is not touched. |
+| `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1` (or `Build SkreetOs.cmd`) | Full build into the app. |
+| `dotnet build SkreetOs.slnx` | Plain solution build (Visual Studio / Rider work too). |
+| `dotnet run --project tests` | Runs the console test suite. |
+
+**Updating while SkreetOs is running:** with SkreetOs closed, `build.ps1` publishes straight into `App\`. While it's running, the build is staged in `App\.update\` and **Restart to apply changes** appears in the bottom-left corner. Nothing restarts until you click it. Then SkreetOs copies the new build in after it closes and starts again (log: `%TEMP%\skreetos-update.log`). **Restart SkreetOs** in the tray, or `App\SkreetOs.exe --restart`, does the same thing.
+
+> `App\` is build output only and is not in git. Never edit or copy files into it by hand. `CLAUDE.md` / `AGENTS.md` give coding agents the same rules.
+
+---
+
+## Project layout
+
+```
+SkreetOs/
+├─ src/                 The WPF app (SkreetOs.csproj)
+│  ├─ MainWindow.*.cs   One partial per page/feature (Tasks, Review, Orchestrator, Terminals…)
+│  ├─ ChatPane.*.cs     Chat pane UI, runs, approvals, scaling
+│  ├─ Providers.cs      ChatProvider base class plus the Claude/Codex/Gemini providers
+│  ├─ Store*.cs         SQLite storage (runs, hook events, projects, tasks)
+│  ├─ HookGuard.cs      Verifies and installs the hook executable
+│  ├─ StatusPipe.cs     Named-pipe server that receives hook events
+│  └─ Terminal/         ConPTY, VT parser and terminal view
+├─ hook/                SkreetOs.Hook.exe, the Claude Code hook that reports pane status
+├─ tests/               Discovery.csproj, the console test runner
+├─ build.ps1            Build / stage-update script
+├─ Build SkreetOs.cmd   Shortcut for build.ps1
+├─ Open SkreetOs.cmd    Starts the app, applying a staged update first if SkreetOs is closed
+└─ SkreetOs.slnx        Solution file
+```
+
+**Adding another agent CLI:** subclass `ChatProvider` in `src\Providers.cs`.
+
+---
+
+## How it works
+
+- **Discovery:** SkreetOs reads each tool's session files from disk (table below) and refreshes every 5 seconds.
+- **Status from hooks:** Claude panes run with Claude Code hooks that start `SkreetOs.Hook.exe`. The hook sends each event to SkreetOs over a **local named pipe that only your Windows account can open**. The hooks are added next to your own, only report events, and never block or decide anything.
+- **Storage:** `%USERPROFILE%\.skreetos\skreetos.db` (SQLite) holds runs, hook events, projects and tasks. Hook events don't store prompt text, and events older than 30 days are deleted.
+
+---
+
+## Where data lives
+
+**Read from (configurable under Settings → Connections):**
+
+| Tool | Folder |
+|---|---|
+| Claude Code (including the Claude desktop Code tab) | `%USERPROFILE%\.claude\projects` |
+| Codex | `%USERPROFILE%\.codex\sessions` |
+| OpenCode | `%USERPROFILE%\.local\share\opencode\storage` |
+| Gemini CLI | `%USERPROFILE%\.gemini\tmp` |
+| ECC | `%USERPROFILE%\.claude\ecc2.db`, `%USERPROFILE%\.claude\ecc\state.db` |
+
+**Written by SkreetOs:**
+
+| What | Where |
+|---|---|
+| Settings | `%USERPROFILE%\.skreetos\config.json` |
+| History, tasks, projects | `%USERPROFILE%\.skreetos\skreetos.db` |
+| Facts | `%USERPROFILE%\.skreetos\context\` |
+| Task worktrees | `%USERPROFILE%\.skreetos\worktrees\` |
+| Verified hook copy | `%LOCALAPPDATA%\SkreetOs\hook\` |
+| Start at sign-in | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\SkreetOs` |
+
+---
+
+## Security notes
+
+- **No network listener.** Hook events travel over a named pipe that only your Windows account can open.
+- **Hook integrity.** Claude never runs the hook from `App\`, because an agent working inside this repo could swap it. `build.ps1` builds the hook's SHA-256 into SkreetOs, and SkreetOs runs a verified, locked copy from `%LOCALAPPDATA%\SkreetOs\hook\`. If that copy doesn't match, SkreetOs replaces it from a matching build, or runs the turn without hooks and says so in the pane (`src\HookGuard.cs`).
+- **Fact screening.** Facts that look like secrets or prompt injection are held back, so a line another program writes into a facts file can't take over later chats.
+- **Approvals.** Agents ask before doing anything outside their permission mode, and you see the exact command, file or URL first.
+
+---
+
+## Uninstall
+
+1. Under **Settings → Connections**, untick **Start SkreetOs when I sign in** (or delete the `SkreetOs` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
+2. Right-click the tray icon and choose **Quit**.
+3. Delete this folder, `%USERPROFILE%\.skreetos` and `%LOCALAPPDATA%\SkreetOs`.
+
+---
+
+Third-party: [Markdig](https://github.com/xoofx/markdig) (BSD-2-Clause, see `src/Markdig.LICENSE.txt`).

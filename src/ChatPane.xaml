@@ -1,0 +1,208 @@
+<UserControl x:Class="SkreetOs.ChatPane"
+             SizeChanged="PaneSizeChanged"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Foreground="{StaticResource Text}">
+    <UserControl.Resources>
+        <!-- Small borderless icon button used in the header and the input toolbar. -->
+        <Style x:Key="Icon" TargetType="Button" BasedOn="{StaticResource Quiet}">
+            <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <!-- Text + chevron picker (folder, model) in the input toolbar. -->
+        <Style x:Key="Picker" TargetType="Button" BasedOn="{StaticResource Quiet}">
+            <Setter Property="Padding" Value="6,3"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+    </UserControl.Resources>
+
+    <Border x:Name="Frame" Background="{StaticResource Card}" BorderBrush="{StaticResource SurfaceLine}" BorderThickness="1" CornerRadius="8">
+        <DockPanel>
+            <!-- header -->
+            <!-- drag the header onto another pane to swap them; double-click it to zoom (ChatPane.Layout.cs) -->
+            <Border x:Name="HeaderBar" DockPanel.Dock="Top" Padding="8,2,2,2" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Background="Transparent"
+                    MouseLeftButtonDown="HeaderBar_MouseLeftButtonDown">
+                <!-- right-click the header: rename the pane (F2 anywhere in the pane does the same) -->
+                <Border.ContextMenu>
+                    <ContextMenu x:Name="HeaderMenu" Opened="HeaderMenu_Opened">
+                        <MenuItem Header="Rename…" InputGestureText="F2" Click="Rename_Click"/>
+                        <MenuItem x:Name="ResetNameItem" Header="Reset name" Click="ResetName_Click"
+                                  ToolTip="Name the pane after its model again"/>
+                    </ContextMenu>
+                </Border.ContextMenu>
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button x:Name="RestoreBtn" Style="{StaticResource Icon}" Content="&#xE73F;" Click="Restore_Click" Visibility="Collapsed"
+                                ToolTip="Restore the layout (or double-click the header)" AutomationProperties.Name="Restore layout"/>
+                        <Button x:Name="HistoryBtn" Style="{StaticResource Icon}" Content="&#xE81C;" Click="History_Click"
+                                ToolTip="Earlier chats: pick one to view and continue" AutomationProperties.Name="Chat history"/>
+                        <Button x:Name="NewChatBtn" Style="{StaticResource Icon}" Content="&#xE70F;" Click="NewChat_Click"
+                                ToolTip="New chat in this pane" AutomationProperties.Name="New chat"/>
+                        <Button x:Name="AddPaneBtn" Style="{StaticResource Icon}" Content="&#xE710;" Click="AddPane_Click"
+                                ToolTip="Open another chat pane beside this one" AutomationProperties.Name="Add chat pane"/>
+                        <Button x:Name="CloseBtn" Style="{StaticResource Icon}" Content="&#xE711;" Click="Close_Click"
+                                ToolTip="Close this pane" AutomationProperties.Name="Close pane"/>
+                    </StackPanel>
+                    <!-- status pill: soft tone fill, tone-coloured text, e.g. "Working · 12s" -->
+                    <Border x:Name="Pill" CornerRadius="{StaticResource RadiusPill}" Padding="8,2,8,3" Margin="0,0,8,0" VerticalAlignment="Center"
+                            Background="{StaticResource ToneIdleSoft}">
+                        <TextBlock x:Name="PillLabel" Text="Idle" FontSize="11" Foreground="{StaticResource ToneIdle}"/>
+                    </Border>
+                    <Grid VerticalAlignment="Center">
+                        <TextBlock x:Name="TitleText" Text="Chat" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <!-- inline rename box (shown while renaming). Header mouse handlers skip anything inside a TextBox. -->
+                        <TextBox x:Name="TitleEdit" Visibility="Collapsed" FontWeight="SemiBold" FontSize="13" MaxLength="60"
+                                 Foreground="{StaticResource Text}" CaretBrush="{StaticResource Text}" SelectionBrush="{StaticResource Accent}"
+                                 VerticalAlignment="Center" Margin="-5,0,8,0" MinHeight="0" Padding="0" Tag="NoHeaderDrag"
+                                 AutomationProperties.Name="Pane name" ToolTip="Enter saves · Esc cancels · leave empty to name it after its model">
+                            <TextBox.Template>
+                                <ControlTemplate TargetType="TextBox">
+                                    <Border Background="{StaticResource Bubble}" BorderBrush="{StaticResource LineStrong}" BorderThickness="1"
+                                            CornerRadius="{DynamicResource RadiusSm}" Padding="4,1">
+                                        <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+                                                      HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                                    </Border>
+                                </ControlTemplate>
+                            </TextBox.Template>
+                        </TextBox>
+                    </Grid>
+                </DockPanel>
+            </Border>
+
+            <!-- Keep activity visible above the transcript, with independent scrolling for long commands. -->
+            <Border x:Name="CommandBar" DockPanel.Dock="Top" Visibility="Collapsed" Margin="5,4,5,2" Padding="9,5,9,5"
+                    Background="{StaticResource Sunken}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="{DynamicResource RadiusSm}">
+                <StackPanel>
+                    <TextBlock x:Name="CommandLabel" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentText}"/>
+                    <TextBox x:Name="CommandText" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12"
+                             MaxHeight="200" Padding="0,3,0,0" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text}"
+                             HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                             AutomationProperties.Name="Current agent activity"/>
+                </StackPanel>
+            </Border>
+
+            <!-- input card -->
+            <Border DockPanel.Dock="Bottom" Margin="4,2,4,4" Padding="4,2,4,2" CornerRadius="8"
+                    Background="{StaticResource Bubble}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+                <DockPanel>
+                    <!-- attached files and extra folders -->
+                    <ItemsControl x:Name="Chips" DockPanel.Dock="Top" Visibility="Collapsed" Margin="2,2,2,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Margin="0,2,4,0" Padding="6,1,1,1" CornerRadius="5" Background="{StaticResource Card}" ToolTip="{Binding Path}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding Glyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11"
+                                                   VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,5,0"/>
+                                        <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center" MaxWidth="200" TextTrimming="CharacterEllipsis"/>
+                                        <Button Style="{StaticResource Quiet}" Content="&#xE711;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                FontSize="9" Padding="5,3" Margin="2,0,0,0" Click="RemoveChip_Click" Tag="{Binding}" ToolTip="Remove"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- toolbar -->
+                    <DockPanel DockPanel.Dock="Bottom" LastChildFill="False">
+                        <Button x:Name="PlusBtn" DockPanel.Dock="Left" Style="{StaticResource Icon}" Content="&#xE710;" Click="Plus_Click"
+                                ToolTip="Add files, folders, slash commands, agent and permission mode" AutomationProperties.Name="More options"/>
+                        <Button x:Name="FolderBtn" DockPanel.Dock="Left" Style="{StaticResource Picker}" Click="Folder_Click" Margin="2,0,0,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8B7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                <TextBlock x:Name="FolderText" VerticalAlignment="Center" MaxWidth="150" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="8" VerticalAlignment="Center" Margin="5,1,0,0"/>
+                            </StackPanel>
+                        </Button>
+
+                        <!-- right side, docked right-to-left -->
+                        <Button x:Name="StopBtn" DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE71A;" Click="Stop_Click" IsEnabled="False"
+                                Visibility="Collapsed" ToolTip="Stop this turn and return unsent prompts to the editor" AutomationProperties.Name="Stop"/>
+                        <Button x:Name="InterruptBtn" DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE8EB;" Click="Interrupt_Click"
+                                Visibility="Collapsed" AutomationProperties.Name="Interrupt"
+                                ToolTip="Interrupt: stop this turn and send the draft before queued prompts (Ctrl+Enter). Work already done is retained."/>
+                        <Button x:Name="SendBtn" DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE724;" Click="Send_Click"
+                                Foreground="{StaticResource Accent}" ToolTip="Send (Enter)" AutomationProperties.Name="Send"/>
+                        <Button x:Name="ModelBtn" DockPanel.Dock="Right" Style="{StaticResource Picker}" Click="Model_Click"
+                                ToolTip="Framework, model and effort" AutomationProperties.Name="Model">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="ModelText" Foreground="{StaticResource Text}" VerticalAlignment="Center" MaxWidth="140" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="EffortText" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="5,0,0,0"/>
+                                <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="8" VerticalAlignment="Center" Margin="5,1,0,0"/>
+                            </StackPanel>
+                        </Button>
+                        <Grid x:Name="UsageRing" DockPanel.Dock="Right" Width="16" Height="16" Margin="4,0"
+                              Background="Transparent" ToolTipService.InitialShowDelay="150" ToolTip="Context usage: no data yet">
+                            <Ellipse Stroke="{StaticResource Muted}" Opacity="0.55" StrokeThickness="2.5"/>
+                            <Path x:Name="UsageArc" Stroke="{StaticResource Accent}" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                        </Grid>
+                    </DockPanel>
+
+                    <TextBox x:Name="Input" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="34" MaxHeight="160" Padding="4,6" VerticalContentAlignment="Center"
+                             BorderThickness="0" Background="Transparent" VerticalScrollBarVisibility="Auto"
+                             PreviewKeyDown="Input_KeyDown" AllowDrop="True" PreviewDragOver="Input_DragOver" PreviewDrop="Input_Drop"
+                             ToolTip="Enter sends or queues · Shift+Enter new line · Ctrl+Enter interrupts while working · Ctrl+U attach · paste or drop images and files"/>
+                </DockPanel>
+            </Border>
+            <!-- live permission requests from this pane's Claude turn, answered here mid-turn (ChatPane.Approvals.cs) -->
+            <StackPanel x:Name="ApprovalHost" DockPanel.Dock="Bottom" Margin="4,2,4,0"/>
+            <!-- fact suggestion from your own prompt (ContextCapture.cs): nothing is saved until you click Save -->
+            <Border x:Name="FactBar" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="4,2,4,0" Padding="8,1,2,1"
+                    CornerRadius="{DynamicResource RadiusSm}" Background="{StaticResource Sunken}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <TextBlock x:Name="FactCount" Foreground="{StaticResource Faint}" FontSize="11" VerticalAlignment="Center" Margin="6,0,2,0"/>
+                        <Button x:Name="FactUserBtn" Style="{StaticResource Quiet}" Content="About me" FontSize="11" Padding="6,2" Click="FactScope_Click" Tag="user"
+                                ToolTip="Save it for every project" AutomationProperties.Name="Save it as about me"/>
+                        <Button x:Name="FactProjectBtn" Style="{StaticResource Quiet}" Content="This project" FontSize="11" Padding="6,2" Click="FactScope_Click" Tag="project"
+                                AutomationProperties.Name="Save it for this project"/>
+                        <Button x:Name="FactTaskBtn" Style="{StaticResource Quiet}" Content="This task" FontSize="11" Padding="6,2" Click="FactScope_Click" Tag="task"
+                                Visibility="Collapsed" AutomationProperties.Name="Save it for this task"/>
+                        <Button x:Name="FactSaveBtn" Style="{StaticResource Quiet}" Content="Save" FontSize="11" Padding="8,2" Margin="4,0,0,0" Click="FactSave_Click"
+                                Foreground="{StaticResource AccentText}" ToolTip="Save this fact. SkreetOs adds your facts to new chats." AutomationProperties.Name="Save fact"/>
+                        <Button Style="{StaticResource Quiet}" Content="Dismiss" FontSize="11" Padding="8,2" Click="FactDismiss_Click"
+                                ToolTip="Don't save it, and don't suggest it again" AutomationProperties.Name="Dismiss suggestion"/>
+                    </StackPanel>
+                    <TextBlock Text="Save as a fact?" Foreground="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <Grid VerticalAlignment="Center">
+                        <TextBlock x:Name="FactText" FontSize="12" TextTrimming="CharacterEllipsis" Cursor="IBeam" Background="Transparent"
+                                   MouseLeftButtonUp="FactText_Click" ToolTip="Click to edit before saving"/>
+                        <TextBox x:Name="FactEdit" Visibility="Collapsed" FontSize="12" MaxLength="300" MinHeight="0" Padding="0"
+                                 Foreground="{StaticResource Text}" CaretBrush="{StaticResource Text}" SelectionBrush="{StaticResource Accent}"
+                                 PreviewKeyDown="FactEdit_KeyDown" LostKeyboardFocus="FactEdit_LostFocus"
+                                 AutomationProperties.Name="Fact text" ToolTip="Enter keeps your edit · Esc cancels it">
+                            <TextBox.Template>
+                                <ControlTemplate TargetType="TextBox">
+                                    <Border Background="{StaticResource Bubble}" BorderBrush="{StaticResource LineStrong}" BorderThickness="1"
+                                            CornerRadius="{DynamicResource RadiusSm}" Padding="4,1">
+                                        <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+                                                      HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                                    </Border>
+                                </ControlTemplate>
+                            </TextBox.Template>
+                        </TextBox>
+                    </Grid>
+                </DockPanel>
+            </Border>
+            <DockPanel x:Name="QueueBar" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="8,2,6,0">
+                <Button DockPanel.Dock="Right" Content="Recall" Click="Recall_Click" Padding="6,1" FontSize="11"
+                        ToolTip="Return all queued messages to the editor without stopping the current turn"/>
+                <TextBlock x:Name="QueueText" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,6,0"/>
+            </DockPanel>
+            <DockPanel DockPanel.Dock="Bottom" Margin="8,2,8,0">
+                <TextBlock x:Name="InfoText" DockPanel.Dock="Right" Foreground="{StaticResource Muted}" FontSize="11"/>
+                <TextBlock x:Name="StatusText" Foreground="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+            </DockPanel>
+
+            <!-- messages -->
+            <ListBox x:Name="Messages" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch" Padding="0"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel"
+                     ItemContainerStyle="{StaticResource PlainItem}" ItemTemplate="{StaticResource ChatMessageTemplate}"/>
+        </DockPanel>
+    </Border>
+</UserControl>

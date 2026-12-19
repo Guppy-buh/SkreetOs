@@ -13,6 +13,7 @@ namespace SkreetOs
 {
     public partial class App : Application
     {
+        readonly System.Threading.CancellationTokenSource dockStop = new();
         // Keep the existing IPC protocol during upgrades so two tray processes can't run together.
         const string MutexName = "AgentDashboard.SingleInstance.v1";
         const string ShowEventName = "AgentDashboard.Show.v1";
@@ -173,6 +174,7 @@ namespace SkreetOs
             tray.BalloonTipClicked += (s, a) => { ShowWindow(); var act = notifyClick; notifyClick = null; act?.Invoke(); };
 
             window = new MainWindow();
+            _ = window.ServeDockAsync(dockStop.Token);
             if (restart >= 0 && e.Args.Contains("--chat-tab")) window.ChatTab.IsSelected = true;
             SessionEnding += (s, a) => window?.SavePanes(force: true); // Windows sign-out / shutdown
             if (!e.Args.Contains("--minimized")) ShowWindow();
@@ -301,6 +303,7 @@ namespace SkreetOs
 
         protected override void OnExit(ExitEventArgs e)
         {
+            dockStop.Cancel();
             if (tray != null) tray.Visible = false;
             base.OnExit(e);
         }

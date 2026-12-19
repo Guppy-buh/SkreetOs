@@ -148,6 +148,7 @@ namespace SkreetOs
             GotKeyboardFocus += (s, e) => { if (!CommandPalette.RestoringFocus) MarkRead(); };
             PreviewMouseDown += (s, e) => MarkRead();
             PreviewKeyDown += (s, e) => MarkRead();
+            UpdateVoiceButton();   // ChatPane.Voice.cs
             InitScale();   // Ctrl+wheel size (ChatPane.Scale.cs)
             // F2 anywhere in the pane renames it (like renaming a file).
             PreviewKeyDown += (s, e) =>
@@ -323,7 +324,8 @@ namespace SkreetOs
             AgentName = Chat.AgentName, Effort = effort, Name = CustomName,
             ExtraDirs = chips.Where(c => c.IsFolder).Select(c => c.Path).ToList(),
             TaskId = TaskId, AgentId = TaskAgentId,
-            Scale = Math.Abs(TextScale - 1) < 0.001 ? null : TextScale
+            Scale = Math.Abs(TextScale - 1) < 0.001 ? null : TextScale,
+            Muted = VoiceMuted
         };
 
         public void ApplyState(PaneState s)
@@ -340,6 +342,7 @@ namespace SkreetOs
             CustomName = CleanName(s.Name);
             TaskId = s.TaskId; TaskAgentId = s.AgentId;
             if (s.Scale is double scale) SetScale(scale, hint: false);
+            VoiceMuted = s.Muted; UpdateVoiceButton();
             TryOpenPending();
             UpdateHeader();
         }
@@ -859,6 +862,7 @@ namespace SkreetOs
         {
             if (Busy) return;
             pendingSessionId = null;
+            VoiceReader.Stop(this);
             Chat = new ChatSession { Tool = Tool, AgentName = Chat.Tool == Tool ? Chat.AgentName : null };
             Messages.ItemsSource = Chat.Messages;
             forkNext = false; chatFolder = null; Failed = false;
@@ -882,6 +886,7 @@ namespace SkreetOs
                 tool = s.Source;
                 FillFrameworkChoices();
             }
+            VoiceReader.Stop(this);
             Chat = new ChatSession { Tool = s.Source, SessionId = s.Id, AgentName = Chat.Tool == s.Source ? Chat.AgentName : null };
             Messages.ItemsSource = Chat.Messages;
             grantDirs.Clear();
@@ -1063,7 +1068,7 @@ namespace SkreetOs
                 !string.Equals(chatFolder.TrimEnd('\\'), Folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
             {
                 Chat.SessionId = null; forkNext = false;
-                Chat.Messages.Add(Note("The folder changed, so this message starts a new " + Provider.Speaker + " chat in " + Folder + "."));
+                AddLive(Chat, Note("The folder changed, so this message starts a new " + Provider.Speaker + " chat in " + Folder + "."));
             }
             chatFolder = Folder;
             pendingSessionId = null;
@@ -1097,7 +1102,7 @@ namespace SkreetOs
                     var run = BeginRun(chat, prompt);
                     opts.HookToken = hookToken;
                     code = await ChatRunner.RunTurn(chat, prompt, opts,
-                        m => Dispatcher.Invoke(() => { m.ProjectFolder = opts.Folder; chat.Messages.Add(m); }),
+                        m => Dispatcher.Invoke(() => { m.ProjectFolder = opts.Folder; AddLive(chat, m); }),
                         (label, detail) => Dispatcher.Invoke(() =>
                         {
                             if (!stopping && chat == Chat) SetActivity(label, detail);
@@ -1123,7 +1128,7 @@ namespace SkreetOs
                     if (chat != Chat || queued.Count == 0 || !CanResume || (!interrupting && (code != 0 || stopping))) break;
                     if (!Directory.Exists(opts.Folder)) break;
                     // The previous CLI has exited. Only now may the next one resume its session.
-                    if (interrupting) chat.Messages.Add(Note("Interrupted. Sending your next prompt."));
+                    if (interrupting) AddLive(chat, Note("Interrupted. Sending your next prompt."));
                     interrupting = stopping = false;
                     InterruptBtn.IsEnabled = SendBtn.IsEnabled = true;
                     prompt = queued.First.Value;
@@ -1134,7 +1139,7 @@ namespace SkreetOs
                     code = -1;
                 }
             }
-            catch (Exception ex) { chat.Messages.Add(Note("Could not run the CLI: " + ex.Message)); }
+            catch (Exception ex) { AddLive(chat, Note("Could not run the CLI: " + ex.Message)); }
             finally
             {
                 process = null;
@@ -1148,7 +1153,7 @@ namespace SkreetOs
             if (queued.Count > 0)
             {
                 RecallQueued();
-                chat.Messages.Add(Note("Unsent prompts returned to the editor for review."));
+                AddLive(chat, Note("Unsent prompts returned to the editor for review."));
             }
             var reply = chat.Messages.LastOrDefault(m => !m.IsUser && m.HasText);
             finishedAt = DateTime.UtcNow;

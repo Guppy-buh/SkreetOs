@@ -37,6 +37,8 @@
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                         <Button x:Name="RestoreBtn" Style="{StaticResource Icon}" Content="&#xE73F;" Click="Restore_Click" Visibility="Collapsed"
                                 ToolTip="Restore the layout (or double-click the header)" AutomationProperties.Name="Restore layout"/>
+                        <Button x:Name="VoiceBtn" Style="{StaticResource Icon}" Content="&#xE767;" Click="Voice_Click" Visibility="Collapsed"
+                                AutomationProperties.Name="Mute voice"/>
                         <Button x:Name="HistoryBtn" Style="{StaticResource Icon}" Content="&#xE81C;" Click="History_Click"
                                 ToolTip="Earlier chats: pick one to view and continue" AutomationProperties.Name="Chat history"/>
                         <Button x:Name="NewChatBtn" Style="{StaticResource Icon}" Content="&#xE70F;" Click="NewChat_Click"

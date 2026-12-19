@@ -44,8 +44,7 @@ namespace SkreetOs
         {
             var doc = new FlowDocument { PagePadding = new Thickness(0) };
             var text = message?.Text ?? "";
-            bool literal = message == null || message.IsUser || message.Speaker == "SkreetOs" ||
-                message.Tools.Any(t => t.Name == "shell" || t.Name?.StartsWith("shell (exit ", StringComparison.Ordinal) == true);
+            bool literal = message == null || message.IsUser || message.Speaker == "SkreetOs" || message.IsShellOutput;
             if (!literal && text.Length > 0 && text.Length <= 100000)
             {
                 try

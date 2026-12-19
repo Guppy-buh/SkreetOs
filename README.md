@@ -32,6 +32,11 @@ Built with WPF on .NET 10.
 - **Pane size:** Ctrl+mouse wheel resizes one pane (60–200%) and Ctrl+Shift+wheel resizes all of them. Ctrl+0 / Ctrl+Shift+0 reset the size, and Ctrl+plus/minus step it. Each pane remembers its size.
 - Each pane stays scrolled to the newest message, including after a resize or reopening it.
 
+### Voice
+- SkreetOs reads each new chat pane message aloud, one at a time, and says the pane's name when a different pane starts talking.
+- There are two natural voices: **Heart** (female) and **Michael** (male). They run on your PC, so no text leaves it. `build.ps1` downloads them once (about 330 MB). Your own prompts, code blocks and command output aren't read out.
+- The speaker button in a pane's header mutes that pane. Choose the voice, speed and volume, or turn it off, under **Settings → Connections → Voice**. Ctrl+K also has **Turn voice off** and **Stop reading**.
+
 ### Live approvals
 When a Claude agent wants to do something its permission mode doesn't allow, it **waits for you** instead of being refused. A card shows:
 - the exact command, file or URL
@@ -135,6 +140,7 @@ SkreetOs/
 │  └─ Terminal/         ConPTY, VT parser and terminal view
 ├─ hook/                SkreetOs.Hook.exe, the Claude Code hook that reports pane status
 ├─ tests/               Discovery.csproj, the console test runner
+├─ get-voices.ps1       Downloads the voices once (run by build.ps1)
 ├─ build.ps1            Build / stage-update script
 ├─ Build SkreetOs.cmd   Shortcut for build.ps1
 ├─ Open SkreetOs.cmd    Starts the app, applying a staged update first if SkreetOs is closed
@@ -173,6 +179,7 @@ SkreetOs/
 | History, tasks, projects | `%USERPROFILE%\.skreetos\skreetos.db` |
 | Facts | `%USERPROFILE%\.skreetos\context\` |
 | Task worktrees | `%USERPROFILE%\.skreetos\worktrees\` |
+| Downloaded voices | `%LOCALAPPDATA%\SkreetOs\voices\` |
 | Verified hook copy | `%LOCALAPPDATA%\SkreetOs\hook\` |
 | Start at sign-in | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\SkreetOs` |
 
@@ -195,4 +202,4 @@ SkreetOs/
 
 ---
 
-Third-party: [Markdig](https://github.com/xoofx/markdig) (BSD-2-Clause, see `src/Markdig.LICENSE.txt`).
+Third-party: [Markdig](https://github.com/xoofx/markdig) (BSD-2-Clause, see `src/Markdig.LICENSE.txt`), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0, includes the GPL-3.0 eSpeak NG) and the [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) voice model (Apache-2.0).

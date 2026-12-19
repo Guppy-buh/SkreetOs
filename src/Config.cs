@@ -26,6 +26,7 @@ namespace SkreetOs
         public long? TaskId { get; set; }   // the task queue item this pane's agent works on (Store.Tasks.cs); null = none
         public long? AgentId { get; set; }  // that agent's row in the history database
         public double? Scale { get; set; }  // the pane's Ctrl+wheel size (ChatPane.Scale.cs); null = 100%
+        public bool Muted { get; set; }     // the voice skips this pane (ChatPane.Voice.cs)
     }
 
     // What "New task" last used for one framework, so the next launch starts from it.
@@ -85,6 +86,16 @@ namespace SkreetOs
         public bool Waiting { get; set; } = true;        // a chat stopped mid-turn (likely waiting for permission)
     }
 
+    // Reading new chat pane messages aloud (VoiceReader.cs).
+    public class VoiceSettings
+    {
+        public bool Enabled { get; set; } = true;
+        public string Voice { get; set; }                // the Id of one of NeuralVoices.All; null = the first
+        public int Rate { get; set; }                    // -10 (slow) to 10 (fast)
+        public int Volume { get; set; } = 100;           // 0 to 100
+        public bool SayPaneName { get; set; } = true;    // say the pane's name when a different pane starts talking
+    }
+
     public class HelperSettings
     {
         public bool LiveStatus { get; set; } = true;     // a one-phrase status for each prompt, in the pane's header
@@ -135,6 +146,7 @@ namespace SkreetOs
     {
         public string Theme { get; set; } = "SkreetOs";
         public AlertSettings Alerts { get; set; } = new AlertSettings();
+        public VoiceSettings Voice { get; set; } = new VoiceSettings();
         public bool StartWithWindows { get; set; } = true;
         public bool CompactRows { get; set; }   // tables use compact rows (25px) instead of comfortable (31px)
         public string OverviewChartMetric { get; set; } = "sessions";   // Overview activity chart: sessions, messages or tokens
@@ -212,6 +224,7 @@ namespace SkreetOs
         {
             c.Appearance ??= new AppearanceSettings { Density = c.CompactRows ? "Compact" : "Comfortable" };
             c.MaxAgents = AgentLimit.Normalize(c.MaxAgents);
+            c.Voice ??= new VoiceSettings();
             c.Worktrees ??= new WorktreeSettings();
             if (c.Worktrees.ArchiveRetentionDays < 0) c.Worktrees.ArchiveRetentionDays = WorktreeArchive.DefaultRetentionDays;
             return c;

@@ -149,6 +149,9 @@ namespace SkreetOs
                 target.NewChat();
                 ShowPane(target);
             });
+            Add(true, App.Config.Voice.Enabled ? "Turn voice off" : "Turn voice on", "Read new chat messages aloud", "voice speech speak read aloud tts sound mute",
+                () => SetVoiceEnabled(!App.Config.Voice.Enabled));
+            Add(VoiceReader.Speaking, "Stop reading", "Skip the messages being read aloud", "voice speech quiet silence shut up stop skip", VoiceReader.StopAll);
             Add(alerts.Count > 0, "Clear alerts", alerts.Count == 1 ? "1 alert" : $"{alerts.Count} alerts", "dismiss notifications recent alerts", ClearAlerts);
             Add(true, "Refresh now", "Rescan every connected tool", "reload rescan update", ForceFullRefresh);
             Add(true, "Open settings folder", AppConfig.Dir, "config json", () => OpenConfig_Click(null, null));

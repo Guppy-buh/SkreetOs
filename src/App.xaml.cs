@@ -294,6 +294,7 @@ namespace SkreetOs
         public void Quit()
         {
             Exiting = true;
+            VoiceReader.StopAll();
             window?.StopAutomations();
             window?.SavePanes(force: true);
             if (tray != null) { tray.Visible = false; tray.Dispose(); }

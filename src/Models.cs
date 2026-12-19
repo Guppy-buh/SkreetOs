@@ -24,6 +24,7 @@ namespace SkreetOs
         public bool IsUser => Role == "user";
         public bool HasText => !string.IsNullOrWhiteSpace(Text);
         public bool HasTools => Tools.Count > 0;
+        public bool IsShellOutput => Tools.Exists(t => t.Name == "shell" || t.Name?.StartsWith("shell (exit ", StringComparison.Ordinal) == true);
         // "claude-opus-5-5  Fri 18 Dec, 00:14": the model (else who replied, when the model isn't known) and when.
         public string Header =>
             (IsUser ? "You" : string.IsNullOrEmpty(Model) ? Speaker : Model) +

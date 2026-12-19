@@ -68,6 +68,7 @@ namespace SkreetOs
             // Ctrl+Shift+wheel sizes every pane alike (ChatPane.Scale.cs); sizes are saved with the panes.
             pane.ScaleAllRequested += (p, scale) => ScaleAllPanes(scale);
             pane.ScaleChanged += p => SavePanes();
+            pane.VoiceMutedChanged += p => SavePanes();
             WatchPaneForOrchestrator(pane);   // what agents do reaches the orchestrator's watcher (MainWindow.Orchestrator.cs)
         }
 

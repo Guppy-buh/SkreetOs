@@ -37,6 +37,7 @@ namespace SkreetOs
 
             StartupCheck.IsChecked = App.Config.StartWithWindows;
             InitAlertSettings();
+            InitVoiceSettings();   // MainWindow.Voice.cs
             AgentSearch.TextChanged += (s, e) => AgentSearchHint.Visibility = AgentSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             BuildEccButtons();
@@ -944,6 +945,7 @@ namespace SkreetOs
 
         void RemovePane(ChatPane pane)
         {
+            VoiceReader.Stop(pane);
             ForgetPane(pane);   // while it's still in the list, so Single can move to its neighbour
             panes.Remove(pane);
             foreach (var a in alerts.Where(a => a.Pane == pane).ToList()) alerts.Remove(a);
@@ -1190,6 +1192,13 @@ namespace SkreetOs
                     ContextScroll.ScrollToEnd();
                     await Task.Delay(500);
                     Render(Path.Combine(dir, "context-end.png"));
+                }
+                // So is Connections: the alert and voice settings are at the bottom.
+                if (Tabs.SelectedItem == ConnectionsTab)
+                {
+                    ConnectionsScroll.ScrollToEnd();
+                    await Task.Delay(500);
+                    Render(Path.Combine(dir, "connections-end.png"));
                 }
             }
             // The transcript drawer, opened on the newest session.

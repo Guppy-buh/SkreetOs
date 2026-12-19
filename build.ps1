@@ -17,6 +17,9 @@ if ($Check) {
     exit $LASTEXITCODE
 }
 
+# SkreetOs's own voices: downloaded once, kept outside App\. Without them the app still builds, but can't read aloud.
+powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'get-voices.ps1')
+
 $exe = [IO.Path]::GetFullPath((Join-Path $app 'SkreetOs.exe'))
 $running = @(Get-Process SkreetOs -ErrorAction SilentlyContinue | Where-Object {
     try { $_.Path -and [IO.Path]::GetFullPath($_.Path) -ieq $exe } catch { $false } }).Count -gt 0

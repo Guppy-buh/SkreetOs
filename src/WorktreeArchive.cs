@@ -11,12 +11,14 @@ namespace SkreetOs
     //   info.json             what it was: repo, worktree, branch, base, the commit it was on, when
     //   status.txt            git status of the worktree at the time
     //   uncommitted.patch     staged and unstaged edits to tracked files (git apply --binary uncommitted.patch)
+    //   staged.patch          what was staged, only when the files on disk differ from it (git apply --cached --binary)
     //   untracked/            new files git didn't know about yet (ignored files are not kept)
     //   commits/*.patch       commits not in the base branch (git am commits/*.patch)
     //   commits.bundle        the same commits, exactly (git fetch commits.bundle HEAD)
     //   files/                a plain copy, only when the folder was no longer a git worktree
     // An archive is written to <name>.partial and renamed when complete, so a finished name is always a whole archive.
-    public static class WorktreeArchive
+    // WorktreeRestore.cs puts one back when its task is reopened.
+    public static partial class WorktreeArchive
     {
         public static string Root { get; set; } = Path.Combine(AppConfig.Dir, "archives", "worktrees");   // --snapshot and tests use their own
 
@@ -38,9 +40,15 @@ namespace SkreetOs
             public string Head { get; set; }
             public int UnmergedCommits { get; set; }
             public bool UncommittedChanges { get; set; }
+            public string PatchHash { get; set; }          // SHA-256 of uncommitted.patch (archives from before restore lack it)
+            public string StagedHash { get; set; }         // and of staged.patch; null = there is none
             public int UntrackedFiles { get; set; }
             public bool PlainCopy { get; set; }
             public DateTime ArchivedUtc { get; set; }
+            public string BaseCommit { get; set; }         // where the work left Base (archives from before restore lack it)
+            public DateTime? LastTriedUtc { get; set; }    // the last try to restore it
+            public DateTime? RestoredUtc { get; set; }     // restored and verified
+            public string RestoredTo { get; set; }
         }
 
         // Archives a worktree's uncommitted changes, new files and commits not in baseRef. Returns the archive folder,
@@ -70,14 +78,26 @@ namespace SkreetOs
                     if (Git.Run(worktree, "rev-parse", "--verify", "-q", "HEAD").Ok)
                     {
                         var patch = Path.Combine(partial, "uncommitted.patch");
-                        Must(Git.Run(worktree, "diff", "--binary", "--no-ext-diff", "--output=" + patch, "HEAD"), "git diff");
+                        Must(Git.Run(worktree, "diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "-U3",
+                            "--src-prefix=a/", "--dst-prefix=b/", "--output=" + patch, "HEAD"), "git diff");
                         if (!File.Exists(patch)) throw new IOException("git diff didn't write " + patch);
-                        if (new FileInfo(patch).Length == 0) File.Delete(patch); else info.UncommittedChanges = true;
+                        if (new FileInfo(patch).Length == 0) File.Delete(patch); else { info.UncommittedChanges = true; info.PatchHash = FileHash(patch); }
+                        // That patch is HEAD against the files on disk. A version that was staged and then edited again (or
+                        // undone on disk) is only in the index, which goes with the worktree.
+                        if (Git.Run(worktree, "diff", "--quiet").Code == 1 && Must(Git.Run(worktree, "ls-files", "-u"), "git ls-files").Out.Trim() == "")
+                        {
+                            var staged = Path.Combine(partial, "staged.patch");
+                            Must(Git.Run(worktree, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "-U3",
+                                "--src-prefix=a/", "--dst-prefix=b/", "--output=" + staged, "HEAD"), "git diff --cached");
+                            if (new FileInfo(staged).Length == 0) File.Delete(staged); else info.StagedHash = FileHash(staged);
+                        }
                     }
                     var untracked = Must(Git.Run(worktree, "ls-files", "--others", "--exclude-standard", "-z"), "git ls-files");
                     foreach (var rel in untracked.Out.Split('\0', StringSplitOptions.RemoveEmptyEntries))
                     {
                         var from = Path.Combine(worktree, rel.Replace('/', '\\'));
+                        // Git lists a repository inside the worktree as one folder ("nested/"). Skipping it would lose it.
+                        if (Directory.Exists(from)) throw new IOException($"{rel.TrimEnd('/')} is a git repository of its own, which an archive can't hold. Move it out of the worktree first");
                         if (!File.Exists(from)) continue;   // gone since git listed it
                         var to = Path.Combine(partial, "untracked", rel.Replace('/', '\\'));
                         Directory.CreateDirectory(Path.GetDirectoryName(to));
@@ -98,6 +118,7 @@ namespace SkreetOs
                     info.Head = Git.Run(gitDir, "rev-parse", tip).Out.Trim();
                     var range = baseRef != null && Git.Run(gitDir, "rev-parse", "--verify", "-q", baseRef + "^{commit}").Ok ? baseRef + ".." + tip : tip;
                     var count = Must(Git.Run(gitDir, "rev-list", "--count", range), "git rev-list");
+                    if (baseRef != null) info.BaseCommit = MergeBase(gitDir, baseRef, tip);
                     info.UnmergedCommits = int.TryParse(count.Out.Trim(), out var c) ? c : throw new IOException("git rev-list gave no count: " + count.Out);
                     if (info.UnmergedCommits > 0)
                     {
@@ -117,6 +138,7 @@ namespace SkreetOs
                     "To get the work back, in a checkout of that repository:\r\n" +
                     "  commits:      git am <this folder>\\commits\\*.patch   (or: git fetch <this folder>\\commits.bundle HEAD)\r\n" +
                     "  uncommitted:  git apply --binary <this folder>\\uncommitted.patch\r\n" +
+                    "  staged:       git apply --cached --binary <this folder>\\staged.patch   (only there if what was staged differed from the files)\r\n" +
                     "  new files:    copy them from untracked\\ (or files\\ for a plain copy)\r\n");
                 Directory.Move(partial, final);
                 return new Result(final, null);
@@ -137,16 +159,22 @@ namespace SkreetOs
             int removed = 0;
             foreach (var dir in Directory.EnumerateDirectories(Root).ToList())
             {
+                string claimed = null;
                 try
                 {
                     bool partial = dir.EndsWith(Partial, StringComparison.OrdinalIgnoreCase);
                     var infoFile = Path.Combine(dir, "info.json");
                     if (!partial && !File.Exists(infoFile)) continue;   // not ours
+                    // Claimed from the age check to the deletion, so a restore can't start in between.
+                    lock (restoring) if (!restoring.Add(Path.GetFullPath(dir))) continue;
+                    claimed = Path.GetFullPath(dir);
                     var when = partial ? Directory.GetCreationTimeUtc(dir) : ArchivedUtc(infoFile) ?? Directory.GetCreationTimeUtc(dir);
+                    if (!partial && ReadInfo(dir)?.LastTriedUtc is DateTime tried && tried > when) when = tried;
                     bool old = partial ? now - when > TimeSpan.FromDays(1) : retentionDays > 0 && now - when > TimeSpan.FromDays(retentionDays);
                     if (old && DeleteTree(dir)) removed++;
                 }
                 catch { }
+                finally { if (claimed != null) lock (restoring) restoring.Remove(claimed); }
             }
             return removed;
         }

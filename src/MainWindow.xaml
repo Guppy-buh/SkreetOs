@@ -333,6 +333,8 @@
                 </Popup>
             </Grid>
         </Border>
+        <!-- Undo after completing a task, and the offer to restore a reopened task's worktree (MainWindow.TaskCare.cs) -->
+        <StackPanel x:Name="TaskNotices" DockPanel.Dock="Bottom" Margin="8,0,8,2" Visibility="Collapsed"/>
         <TabControl x:Name="Tabs" Margin="8,8,8,6">
             <!-- No tab row: the right-hand sidebar ("SideBar", MainWindow.TitleBar.cs) switches pages. -->
             <TabControl.Template>
@@ -451,11 +453,23 @@
                 <DockPanel Margin="4,0,4,0">
                     <DockPanel DockPanel.Dock="Top" Margin="2,0,0,10">
                         <Button DockPanel.Dock="Right" Content="New task" Padding="14,5" Click="NewTask_Click" ToolTip="New task (Ctrl+Shift+N)"/>
+                        <Button x:Name="CleanerBtn" DockPanel.Dock="Right" Content="Clean up" Padding="14,5" Margin="0,0,8,0" Click="CleanerToggle_Click"
+                                ToolTip="Suggests finished tasks to complete or archive"/>
                         <StackPanel>
                             <TextBlock Text="Tasks" FontSize="20" FontWeight="SemiBold"/>
                             <TextBlock x:Name="BoardScope" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0"/>
                         </StackPanel>
                     </DockPanel>
+                    <!-- the task cleaner's suggestions (MainWindow.TaskCare.cs) -->
+                    <Border x:Name="CleanerPanel" DockPanel.Dock="Top" Margin="0,0,0,10" Padding="10,8,10,6" Visibility="Collapsed"
+                            Background="{StaticResource Sunken}" BorderBrush="{StaticResource SurfaceLine}" BorderThickness="1" CornerRadius="{DynamicResource RadiusCard}">
+                        <DockPanel>
+                            <TextBlock x:Name="CleanerNote" DockPanel.Dock="Top" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="2,0,0,6"/>
+                            <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="CleanerRows"/>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
                     <Grid x:Name="Board">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>

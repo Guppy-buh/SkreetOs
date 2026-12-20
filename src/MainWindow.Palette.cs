@@ -98,6 +98,9 @@ namespace SkreetOs
             Add(Tabs.SelectedItem != ChatTab, "Go to Chat", null, "tab panes alerts", () => { CloseDrawer(); Tabs.SelectedItem = ChatTab; });
             // Task queue (MainWindow.Tasks.cs)
             Add(Tabs.SelectedItem != TasksTab, "Tasks", $"{Plural(openTasks.Count, "open task")} · the board", "go to tab tasks board queue kanban backlog qa", () => NavTasks_Click(null, null));
+            Add(true, "Clean up finished tasks", "Suggests tasks to complete or archive; you confirm each one", "cleaner tidy done resolve archive worktree", OpenCleaner);
+            if (notices.LastOrDefault(n => n.Undo != null) is TaskNotice undo)
+                Add(true, $"Undo completing {undo.Undo.Key}", $"Back to {StatusName(undo.Undo.From)}", "undo reopen task resolved cancelled", () => UndoClose(undo));
             Add(Tabs.SelectedItem != ReviewTab, "Review", "What agents changed in their worktrees: diff, merge or discard", "go to tab review diff changes merge worktree git branch", () => OpenReview(null));
             // Orchestrator (MainWindow.Orchestrator.cs)
             Add(Tabs.SelectedItem != OrchestratorTab, "Orchestrator", $"One chat that files, launches and follows up on tasks · {Plural(needsYou.Count, "item")} need you", "go to orchestrator lead manager plan delegate needs you inbox", () => OpenOrchestrator());

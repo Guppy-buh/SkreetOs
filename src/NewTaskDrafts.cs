@@ -18,6 +18,7 @@ namespace SkreetOs
         public string Priority { get; set; }
         public bool Launch { get; set; } = true;
         public bool Worktree { get; set; }
+        public bool SkipRestore { get; set; }      // you unticked "Restore its archived worktree"
         public string Provider { get; set; }
         public string Model { get; set; }          // the model box's text; null = Default
         public string Effort { get; set; }

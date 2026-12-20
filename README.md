@@ -54,12 +54,19 @@ It offers **Allow once**, **Allow for this chat**, **Deny** and **Deny and stop*
 - **New task** (the rail's +, Ctrl+Shift+N or Ctrl+K) creates a task from a prompt. A helper model names it and sets its priority if you leave those blank.
 - A task can start a Claude, Codex or Gemini agent right away or on a schedule (once, hourly, daily, weekdays or weekly). When the agent finishes cleanly, the task moves to **QA**. Only you can resolve, cancel or reopen a task.
 - Mentioning a task key (like `AGE-012`) in a new prompt offers to add that prompt to the task.
+- Completing or cancelling a task shows **Undo** above the status bar for 10 minutes. It puts the task back as it was, including its schedules. (After **Commit and merge** it only reopens the task: the merge stays.)
+- **Clean up** on the Tasks page suggests tasks that look finished, and why. Nothing happens until you click:
+  - **Complete:** tasks in QA whose work is already merged, or that have nothing to merge and have been quiet for a day.
+  - **Archive:** tasks in QA with unmerged work nobody has touched for a week, and closed tasks whose worktree is still on disk. The work is archived first, then the folder is removed.
+  - **Keep** hides a suggestion until the task changes. Pinned and scheduled tasks, tasks that need you and tasks with a working agent are never suggested.
 
 ### Worktrees and Review
 - Tick **Work in its own git worktree** and the agent works on its own branch (`skreetos/<KEY>`) under `%USERPROFILE%\.skreetos\worktrees`, so your checkout is never touched.
 - The **Review** page lists those tasks with the files changed (+/− counts) and a coloured diff.
 - **Open plan** shows the project's plan file in place of the diff and follows changes to it. It uses the selected task's project (its worktree first), or the project of the chat pane you used last. It looks for `PLAN.md`, `IMPLEMENTATION_PLAN.md` or `IMPLEMENTATION-PLAN.md` in the project folder, `docs` and `.claude`, then for the newest `.md` file in `docs\plans`, `plans` or `.claude\plans`.
 - **Commit and merge** commits the worktree, merges it into the branch it came from (if a merge conflicts, it is undone), removes the worktree and resolves the task. **Discard** deletes the worktree and its branch. Both need a second click to confirm.
+- Every worktree is archived before it's removed: its unmerged commits, uncommitted edits and new files (not ignored ones). **Auto-clean** does this an hour after a task is closed, and archives are kept for 30 days. You can change both at the top of the Review page.
+- **Reopening a task** offers to restore its archived worktree. It's also a tick box when you start an agent on the task, and in the task's right-click menu. The work goes into a new folder, on the task's branch if that hasn't moved and on a new one otherwise, so nothing you have is overwritten. Everything is checked before the task uses it. If a step fails, the half-made copy is removed and the archive stays as it was.
 
 ### Orchestrator
 - A single chat (sidebar → **Orchestrator**) that sees every task and agent. It creates tasks, writes a full brief for each agent, starts agents (in parallel where possible), follows up and reschedules.
@@ -216,6 +223,7 @@ SkreetOs/
 | Daily backup of `skreetos.db` (if turned on) | `%USERPROFILE%\.skreetos\backups\skreetos.db` |
 | Facts | `%USERPROFILE%\.skreetos\context\` |
 | Task worktrees | `%USERPROFILE%\.skreetos\worktrees\` |
+| Archived worktrees | `%USERPROFILE%\.skreetos\archives\worktrees\` |
 | Downloaded voices | `%LOCALAPPDATA%\SkreetOs\voices\` |
 | Verified hook copy | `%LOCALAPPDATA%\SkreetOs\hook\` |
 | Start at sign-in | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\SkreetOs` |

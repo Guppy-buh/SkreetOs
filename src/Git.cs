@@ -99,6 +99,9 @@ namespace SkreetOs
             return clean.Length == 0 ? "repo" : clean.Length > 40 ? clean.Substring(0, 40) : clean;
         }
 
+        public static string WorktreePath(string repo, string name) =>
+            System.IO.Path.Combine(WorktreeRoot, SafeName(System.IO.Path.GetFileName(repo)) + "-" + Hash(repo), name);
+
         // Makes a worktree for a task on a new branch from the repository's current commit. Your uncommitted changes
         // stay in your checkout; the worktree starts from the last commit.
         public static (string Path, string Branch, string BaseBranch, string BaseCommit) CreateWorktree(string repo, string key)
@@ -107,7 +110,7 @@ namespace SkreetOs
             var baseBranch = CurrentBranch(repo);
             var branch = BranchFor(key);
             for (int n = 2; BranchExists(repo, branch); n++) branch = BranchFor(key) + "-" + n;
-            var path = System.IO.Path.Combine(WorktreeRoot, SafeName(System.IO.Path.GetFileName(repo)) + "-" + Hash(repo), branch.Substring("skreetos/".Length));
+            var path = WorktreePath(repo, branch.Substring("skreetos/".Length));
             if (Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any())
                 throw new InvalidOperationException("The worktree folder already exists: " + path);
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
@@ -335,7 +338,8 @@ namespace SkreetOs
             return result with { Archive = archive };
         }
 
-        static RemoveResult RemoveWorktreeNow(string repo, string path, string branch, string mergedInto, bool deleteBranch)
+        // Without archiving first: only for RemoveWorktree, and for a half-made restore (WorktreeRestore.cs).
+        internal static RemoveResult RemoveWorktreeNow(string repo, string path, string branch, string mergedInto, bool deleteBranch)
         {
             string problem = null;
             if (Directory.Exists(path ?? ""))
@@ -383,6 +387,10 @@ namespace SkreetOs
         }
 
         static string Join(string a, string b) => a == null ? b : a + " " + b;
+
+        // Whether some checkout of repo (the main one or a worktree) is on branch.
+        public static bool IsCheckedOut(string repo, string branch) =>
+            Lines(Run(repo, "worktree", "list", "--porcelain")).Any(l => l == "branch refs/heads/" + branch);
 
         // Whether git still lists path as one of repo's worktrees.
         public static bool IsRegisteredWorktree(string repo, string path)

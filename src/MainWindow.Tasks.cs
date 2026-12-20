@@ -781,7 +781,7 @@ namespace SkreetOs
         {
             try
             {
-                var named = await HelperModels.NameTask(prompt, App.Config.Helpers?.Provider);
+                var named = await HelperModels.NameTask(prompt);
                 if (named is not var (title, priority, summary)) return;
                 SkreetStore.Try(s =>
                 {

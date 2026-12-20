@@ -80,7 +80,7 @@ namespace SkreetOs
             var settings = App.Config?.Helpers;
             if (App.Snapshot || settings?.LiveStatus != true) return;
             string phrase = null;
-            try { phrase = await HelperModels.StatusPhrase(prompt, settings.Provider); } catch { }
+            try { phrase = await HelperModels.StatusPhrase(prompt); } catch { }
             if (phrase == null) return;
             if (id is long r) SkreetStore.Try(s => s.SetRunPhrase(r, phrase));
             if (run != tracker) return;   // a newer prompt gets its own label

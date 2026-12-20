@@ -29,7 +29,7 @@ Built with WPF on .NET 10.
 - Each pane runs **Claude Code**, **Codex** or **Gemini CLI**. Pick one from the pane's model menu.
 - Codex chats default to **GPT-6.3 Astra** with **medium** reasoning effort.
 - Panes show live status, such as working, done or **Needs you**, reported by Claude Code hooks.
-- **Helper models** add a short live status line to the pane header. They are small calls with no tools: Claude Haiku, Codex at low effort, or Gemini Flash-Lite.
+- **Helper models** add a short live status line to the pane header. They are small calls with no tools: Claude Haiku, Codex at low effort, or Gemini Flash-Lite. Under **Settings → Context → Helper models** you choose the order they're tried in and turn each one on or off. One that hits a usage limit or needs you to sign in is skipped for 10 minutes.
 - **Pane size:** Ctrl+mouse wheel resizes one pane (60–200%) and Ctrl+Shift+wheel resizes all of them. Ctrl+0 / Ctrl+Shift+0 reset the size, and Ctrl+plus/minus step it. Each pane remembers its size.
 - Each pane stays scrolled to the newest message, including after a resize or reopening it.
 
@@ -87,6 +87,7 @@ It offers **Allow once**, **Allow for this chat**, **Deny** and **Deny and stop*
 - Off by default and reachable only over your own [Tailscale](https://tailscale.com) network. See [iPhone access](#iphone-access) for the setup.
 
 ### Everything else
+- **Settings → Connections → Sign-in status** shows whether Claude Code and Codex are signed in, using their own status commands (`claude auth status`, `codex login status`). Gemini CLI has no such command, so it shows **Unknown** when installed. SkreetOs reads only the yes or no, never your account details or keys.
 - System tray app that can start when you sign in (turn this off under **Settings → Connections**).
 - Refreshes every 5 seconds while the window is open.
 - Optional daily backup of tasks and history. See [Daily backup](#daily-backup).
@@ -162,6 +163,7 @@ SkreetOs/
 │  ├─ MainWindow.*.cs   One partial per page/feature (Tasks, Review, Orchestrator, Terminals…)
 │  ├─ ChatPane.*.cs     Chat pane UI, runs, approvals, scaling
 │  ├─ Providers.cs      ChatProvider base class plus the Claude/Codex/Gemini providers
+│  ├─ ProviderStatus.cs Whether each agent CLI is signed in
 │  ├─ Store*.cs         SQLite storage (runs, hook events, projects, tasks)
 │  ├─ HookGuard.cs      Verifies and installs the hook executable
 │  ├─ StatusPipe.cs     Named-pipe server that receives hook events

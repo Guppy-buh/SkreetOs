@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Microsoft.Win32;
 
@@ -108,7 +109,32 @@ namespace SkreetOs
     public class HelperSettings
     {
         public bool LiveStatus { get; set; } = true;     // a one-phrase status for each prompt, in the pane's header
-        public string Provider { get; set; } = "auto";   // auto, claude, codex or gemini (HelperModels.Choices)
+        public List<string> Order { get; set; }          // provider ids, tried first to last (Settings → Context → Helper models)
+        public List<string> Off { get; set; }            // the ones helpers never use
+        public string Provider { get; set; }             // older files: the one to try first; Normalize moves it into Order
+
+        // Known ids only, once each, with any missing ones added at the end.
+        public void Normalize()
+        {
+            var first = Order ?? new List<string> { Provider };
+            Order = first.Concat(HelperModels.Ids).Where(HelperModels.Ids.Contains).Distinct().ToList();
+            Off = (Off ?? new List<string>()).Where(HelperModels.Ids.Contains).Distinct().ToList();
+            Provider = null;
+        }
+
+        // The lists are replaced, never changed in place: a helper call may be reading them on another thread.
+        public void Move(string id, int by)
+        {
+            var order = Order.ToList();
+            int from = order.IndexOf(id), to = from + by;
+            if (from < 0 || to < 0 || to >= order.Count) return;
+            order.RemoveAt(from);
+            order.Insert(to, id);
+            Order = order;
+        }
+
+        public bool IsOn(string id) => !Off.Contains(id);
+        public void Turn(string id, bool on) => Off = on ? Off.Where(x => x != id).ToList() : Off.Append(id).Distinct().ToList();
     }
 
     // Settings → Appearance (Themes.cs). Strings so config.json stays readable; Normalized() fixes anything invalid.
@@ -237,6 +263,8 @@ namespace SkreetOs
             c.Appearance ??= new AppearanceSettings { Density = c.CompactRows ? "Compact" : "Comfortable" };
             c.MaxAgents = AgentLimit.Normalize(c.MaxAgents);
             c.Voice ??= new VoiceSettings();
+            c.Helpers ??= new HelperSettings();
+            c.Helpers.Normalize();
             c.Worktrees ??= new WorktreeSettings();
             c.Remote ??= new RemoteSettings();
             c.Remote.Listen = RemoteNetwork.Mode(c.Remote.Listen);

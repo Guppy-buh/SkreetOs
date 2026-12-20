@@ -37,6 +37,7 @@ namespace SkreetOs
 
             StartupCheck.IsChecked = App.Config.StartWithWindows;
             InitAlertSettings();
+            InitProviders();   // MainWindow.Providers.cs: sign-in status
             InitVoiceSettings();   // MainWindow.Voice.cs
             InitRemoteSettings();   // MainWindow.Remote.cs: the phone web app
             InitBackupSettings();   // MainWindow.Backup.cs

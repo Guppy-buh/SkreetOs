@@ -1473,6 +1473,15 @@
                     <StackPanel Margin="0,0,12,12">
                         <TextBlock TextWrapping="Wrap" Margin="0,0,0,12" Foreground="{StaticResource Muted}"
                                    Text="Each AI tool keeps its own login (your Claude, ChatGPT, Google or other subscription). Connecting a tool here only lets this app read the history files that tool saves on this PC. Nothing is uploaded anywhere."/>
+                        <Border Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Sign-in status" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,8"
+                                           Text="Asked through each tool's own status command. SkreetOs reads only whether you're signed in, never your account details or keys."/>
+                                <StackPanel x:Name="SignInRows"/>
+                                <Button x:Name="SignInCheckBtn" Content="Check again" Click="SignInCheck_Click" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+                            </StackPanel>
+                        </Border>
                         <ItemsControl x:Name="ConnRows">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>

@@ -204,7 +204,7 @@ namespace SkreetOs
                     var why = error ?? HelperModels.LastError;
                     Add(role, (watch ? "The watcher couldn't reach a model" : "I couldn't reach a model for this turn") +
                               (string.IsNullOrWhiteSpace(why) ? "." : ": " + Util.OneLine(why, 300)) +
-                              (watch ? "" : " Nothing was changed. Check Settings → Helper models, then try again."));
+                              (watch ? "" : " Nothing was changed. Check Settings → Context → Helper models, then try again."));
                     return;
                 }
                 var (reply, actions) = ParseReply(r);

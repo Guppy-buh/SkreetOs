@@ -15,6 +15,7 @@ namespace SkreetOs
             SkreetOs for Linux
 
               (no options)          start SkreetOs and open it in your browser; if it already runs, open it again
+              --hub PROFILE         dedicated personal or work system service (optionally --pair)
               --folder DIR          add a project folder to choose from
               --port N              port to use (default 8377); remembered
               --listen WHO          local: this computer only (default) · tailscale: also your tailnet · all: also your home
@@ -28,7 +29,7 @@ namespace SkreetOs
 
         sealed class Arguments
         {
-            public string Folder, Listen, Data, Problem;
+            public string Folder, Listen, Data, Problem, Hub;
             public int? Port;
             public bool Pair, NoBrowser, Check, Help;
         }
@@ -41,6 +42,10 @@ namespace SkreetOs
                 string Value() { if (++i < args.Length) return args[i]; a.Problem = args[i - 1] + " needs a value."; return null; }
                 switch (args[i])
                 {
+                    case "--hub":
+                        if (a.Hub != null) a.Problem = "Specify just one hub profile.";
+                        else a.Hub = Value();
+                        break;
                     case "--folder": a.Folder = Value(); break;
                     case "--data": a.Data = Value(); break;
                     case "--listen":
@@ -61,15 +66,47 @@ namespace SkreetOs
             return a;
         }
 
+        internal static int HubPort(string profile, string user, string home) =>
+            user == "skreetos-" + profile && home == "/home/" + user
+                ? profile switch { "personal" => 8377, "work" => 8378, _ => 0 } : 0;
+
         static int Main(string[] args)
         {
             var a = Parse(args);
             if (a.Problem != null) { Console.Error.WriteLine(a.Problem + " See --help."); return 2; }
             if (a.Help) { Console.WriteLine(Help); return 0; }
+            if (a.Hub != null)
+            {
+                int hubPort = HubPort(a.Hub, Environment.UserName, Platform.Home);
+                string runtime = "/run/skreetos-" + a.Hub;
+                if (hubPort == 0 || args.Length != (a.Pair ? 3 : 2) ||
+                    Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") != runtime || !Directory.Exists(runtime))
+                {
+                    Console.Error.WriteLine("Use --hub personal or work with its matching service account, home and runtime directory, optionally --pair.");
+                    return 2;
+                }
+                Platform.UseFolder(Path.Combine(Platform.Home, ".local/share/skreetos-hub"));
+                if (a.Pair)
+                {
+                    var reply = RunningCopy.Ask("pair");
+                    if (reply == null) { Console.Error.WriteLine("Cannot reach the " + a.Hub + " hub."); return 1; }
+                    Console.WriteLine(a.Hub + ": " + reply);
+                    return 0;
+                }
+                a.Port = hubPort;
+                a.Listen = "tailscale";
+                a.NoBrowser = true;
+                a.Folder = Directory.CreateDirectory(Path.Combine(Platform.Home, "projects")).FullName;
+            }
+            else if (Environment.UserName is "skreetos-personal" or "skreetos-work" && !a.Check)
+            {
+                Console.Error.WriteLine("Dedicated account requires an explicit --hub profile.");
+                return 2;
+            }
             if (a.Data != null) Platform.UseFolder(a.Data);
             if (a.Check) return Check();
 
-            if (RunningCopy.Ask(a.Pair ? "pair" : a.NoBrowser ? "address" : "open") is string answer)
+            if (a.Hub == null && RunningCopy.Ask(a.Pair ? "pair" : a.NoBrowser ? "address" : "open") is string answer)
             {
                 Console.WriteLine(a.Pair || a.NoBrowser ? answer : "SkreetOs is already running: opened " + answer);
                 if (a.Folder != null || a.Port != null || a.Listen != null) Console.WriteLine("Quit it (Ctrl+C in its terminal) and start it again for the other options to count.");
@@ -101,7 +138,7 @@ namespace SkreetOs
             Session session = null;
             loop.Post(async () =>
             {
-                try { session = new Session(loop, config); await session.Start(!a.NoBrowser, a.Pair, stop.Token); }
+                try { session = new Session(loop, config, a.Hub); await session.Start(!a.NoBrowser, a.Pair, stop.Token); }
                 catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or InvalidOperationException)
                 {
                     Console.Error.WriteLine($"SkreetOs couldn't listen on port {config.Remote.Port}: {ex.Message.TrimEnd('.')}. Try another one: --port 8400");
@@ -148,7 +185,9 @@ namespace SkreetOs
             string Mode => config.Remote.Enabled ? config.Remote.Listen : "local";
             string Local => $"http://127.0.0.1:{config.Remote.Port}";
 
-            public Session(MainLoop loop, AppConfig config)
+            readonly string profile;
+
+            public Session(MainLoop loop, AppConfig config, string profile)
             {
                 this.loop = loop;
                 this.config = config;
@@ -160,7 +199,8 @@ namespace SkreetOs
                     try { config.Save(); }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.Error.WriteLine("SkreetOs couldn't save the paired browser: " + ex.Message); }
                 });
-                server = new RemoteServer(host, auth);
+                this.profile = profile;
+                server = new RemoteServer(host, auth, profile: profile);
             }
 
             public async Task Start(bool browser, bool pair, CancellationToken stop)
@@ -169,6 +209,7 @@ namespace SkreetOs
                 timers.Add(new Timer(_ => loop.Post(host.Tick), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2)));
                 if (Mode != "local") timers.Add(new Timer(_ => loop.Post(() => _ = CheckTailscale()), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15)));
                 _ = RunningCopy.Listen(command => loop.Do(() => command switch { "pair" => Pair(), "address" => Address(), _ => Open() }), stop);
+                if (profile != null) return;   // Only issue a pairing code on explicit request.
                 foreach (var p in Providers.All.Where(p => p.Availability() != null)) Console.WriteLine($"{p.Name}: {p.Availability()}");
                 if (pair) Console.WriteLine(Pair());
                 if (browser) Open(); else if (!pair) Console.WriteLine(Address());
@@ -189,6 +230,14 @@ namespace SkreetOs
             string Pair()
             {
                 if (Mode == "local") return "Only this computer can connect. To use another device, start SkreetOs with --listen tailscale (or --listen all for your home network).";
+                if (profile != null)
+                {
+                    // Host-only cookies still travel to every port on a host. Recommend separate hosts too.
+                    var ip = tailscale.Addresses.FirstOrDefault(x => x.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
+                    if (ip == null) return "Waiting for Tailscale IPv4. Try again shortly.";
+                    var hubHost = profile == "work" ? tailscale.DnsName ?? ip.ToString() : ip.ToString();
+                    return $"Open http://{hubHost}:{config.Remote.Port} and enter {auth.NewCode()} once within 10 minutes.";
+                }
                 var name = tailscale.DnsName ?? tailscale.Addresses.FirstOrDefault()?.ToString() ?? (Mode == "all" ? RemoteNetwork.LanAddress() : null);
                 if (name == null) return "This computer has no address for other devices yet. Is Tailscale installed and signed in?";
                 return $"On the other device open {tailscale.ServeUrl ?? $"http://{name}:{config.Remote.Port}"} and type the code {auth.NewCode()} (it works once, for 10 minutes).";

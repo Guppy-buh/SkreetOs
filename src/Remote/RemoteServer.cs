@@ -48,8 +48,20 @@ namespace SkreetOs
         public int Port { get; private set; }
 
         // uploadFolder: where files from phones go, null = the usual place (RemoteUploads.cs).
-        public RemoteServer(IRemoteHost host, RemoteAuth auth, string uploadFolder = null)
-        { this.host = host; this.auth = auth; uploads = new RemoteUploads(uploadFolder); }
+        public RemoteServer(IRemoteHost host, RemoteAuth auth, string uploadFolder = null, string profile = null)
+        {
+            cookieSuffix = profile switch
+            {
+                null => "",
+                "personal" or "work" => "-" + profile,
+                _ => throw new ArgumentException("Expected personal or work.", nameof(profile))
+            };
+            this.host = host;
+            this.auth = auth;
+            uploads = new RemoteUploads(uploadFolder);
+        }
+
+        readonly string cookieSuffix;
 
         // on: the addresses to listen on, null = every interface. Throws IOException when the port is taken.
         public async Task StartAsync(IReadOnlyList<IPAddress> on, int port, string mode)
@@ -356,10 +368,10 @@ namespace SkreetOs
             c.Request.IsHttps || c.Connection.RemoteIpAddress is IPAddress a && IPAddress.IsLoopback(a) && c.Request.Headers["X-Forwarded-Proto"] == "https";
 
         // Two names: a browser won't let an http page replace a Secure cookie of the same name.
-        static string CookieName(HttpContext c) => IsHttps(c) ? "__Host-skreetos" : "skreetos";
+        string CookieName(HttpContext c) => (IsHttps(c) ? "__Host-skreetos" : "skreetos") + cookieSuffix;
         static CookieOptions Cookie(HttpContext c) =>
             new() { HttpOnly = true, Secure = IsHttps(c), SameSite = SameSiteMode.Strict, Path = "/", MaxAge = RemoteAuth.IdleLife };
-        static void SetCookie(HttpContext c, string token) => c.Response.Cookies.Append(CookieName(c), token, Cookie(c));
+        void SetCookie(HttpContext c, string token) => c.Response.Cookies.Append(CookieName(c), token, Cookie(c));
 
         static Task Send(HttpContext c, int status, object o)
         {

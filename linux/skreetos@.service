@@ -1,0 +1,27 @@
+[Unit]
+Description=SkreetOs %i hub
+After=network.target
+RequiresMountsFor=/home/skreetos-%i
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=skreetos-%i
+WorkingDirectory=/home/skreetos-%i
+Environment=HOME=/home/skreetos-%i
+Environment=PATH=/home/skreetos-%i/.local/bin:/usr/local/bin:/usr/bin:/bin
+RuntimeDirectory=skreetos-%i
+RuntimeDirectoryMode=0700
+Environment=XDG_RUNTIME_DIR=/run/skreetos-%i
+UMask=0077
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectProc=invisible
+ExecStart=/home/skreetos-%i/SkreetOs/linux/dist/skreetos --hub %i
+Restart=always
+RestartSec=15
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

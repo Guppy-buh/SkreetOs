@@ -31,7 +31,20 @@ case "$(stat -f -c %T "$root" 2>/dev/null || echo unknown)" in
     ;;
 esac
 if [[ ! -w $root ]]; then echo "You can't write in $root. Copy SkreetOs to your home folder first." >&2; exit 1; fi
-chmod +x "$root/setup-linux.sh" "$root/run-linux.sh" "$root/scripts/make-portable.sh"
+# Bash reads the scripts directly. Only the published binaries need execute permission.
+probe=$(mktemp "$root/linux/.exec-test.XXXXXXXX") || {
+  echo "Cannot write to $root/linux. Use a fresh checkout owned by $(id -un) under $HOME." >&2
+  exit 1
+}
+trap 'rm -f "$probe"' EXIT
+printf '#!/bin/sh\nexit 0\n' > "$probe"
+if ! chmod 700 "$probe" || ! "$probe"; then
+  echo "Cannot execute programs under $root/linux. Check findmnt -T '$root/linux' -no OPTIONS for noexec." >&2
+  echo "Use a fresh checkout on an executable filesystem in your home folder. Do not run setup with sudo." >&2
+  exit 1
+fi
+rm -f "$probe"
+trap - EXIT
 
 # ---------------- the system ----------------
 # shellcheck source=/dev/null
@@ -39,7 +52,7 @@ system=$(. /etc/os-release 2>/dev/null && printf '%s' "${ID:-}" || true)
 if [[ $system == steamos ]]; then
   say "SteamOS"
   cat <<'TEXT'
-- Use Desktop Mode: Steam button > Power > Switch to Desktop. SkreetOs doesn't run in Gaming Mode.
+- Use Desktop Mode: Steam button > Power > Switch to Desktop. For Gaming Mode use the hub services in docs/LINUX.md.
 - The system partition is read-only, and system updates replace what pacman put there. So don't turn that off for
   SkreetOs: the .NET SDK, Node.js and the agent CLIs all install into your home folder, which updates leave alone.
 - If you'd rather have a normal pacman, use a Distrobox container and run SkreetOs and the CLIs inside it.
@@ -112,7 +125,14 @@ echo "Added $menu/skreetos.desktop"
 
 # ---------------- agents ----------------
 say "Agents"
-"$root/linux/dist/skreetos" --check || true
+# Exit 1 is normal before any CLI is installed. A launch failure must never say Ready.
+"$root/linux/dist/skreetos" --check || {
+  status=$?
+  if (( status != 1 )); then
+    echo "Could not run $root/linux/dist/skreetos (exit $status). Check file permissions and mount options." >&2
+    exit "$status"
+  fi
+}
 cat <<TEXT
 
 Install the ones you want, then sign in to each of them yourself on this computer. No sign-in was copied with SkreetOs.

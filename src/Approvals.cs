@@ -356,7 +356,7 @@ namespace SkreetOs
         // SkreetOs's own permission hook: the built exe (App\) and the verified copy Claude runs (HookGuard.cs). Changing
         // either is how an agent would answer its own permission requests, so it's always flagged.
         const string HookReason = "changes SkreetOs's permission hook";
-        static readonly Regex HookFiles = Rx((OperatingSystem.IsWindows() ? "" : @"SkreetOs\.Hook(?![\w.])|(\.local/+share|XDG_DATA_HOME\}?)/+skreetos/+hook\b|") + @"SkreetOs\.Hook\.(exe|dll)\b|SkreetOs[\\/]+hook[\\/]+[0-9a-f]{16}\b|(AppData[\\/]+Local|LOCALAPPDATA%?)[\\/]+SkreetOs[\\/]+hook\b");
+        static readonly Regex HookFiles = Rx((OperatingSystem.IsWindows() ? "" : @"SkreetOs\.Hook(?![\w.])|(\.local/+share|XDG_DATA_HOME\}?)/+skreetos(-install)?/+hook\b|") + @"SkreetOs\.Hook\.(exe|dll)\b|SkreetOs[\\/]+hook[\\/]+[0-9a-f]{16}\b|(AppData[\\/]+Local|LOCALAPPDATA%?)[\\/]+SkreetOs[\\/]+hook\b");
 
         static bool TouchesHook(string path)
         {

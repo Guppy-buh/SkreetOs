@@ -70,8 +70,12 @@ namespace SkreetOs
         }
 
         // The install itself, whichever profile it is: the verified hook copy (a program, no data) and the record of the
-        // install's profile. Windows: %LOCALAPPDATA%\SkreetOs. Linux: ~/.local/share/skreetos.
-        public static string SharedDir => folder ?? LocalDirOf(Profile.Personal);
+        // install's profile. Windows: %LOCALAPPDATA%\SkreetOs. Linux: ~/.local/share/skreetos-install, a folder of its own,
+        // because ~/.local/share/skreetos is Personal's data folder and a Work install must never create it.
+        public static string SharedDir => folder ?? (OperatingSystem.IsWindows() ? LocalDirOf(Profile.Personal) : Path.Combine(LocalData, "skreetos-install"));
+
+        // Linux builds before skreetos-install kept the install's files in Personal's data folder; null when there's no such place.
+        internal static string LegacySharedDir => folder == null && !OperatingSystem.IsWindows() ? LocalDirOf(Profile.Personal) : null;
 
         internal static bool OneFolder => folder != null;
         internal static string OneFolderPath => folder;

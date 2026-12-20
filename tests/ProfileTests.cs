@@ -48,6 +48,13 @@ static class ProfileTests
             Platform.UseHome(linked);
             LinkInData(linked);
 
+            if (!OperatingSystem.IsWindows())
+            {
+                var older = Directory.CreateDirectory(Path.Combine(temp, "profiles", "older linux pc")).FullName;
+                Platform.UseHome(older);
+                LegacyRecord();
+            }
+
             var work = Directory.CreateDirectory(Path.Combine(temp, "profiles", "work pc")).FullName;
             Platform.UseHome(work);
             WorkStart(work);
@@ -199,6 +206,35 @@ static class ProfileTests
         File.WriteAllText(mark, goodMark);
         Profiles.Reset();
         Profiles.Begin();
+    }
+
+    // ---------------- an install record from an older Linux build ----------------
+    // Older Linux builds wrote install-profile.json into ~/.local/share/skreetos, which is Personal's data folder, even for
+    // Work. Such an install still starts as what it was, and its record moves to its own folder, out of Personal's.
+    static void LegacyRecord()
+    {
+        Profiles.Reset();
+        Profiles.Begin(Profile.Work);
+        Profiles.Finish();
+        var personal = Platform.DataDirOf(Profile.Personal);
+        Check(!Profiles.RecordFile.StartsWith(personal + Path.DirectorySeparatorChar), "the install record isn't in Personal's folder: " + Profiles.RecordFile);
+        var legacy = Path.Combine(personal, "install-profile.json");
+        Directory.CreateDirectory(personal);
+        File.Move(Profiles.RecordFile, legacy);
+
+        Profiles.Reset();
+        Profiles.Begin(choose: _ => throw new InvalidOperationException("asked again"));
+        Check(Profiles.Current == Profile.Work && !Profiles.Ready, "an older build's record is still read, and gets moved");
+        Profiles.Reset();
+        Check(Refused(() => Profiles.Begin(Profile.Personal), "--profile personal on an older Work install").Contains("set to Work"), "and still can't change profile");
+        Profiles.Reset();
+        Profiles.Begin();
+        Profiles.Finish();
+        Check(File.Exists(Profiles.RecordFile) && !File.Exists(legacy), "the record moved to its own folder");
+        Check(!Directory.Exists(personal), "and the Personal folder it made is gone");
+        Profiles.Reset();
+        Profiles.Begin();
+        Check(Profiles.Current == Profile.Work && Profiles.Ready, "the next start is ready at once");
     }
 
     // ---------------- a Work computer ----------------

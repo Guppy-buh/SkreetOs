@@ -19,7 +19,7 @@ namespace SkreetOs
     // Every install is exactly one profile, Personal or Work, and the two never share anything (docs/PROFILES.md).
     //
     // The profile is written down in four places, and all of them have to agree:
-    //   · the install          install-profile.json in Platform.SharedDir
+    //   · the install          install-profile.json in Platform.SharedDir (older Linux builds: Platform.LegacySharedDir)
     //   · the data folder      profile.json in Platform.DataDir
     //   · the database         SQLite's application_id, so a copied database still says whose it is
     //   · config.json          ProfileId
@@ -52,6 +52,8 @@ namespace SkreetOs
         };
 
         internal static string RecordFile => Path.Combine(Platform.SharedDir, "install-profile.json");
+        // Where older Linux builds wrote it (Personal's data folder). Read once, then moved to RecordFile by Finish.
+        static string LegacyRecordFile => Platform.LegacySharedDir is string dir ? Path.Combine(dir, "install-profile.json") : null;
         static string MarkFile => Path.Combine(Platform.DataDir, "profile.json");
 
         // ---------------- startup ----------------
@@ -61,6 +63,8 @@ namespace SkreetOs
         {
             if (current != null) throw new InvalidOperationException("The profile is already decided.");
             var recorded = ReadMark(RecordFile);
+            bool recordedHere = recorded != null;
+            if (!recordedHere && LegacyRecordFile is string legacy) recorded = ReadMark(legacy);
             if (recorded is Profile r && requested is Profile q && r != q)
                 throw new ProfileException($"This SkreetOs is set to {Name(r)}, so it can't start as {Name(q)}.");
             var p = recorded ?? requested ?? choose?.Invoke(HasData(Profile.Personal)) ?? throw new ProfileException(
@@ -81,7 +85,7 @@ namespace SkreetOs
                 if (File.Exists(db)) CheckDatabase(db);
                 Accounts.Apply();
                 needsBackup = unmarked;
-                ready = recorded != null && marked != null;
+                ready = recordedHere && marked != null;
             }
             catch
             {
@@ -110,6 +114,7 @@ namespace SkreetOs
                     using (var db = new SqliteDb(file)) ClaimDatabase(db, file);
                 WriteMark(MarkFile, p);
                 WriteMark(RecordFile, p);
+                MoveLegacyRecord();
                 ready = true;
             }
             catch (Exception ex)
@@ -121,6 +126,16 @@ namespace SkreetOs
                     ? "SkreetOs couldn't make a checked backup of your data, so it didn't turn it into Personal data and didn't start. Your data is where it was. " + ex.Message
                     : $"SkreetOs couldn't finish setting itself to {Name(p)}, so it didn't start. {ex.Message}", ex);
             }
+        }
+
+        // The record has been written at its own place: remove an older Linux build's copy from Personal's data folder, and
+        // that folder too when nothing else is in it (a Work install made it only for the record).
+        static void MoveLegacyRecord()
+        {
+            if (LegacyRecordFile is not string legacy || !File.Exists(legacy)) return;
+            File.Delete(legacy);
+            try { if (!Directory.EnumerateFileSystemEntries(Platform.LegacySharedDir).Any()) Directory.Delete(Platform.LegacySharedDir); }
+            catch (IOException) { }
         }
 
         // For anything that writes or starts something: the profile is decided and its folders are marked.

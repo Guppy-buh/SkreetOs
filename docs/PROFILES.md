@@ -34,7 +34,9 @@ Without a terminal (a service, for example) it refuses until it's told.
 | Gemini CLI | `%USERPROFILE%\.gemini\` | `.skreetos-work\accounts\gemini\.gemini\` |
 | Phone sign-in cookie | `skreetos` | `skreetos-work` |
 
-On Linux the data folders are `~/.local/share/skreetos[-work]` and `~/.config/skreetos[-work]`.
+On Linux the data folders are `~/.local/share/skreetos[-work]` and `~/.config/skreetos[-work]`, and the install's own files
+(the hook and `install-profile.json`) are in `~/.local/share/skreetos-install`. Older Linux builds kept them in
+`~/.local/share/skreetos`; SkreetOs reads the record there once and moves it.
 
 Shared by both, because it's the install rather than anyone's data: the verified hook program and the downloaded voices
 (`%LOCALAPPDATA%\SkreetOs\hook`, `voices`), and `%LOCALAPPDATA%\SkreetOs\install-profile.json`, which records the profile.

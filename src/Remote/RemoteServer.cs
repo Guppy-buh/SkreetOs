@@ -50,6 +50,7 @@ namespace SkreetOs
         // uploadFolder: where files from phones go, null = the usual place (RemoteUploads.cs).
         public RemoteServer(IRemoteHost host, RemoteAuth auth, string uploadFolder = null, string profile = null)
         {
+            hubProfile = profile;
             cookieSuffix = profile switch
             {
                 null => Profiles.Current == Profile.Work ? "-work" : "",
@@ -62,6 +63,15 @@ namespace SkreetOs
         }
 
         readonly string cookieSuffix;
+        readonly string hubProfile;
+
+        // Ports do not isolate browser cookies. Pair and accept hub API calls on distinct hosts.
+        public string HubHost => hubProfile switch
+        {
+            "personal" => Tailscale.Addresses.FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)?.ToString(),
+            "work" => Tailscale.DnsName,
+            _ => null
+        };
 
         // on: the addresses to listen on, null = every interface. Throws IOException when the port is taken.
         public async Task StartAsync(IReadOnlyList<IPAddress> on, int port, string mode)
@@ -140,6 +150,9 @@ namespace SkreetOs
         async Task Api(HttpContext c)
         {
             c.Response.Headers.CacheControl = "no-store";
+            if (hubProfile != null && mode == "tailscale" &&
+                !c.Request.Host.Host.Equals(HubHost, StringComparison.OrdinalIgnoreCase))
+            { await Error(c, 403, "Use this profile's pairing address."); return; }
             var site = c.Request.Headers["Sec-Fetch-Site"].ToString();
             if (site is not ("" or "same-origin" or "none")) { await Error(c, 403, "Cross-site request refused."); return; }
             bool post = HttpMethods.IsPost(c.Request.Method);

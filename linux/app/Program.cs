@@ -108,7 +108,7 @@ namespace SkreetOs
                 return 2;
             }
             if (a.Data != null) Platform.UseFolder(a.Data);
-            if (a.Check) return Check(a.Profile);
+            if (a.Check && !a.Update && !a.Worker) return Check(a.Profile);
             try { Profiles.Begin(a.Profile, Console.IsInputRedirected ? null : AskProfile); }
             catch (ProfileException ex) { return Refused(ex); }
             if (a.Hub != null && a.Pair)
@@ -297,10 +297,8 @@ namespace SkreetOs
                 if (Mode == "local") return "Only this computer can connect. To use another device, start SkreetOs with --listen tailscale (or --listen all for your home network).";
                 if (profile != null)
                 {
-                    // Host-only cookies still travel to every port on a host. Recommend separate hosts too.
-                    var ip = tailscale.Addresses.FirstOrDefault(x => x.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
-                    if (ip == null) return "Waiting for Tailscale IPv4. Try again shortly.";
-                    var hubHost = profile == "work" ? tailscale.DnsName ?? ip.ToString() : ip.ToString();
+                    var hubHost = server.HubHost;
+                    if (string.IsNullOrEmpty(hubHost)) return "Waiting for a separate Tailscale address (Personal IPv4, Work MagicDNS). Try again shortly.";
                     return $"Open http://{hubHost}:{config.Remote.Port} and enter {auth.NewCode()} once within 10 minutes.";
                 }
                 var name = tailscale.DnsName ?? tailscale.Addresses.FirstOrDefault()?.ToString() ?? (Mode == "all" ? RemoteNetwork.LanAddress() : null);

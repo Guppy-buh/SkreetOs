@@ -34,8 +34,8 @@ Keep Home on Personal and the work PC on Work. Only pair the phone during this t
 
 ### Prepare the machine
 
-1. In the Windows SKR-023 worktree, after commit, run
-   `git bundle create "$HOME\skr023.bundle" skr-023-hub`. This contains the branch and its Git history.
+1. In the Windows integration/wave-1 worktree, after commit, run
+   `git bundle create "$HOME\skr023.bundle" integration/wave-1`. This contains the branch and its Git history.
    Keep it private. Transfer only that bundle to the Steam Machine desktop user's home as
    `~/skr023.bundle`. Never copy a PC home, app data, CLI folders or credentials.
 2. In Desktop Mode open Konsole. You need Git, sudo access, systemd, internet and Tailscale
@@ -49,7 +49,7 @@ systemctl is-enabled tailscaled
 systemctl is-active tailscaled
 tailscale ip -4
 ss -ltn '( sport = :8377 or sport = :8378 )'
-git clone -b skr-023-hub ~/skr023.bundle ~/skr023-source
+git clone -b integration/wave-1 ~/skr023.bundle ~/skr023-source
 cd ~/skr023-source
 git log -1 --oneline
 ```
@@ -80,7 +80,7 @@ two SDKs. Each account has its own source, executable, projects and CLI installa
     sudo -u "$u" env -i HOME="/home/$u" USER="$u" PATH=/usr/local/bin:/usr/bin:/bin bash -ec '
       umask 077
       cd "$HOME"
-      git clone -b skr-023-hub skr023.bundle SkreetOs
+      git clone -b integration/wave-1 skr023.bundle SkreetOs
       cd SkreetOs
       bash setup-linux.sh --yes
       bash run-linux.sh --test
@@ -101,7 +101,9 @@ sudo -u skreetos-work ls /home/skreetos-personal
 For live agent tests run `sudo -iu skreetos-personal`, verify `whoami` and `echo "$HOME"`,
 then install a CLI from step 5 and use its own interactive sign-in for Personal. Run
 `bash ~/SkreetOs/run-linux.sh --check` and `exit`. Repeat with `sudo -iu skreetos-work`
-and only the Work account. Never paste keys into commands or copy login state. Stop if
+and only the Work account. Before signing in as Work, set CLAUDE_CONFIG_DIR,
+CODEX_HOME and GEMINI_CLI_HOME to the claude, codex and gemini subdirectories respectively
+under ~/.local/share/skreetos-hub/accounts in that shell. Never paste keys into commands or copy login state. Stop if
 unsure which account is active. Clone projects separately with Git under each user's ~/projects.
 The default phone task folder is that user's projects directory.
 
@@ -141,9 +143,8 @@ pair_hub personal
 1. On the phone with Wi-Fi off and Tailscale on, open the displayed Personal address
    (tailnet IPv4, port 8377). Enter the one-time code there only. Bookmark it as Personal.
    Create an unlaunched task named Personal-only. Never save or share codes.
-2. Run `pair_hub work`. Use the same browser in a second tab. Prefer the machine's full
-   MagicDNS name on port 8378 so the browser sends separate host-only cookies. If the CLI
-   could only find an IP, the profile-specific cookie names still prevent overwrites.
+2. Run `pair_hub work`. Use the same browser in a second tab. Use the machine's full
+   MagicDNS name on port 8378 so the browser sends separate host-only cookies. If MagicDNS is unavailable, wait for it before pairing Work.
    Verify a code is required before entering the Work code. Bookmark as Work. Expect no
    Personal task. Create Work-only, reload both tabs and check each sees only its own task.
 3. If the two hosts are distinct and your browser supports per-host deletion, clear only

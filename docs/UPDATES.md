@@ -1,4 +1,4 @@
-﻿# Updates from GitHub main
+# Updates from GitHub main
 
 Each installation reads only refs/heads/main from Guppy-buh/SkreetOs over HTTPS.
 It builds a fresh detached checkout after verifying that the fetched commit
@@ -25,7 +25,8 @@ still use the existing build.ps1 workflow.
 
 ## Linux hub
 
-Launch the already built linux/dist/skreetos with --no-browser --update-main
+Launch the already built linux/dist/skreetos with --hub personal --update-main
+or --hub work --update-main (both imply --no-browser)
 under the dedicated non-root Linux user for that profile. Use different ports,
 private home directories and separate service instances for Personal and Work.
 Never share data or release directories. Keep the original executable installed

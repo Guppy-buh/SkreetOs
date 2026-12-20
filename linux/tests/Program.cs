@@ -385,6 +385,24 @@ async Task Web()
             await Ask("unpair", new {}, origin: w);
             await Ask("state", expect: 401, origin: w);
             await Ask("state", origin: p);
+            // Dedicated hubs must also refuse the other profile's host before reading cookies.
+            var tailnet = new TailscaleInfo(new[] { IPAddress.Parse("100.64.0.1") }, "hub.test.ts.net", null, false);
+            personal.Tailscale = work.Tailscale = tailnet;
+            await personal.StartAsync(new[] { IPAddress.Loopback }, 0, "tailscale");
+            await work.StartAsync(new[] { IPAddress.Loopback }, 0, "tailscale");
+            async Task CheckHost(RemoteServer hub, string name, HttpStatusCode expected)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{hub.Port}/api/session");
+                request.Headers.Host = name;
+                using var response = await http.SendAsync(request);
+                Check(response.StatusCode == expected, $"Hub host {name}: expected {expected}, got {response.StatusCode}");
+            }
+            await CheckHost(personal, "100.64.0.1", HttpStatusCode.OK);
+            await CheckHost(personal, tailnet.DnsName, HttpStatusCode.Forbidden);
+            await CheckHost(work, tailnet.DnsName, HttpStatusCode.OK);
+            await CheckHost(work, "100.64.0.1", HttpStatusCode.Forbidden);
+            work.Tailscale = TailscaleInfo.None;
+            await CheckHost(work, "100.64.0.1", HttpStatusCode.Forbidden);
         }
         finally { await work.StopAsync(); await personal.StopAsync(); }
         var state = await State();

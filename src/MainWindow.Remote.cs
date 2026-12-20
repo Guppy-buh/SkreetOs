@@ -310,6 +310,18 @@ namespace SkreetOs
         Task<RemoteTaskDetail> IRemoteHost.TaskDetail(long taskId) => OnUi(() =>
             RemoteTaskItem(taskId) is TaskItem t ? new RemoteTaskDetail(t.Id, t.Prompt, t.Summary, t.WorkFolder) : null);
 
+        async Task<RemoteChanges> IRemoteHost.TaskChanges(long taskId)
+        {
+            var task = await OnUi(() => RemoteTaskItem(taskId));
+            return await Task.Run(() => RemoteDiffs.List(task));
+        }
+
+        async Task<RemoteDiff> IRemoteHost.TaskDiff(long taskId, string fileId)
+        {
+            var task = await OnUi(() => RemoteTaskItem(taskId));
+            return await Task.Run(() => RemoteDiffs.Diff(task, fileId));
+        }
+
         Task<IReadOnlyList<RemoteMessage>> IRemoteHost.AgentMessages(string agentId) => OnUi(() =>
             (IReadOnlyList<RemoteMessage>)RemotePane(agentId)?.Chat.Messages.TakeLast(RemoteMessages).Select(m => new RemoteMessage(
                 m.IsUser ? "user" : "agent", m.IsUser ? null : string.IsNullOrEmpty(m.Model) ? m.Speaker : m.Model, Util.Clip(m.Text, RemoteServer.MaxText),

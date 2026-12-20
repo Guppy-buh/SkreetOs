@@ -83,6 +83,7 @@ It offers **Allow once**, **Allow for this chat**, **Deny** and **Deny and stop*
 
 ### iPhone access
 - A web app for your phone: the task queue, agents and their chats, **Needs you**, live approvals and the orchestrator. You can create, start and move tasks, message or stop agents, and answer approvals. It updates live and reconnects by itself.
+- **Review changes** on a task with its own worktree shows its changed files, their +/− counts and a coloured diff. It's read-only: merging and discarding stay on the PC.
 - Off by default and reachable only over your own [Tailscale](https://tailscale.com) network. See [iPhone access](#iphone-access) for the setup.
 
 ### Everything else
@@ -131,6 +132,7 @@ On first launch, SkreetOs finds agent sessions in the default folders (see [Wher
 **Good to know**
 - SkreetOs must be running (the tray is enough) and the PC awake.
 - Only agents open in a chat pane are listed. A message goes to that pane with its own model and permission mode.
+- In a task's changes, a moved file counts as renamed once the agent has added or committed it. Until then it's a deleted file and a new one. Binary and very large files are listed without a diff, and a long diff is cut short.
 - There are no push notifications yet: the app shows what needs you while it's open.
 - It's a web app. A native iOS app would need an Apple Developer account.
 
@@ -162,7 +164,7 @@ SkreetOs/
 │  ├─ Store*.cs         SQLite storage (runs, hook events, projects, tasks)
 │  ├─ HookGuard.cs      Verifies and installs the hook executable
 │  ├─ StatusPipe.cs     Named-pipe server that receives hook events
-│  ├─ Remote/           iPhone access: the web server, pairing and network rules
+│  ├─ Remote/           iPhone access: the web server, pairing, network rules and task diffs
 │  ├─ Web/              The phone web app (plain HTML, CSS and JavaScript, built into the exe)
 │  └─ Terminal/         ConPTY, VT parser and terminal view
 ├─ hook/                SkreetOs.Hook.exe, the Claude Code hook that reports pane status
@@ -218,7 +220,8 @@ SkreetOs/
 - **iPhone access** (off until you turn it on). Tailscale is the network layer: it decides which devices can reach the port, and encrypts the traffic. On top of that, SkreetOs wants a paired device for everything:
   - A pairing code works once, for 10 minutes, and ends after five wrong tries. It's traded for a random 256-bit token in a cookie that scripts can't read. SkreetOs keeps only its SHA-256 hash and compares it in constant time. **Remove** cuts a phone off at once, and a phone unused for 90 days has to pair again.
   - Requests from public addresses, Tailscale Funnel, other websites (Origin check) and unknown host names (DNS rebinding) are refused. There is no request log, so codes, tokens and chats aren't written anywhere.
-  - A paired phone can do what you can: start agents and approve commands. Pair only your own, and remove one you lose.
+  - For a diff, the phone sends a task and the ID of a file in that task's change list, never a path. Symlinks and junctions in a worktree aren't followed.
+  - A paired phone can do nearly everything you can: start agents, approve commands and read the changes in task worktrees. Pair only your own, and remove one you lose.
 - **Hook integrity.** Claude never runs the hook from `App\`, because an agent working inside this repo could swap it. `build.ps1` builds the hook's SHA-256 into SkreetOs, and SkreetOs runs a verified, locked copy from `%LOCALAPPDATA%\SkreetOs\hook\`. If that copy doesn't match, SkreetOs replaces it from a matching build, or runs the turn without hooks and says so in the pane (`src\HookGuard.cs`).
 - **Fact screening.** Facts that look like secrets or prompt injection are held back, so a line another program writes into a facts file can't take over later chats.
 - **Approvals.** Agents ask before doing anything outside their permission mode, and you see the exact command, file or URL first.

@@ -19,6 +19,7 @@ internal static class RemoteTests
         Network();
         TailscaleOutput();
         await Server();
+        await RemoteDiffTests.Run();
     }
 
     static void Settings()
@@ -173,7 +174,7 @@ internal static class RemoteTests
                     await Expect(200, "Manifest icon", icon.GetProperty("src").GetString());
 
             // Nothing without pairing.
-            foreach (var path in new[] { "state", "events", "tasks/1", "agents/a-1/messages", "nonsense" }) await Expect(401, "Unpaired GET " + path, "/api/" + path);
+            foreach (var path in new[] { "state", "events", "tasks/1", "tasks/1/changes", "tasks/1/diff?file=0123456789abcdef", "agents/a-1/messages", "nonsense" }) await Expect(401, "Unpaired GET " + path, "/api/" + path);
             foreach (var path in new[] { "tasks", "tasks/1/move", "tasks/1/launch", "agents/a-1/messages", "agents/a-1/stop", "orchestrator", "needs/5/done", "approvals/ap1", "unpair" })
                 await Expect(401, "Unpaired POST " + path, "/api/" + path, new { text = "hi" });
             Check((await Ask("/api/session")).Body.Contains("false") && host.Calls.Count == 0, "Nothing reached SkreetOs");
@@ -299,12 +300,13 @@ internal static class RemoteTests
         probe.Stop();
     }
 
-    sealed class FakeHost : IRemoteHost
+    internal sealed class FakeHost : IRemoteHost
     {
         public readonly List<string> Calls = new();
         public string Refuse;
         public volatile string Title = "First task";
         public bool Break;
+        public readonly List<TaskItem> Reviewed = new();   // tasks with a worktree (RemoteDiffTests)
 
         Task<RemoteResult> Did(string call)
         {
@@ -322,6 +324,8 @@ internal static class RemoteTests
             new RemoteOptions(new[] { "C:\\x" }, "C:\\x", new[] { new RemoteProvider("claude", "Claude") }, "claude")));
         public Task<RemoteTaskDetail> TaskDetail(long id) => Break ? throw new InvalidOperationException("secret detail")
             : Task.FromResult(id == 1 ? new RemoteTaskDetail(1, "Do it", null, "C:\\x") : null);
+        public Task<RemoteChanges> TaskChanges(long id) => Task.FromResult(RemoteDiffs.List(Reviewed.FirstOrDefault(t => t.Id == id)));
+        public Task<RemoteDiff> TaskDiff(long id, string file) => Task.FromResult(RemoteDiffs.Diff(Reviewed.FirstOrDefault(t => t.Id == id), file));
         public Task<IReadOnlyList<RemoteMessage>> AgentMessages(string id) =>
             Task.FromResult<IReadOnlyList<RemoteMessage>>(id == "a-1" ? new[] { new RemoteMessage("agent", "Claude", "Hello", null, null) } : null);
         public Task<RemoteResult> CreateTask(RemoteNewTask t) => Did($"create {t.Title}|{t.Prompt}|{t.Folder}|{t.Priority}|{t.Provider}|{t.Launch}|{t.Worktree}");

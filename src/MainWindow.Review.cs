@@ -201,16 +201,7 @@ namespace SkreetOs
             ReviewFileName.Text = file == null ? "" : file.Path;
             if (diff == null) { ReviewDiff.ItemsSource = null; return; }
             var lines = diff.Replace("\r\n", "\n").Split('\n');
-            var items = new List<DiffLine>(Math.Min(lines.Length, MaxDiffLines + 1));
-            bool inHeader = true;
-            foreach (var l in lines.Take(MaxDiffLines))
-            {
-                if (l.StartsWith("@@")) { inHeader = false; items.Add(new DiffLine(l, "hunk")); }
-                else if (inHeader) items.Add(new DiffLine(l, "meta"));
-                else if (l.StartsWith("+")) items.Add(new DiffLine(l, "add"));
-                else if (l.StartsWith("-")) items.Add(new DiffLine(l, "del"));
-                else items.Add(new DiffLine(l, l.StartsWith("\\") ? "meta" : "ctx"));
-            }
+            var items = Git.DiffLines(lines.Take(MaxDiffLines)).ToList();
             if (lines.Length > MaxDiffLines) items.Add(new DiffLine($"… {lines.Length - MaxDiffLines} more lines not shown", "meta"));
             var offset = FindScroll(ReviewDiff)?.VerticalOffset ?? 0;
             ReviewDiff.ItemsSource = items;

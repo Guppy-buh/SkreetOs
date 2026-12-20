@@ -69,6 +69,15 @@ label.code input { font: 600 24px ui-monospace, Consolas, monospace; letter-spac
 .Working::before { background: var(--accent); } .NeedsYou::before { background: var(--warn); }
 .Review::before { background: var(--good); } .Error::before { background: var(--bad); }
 .critical { color: var(--bad); } .p-high { color: var(--warn); }
+/* A task's changes. The + and − stay in the text, so colour is never the only sign. */
+.added { color: var(--good); } .removed, .deleted { color: var(--bad); } .modified, .renamed { color: var(--warn); }
+.counts { display: inline-flex; gap: 8px; }
+.path { overflow-wrap: anywhere; }
+.diff { margin: 10px -16px 0; font: 12.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--card); border: solid var(--line); border-width: 1px 0; }
+.diff div { padding: 0 12px 0 calc(12px + 1ch); text-indent: -1ch; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.diff .add { background: rgb(48 209 88 / .17); } .diff .del { background: rgb(255 80 70 / .17); }
+.diff .hunk { background: var(--raised); color: var(--muted); padding-block: 4px; }
+.diff .meta { display: block; color: var(--muted); font-size: inherit; }
 .empty { color: var(--muted); padding: 28px 8px; text-align: center; }
 .section { font-size: 13px; font-weight: 600; color: var(--muted); margin: 18px 0 8px; }
 .problem { color: var(--bad); margin-top: 12px; }

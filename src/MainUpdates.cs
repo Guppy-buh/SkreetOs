@@ -18,11 +18,32 @@ internal static class MainUpdates
     const string Credential = "SKREETOS_GITHUB_TOKEN";
     static string? credential;
 
+    // The systemd credential name (LoadCredential= or LoadCredentialEncrypted=) a Linux hub service can use instead.
+    internal const string CredentialFile = "skreetos-github-token";
+
     // Capture before launching any agents or builds. Only the network Git process needs this.
     public static void TakeCredential()
     {
-        credential = Environment.GetEnvironmentVariable(Credential);
+        credential = ReadCredential(Environment.GetEnvironmentVariable,
+            path => File.Exists(path) ? File.ReadAllText(path) : null);
         Environment.SetEnvironmentVariable(Credential, null);
+        // Agents started later shouldn't be pointed at the credential files.
+        Environment.SetEnvironmentVariable("CREDENTIALS_DIRECTORY", null);
+    }
+
+    // The environment variable wins; otherwise the systemd credential file, without the line break an editor adds.
+    internal static string? ReadCredential(Func<string, string?> environment, Func<string, string?> readFile)
+    {
+        var value = environment(Credential);
+        if (!string.IsNullOrEmpty(value)) return value;
+        var directory = environment("CREDENTIALS_DIRECTORY");
+        if (string.IsNullOrEmpty(directory) || !Path.IsPathFullyQualified(directory)) return null;
+        try
+        {
+            value = readFile(Path.Combine(directory, CredentialFile))?.Trim();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        return string.IsNullOrEmpty(value) || value.Any(char.IsWhiteSpace) ? null : value;
     }
 
     public static void ForRestart(ProcessStartInfo start)

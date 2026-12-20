@@ -22,6 +22,24 @@ if (args.Contains("--profiles"))
         main[1..], "0" + main, "g" + main[1..], new string('0', 40) + "\trefs/heads/main" })
         if (MainUpdates.Detect(output, null) != null) throw new InvalidOperationException("Invalid ref accepted");
     Console.WriteLine("Main update detection checks passed.");
+    {
+        var creds = OperatingSystem.IsWindows() ? @"C:\creds" : "/run/credentials/skreetos@personal.service";
+        var file = Path.Combine(creds, MainUpdates.CredentialFile);
+        string Read(Dictionary<string, string> env, Dictionary<string, string> files) =>
+            MainUpdates.ReadCredential(k => env.GetValueOrDefault(k), p => files.TryGetValue(p, out var v) ? v : null);
+        var dir = new Dictionary<string, string> { ["CREDENTIALS_DIRECTORY"] = creds };
+        var both = new Dictionary<string, string>(dir) { ["SKREETOS_GITHUB_TOKEN"] = "from-env" };
+        if (Read(both, new() { [file] = "from-file" }) != "from-env" ||
+            Read(dir, new() { [file] = "from-file\n" }) != "from-file" ||
+            Read(dir, new() { [file] = "  \r\n" }) != null ||
+            Read(dir, new() { [file] = "two\nlines" }) != null ||
+            Read(dir, new()) != null ||
+            Read(new() { ["CREDENTIALS_DIRECTORY"] = "relative" }, new() { [Path.Combine("relative", MainUpdates.CredentialFile)] = "x" }) != null ||
+            Read(new(), new() { [file] = "from-file" }) != null ||
+            MainUpdates.ReadCredential(k => k == "CREDENTIALS_DIRECTORY" ? creds : null, _ => throw new UnauthorizedAccessException()) != null)
+            throw new InvalidOperationException("Update credential reading failed");
+        Console.WriteLine("Update credential checks passed.");
+    }
     if (args.Contains("--main-updates")) return;
 }
 

@@ -31,6 +31,8 @@ git worktree remove ~/.local/share/skreetos/worktrees/...     # git worktree lis
 Use this **instead of steps 1–6** for a dual-profile hub. The desktop instructions below are for
 a single interactive user. No PC sync or automatic account transfer is enabled by these services.
 Keep Home on Personal and the work PC on Work. Only pair the phone during this test.
+To redeploy an existing hub (Steam Deck, `~/Projects/SkreetOs`), follow
+[LINUX-DEPLOY-RUNBOOK.md](LINUX-DEPLOY-RUNBOOK.md) instead.
 
 ### Prepare the machine
 

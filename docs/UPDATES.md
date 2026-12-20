@@ -14,6 +14,12 @@ disables Git credential helpers and prompts, passes authentication through
 the network Git process environment, and discards tool output. It never
 uploads local history, settings or sign-ins.
 
+A Linux hub service can instead load the token as the systemd credential
+`skreetos-github-token` (LoadCredentialEncrypted= or LoadCredential= in a
+root-only drop-in). The environment variable wins when both are set, and both
+are removed from the environment before agents start. Steps:
+[LINUX-DEPLOY-RUNBOOK.md](LINUX-DEPLOY-RUNBOOK.md) Part 3.
+
 ## Windows
 
 The installed App folder checks on launch and every five minutes. Set

@@ -13,6 +13,21 @@ int skipped = 0;
 
 try
 {
+    var attempts = new List<string>();
+    string good = "old";
+    var restored = await HubUpdates.Activate(good, "broken", sha =>
+    {
+        attempts.Add(sha);
+        return Task.FromResult(sha == "broken" ? null : sha);
+    }, sha => good = sha, _ => Task.CompletedTask);
+    Check(attempts.SequenceEqual(new[] { "broken", "old" }) && restored == "old" && good == "old", "Failed health check restarts last good build");
+    var updated = await HubUpdates.Activate(good, "new", sha => Task.FromResult(sha), sha => good = sha, _ => Task.CompletedTask);
+    Check(updated == "new" && good == "new", "Only a healthy build becomes current");
+    string discarded = null;
+    var failedWrite = await HubUpdates.Activate(good, "trial", sha => Task.FromResult(sha),
+        _ => throw new IOException(), sha => { discarded = sha; return Task.CompletedTask; });
+    Check(discarded == "trial" && failedWrite == good, "Pointer failure discards trial before resuming old build");
+    Group("Hub rollback");
     Paths();
     Group("Path");
     if (OperatingSystem.IsWindows()) Skip("CLI lookup, nvm and npm links"); else { Clis(); Group("CLI lookup"); }
@@ -359,11 +374,14 @@ async Task Web()
         var agent = state.GetProperty("agents").EnumerateArray().Single().GetProperty("id").GetString();
         Check(Task0(state, "First").GetProperty("status").GetString() == "InProgress", "Its task is in progress");
         await Ask("agents/" + agent + "/messages", new { text = "And this" });
+        Check(!await loop.Do(() => host.IdleForUpdate), "Queued work blocks update");
         turn.End.SetResult(0);
         turn = Next();
+        Check(!await loop.Do(() => host.IdleForUpdate), "Busy agent blocks update");
         Check(turn.Prompt == "And this", "A message sent meanwhile follows");
         turn.End.SetResult(0);
         await Until(() => loop.Do(() => host.Agents.All(a => !a.Busy)).Result, "the agent to finish");
+        Check(await loop.Do(() => host.IdleForUpdate), "Finished agent allows update");
         state = await State();
         Check(Task0(state, "First").GetProperty("status").GetString() == "Qa", "A clean finish goes to QA");
         Check((await Ask("agents/" + agent + "/messages")).EnumerateArray().Count() == 4, "The chat can be read");

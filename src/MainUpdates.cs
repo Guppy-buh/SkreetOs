@@ -1,0 +1,106 @@
+#nullable enable
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace SkreetOs;
+
+internal static class MainUpdates
+{
+    const string Origin = "https://github.com/Guppy-buh/SkreetOs.git";
+    const string Main = "refs/heads/main";
+    const string Credential = "SKREETOS_GITHUB_TOKEN";
+    static string? credential;
+
+    // Capture before launching any agents or builds. Only the network Git process needs this.
+    public static void TakeCredential()
+    {
+        credential = Environment.GetEnvironmentVariable(Credential);
+        Environment.SetEnvironmentVariable(Credential, null);
+    }
+
+    public static void ForRestart(ProcessStartInfo start)
+    {
+        if (!string.IsNullOrEmpty(credential)) start.Environment[Credential] = credential;
+    }
+
+    public static string? InstalledRevision => typeof(MainUpdates).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[^1];
+
+    public static string? Detect(string lsRemoteOutput, string? current)
+    {
+        var match = Regex.Match(lsRemoteOutput, @"\A([0-9a-fA-F]{40})\trefs/heads/main(?:\r?\n)?\z");
+        if (!match.Success) return null;
+        var sha = match.Groups[1].Value.ToLowerInvariant();
+        return sha.All(c => c == '0') || sha.Equals(current, StringComparison.OrdinalIgnoreCase) ? null : sha;
+    }
+
+    public static async Task<string?> FetchAsync(string directory, string? current, CancellationToken token, string? rejected = null)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        if (Directory.Exists(directory)) throw new IOException("Update directory already exists.");
+        // Keep authenticated Git commands outside any enclosing repository's configuration.
+        Directory.CreateDirectory(directory);
+        await Git(directory, false, "init", "--quiet");
+        var sha = Detect(await Git(directory, true, "ls-remote", "--refs", Origin, Main), current);
+        if (sha == null || sha == rejected) return null;
+        await Git(directory, true, "fetch", "--no-tags", "--depth=1", Origin, Main);
+        // If the branch moved between requests, defer until the next poll.
+        if ((await Git(directory, false, "rev-parse", "FETCH_HEAD")).Trim() != sha)
+            throw new IOException("Main changed during fetch.");
+        await Git(directory, false, "checkout", "--detach", "--quiet", sha);
+        return sha;
+
+        Task<string> Git(string cwd, bool network, params string[] args)
+        {
+            var start = new ProcessStartInfo("git") { WorkingDirectory = cwd };
+            foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
+                start.Environment.Remove(key);
+            start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+            start.Environment["GIT_CONFIG_GLOBAL"] = OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
+            start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+            start.Environment["GIT_CEILING_DIRECTORIES"] = Path.GetDirectoryName(cwd);
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add("credential.helper=");
+            if (network && !string.IsNullOrEmpty(credential))
+            {
+                start.Environment["GIT_UPDATE_AUTH"] = "Authorization: Basic " +
+                    Convert.ToBase64String(Encoding.UTF8.GetBytes("x-access-token:" + credential));
+                start.ArgumentList.Add("--config-env=http.extraHeader=GIT_UPDATE_AUTH");
+            }
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            return RunAsync(start, timeout.Token);
+        }
+    }
+
+    public static async Task<string> RunAsync(ProcessStartInfo start, CancellationToken token)
+    {
+        start.UseShellExecute = false;
+        start.CreateNoWindow = true;
+        start.RedirectStandardOutput = start.RedirectStandardError = true;
+        start.Environment.Remove(Credential);
+        token.ThrowIfCancellationRequested();
+        using var child = Process.Start(start) ?? throw new IOException("Could not launch update tool.");
+        var output = child.StandardOutput.ReadToEndAsync();
+        var errors = child.StandardError.BaseStream.CopyToAsync(Stream.Null);
+        try
+        {
+            await child.WaitForExitAsync(token);
+            await Task.WhenAll(output, errors).WaitAsync(token);
+        }
+        catch
+        {
+            try { child.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            throw;
+        }
+        if (child.ExitCode != 0) throw new IOException("Update tool failed.");
+        return await output;
+    }
+}

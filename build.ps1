@@ -5,7 +5,7 @@
 #                     "Restart to apply changes" in the bottom left. Clicking it copies the update in and restarts.
 #
 # App\ is self-contained (it carries its own .NET), so it also runs on a PC without .NET installed.
-param([switch]$Check)   # -Check: compile everything (app, hook, tests) into bin\ only; nothing in App\ changes
+param([switch]$Check, [string]$StageFor, [string]$Revision)   # -Check: compile everything (app, hook, tests) into bin\ only; nothing in App\ changes
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -17,8 +17,19 @@ if ($Check) {
     exit $LASTEXITCODE
 }
 
+# The automatic builder publishes in its disposable checkout. Only a complete
+# directory can become visible to the app, even if the user quits mid-build.
+$destination = if ($StageFor) { $StageFor } else { $app }
+if ($StageFor -and ($Revision -cnotmatch '^[0-9a-f]{40}$' -or
+    !(Test-Path -LiteralPath (Join-Path $destination 'SkreetOs.exe')))) { throw 'Invalid staging request' }
+[IO.Directory]::CreateDirectory($destination) | Out-Null
+$lockPath = Join-Path $destination '.build.lock'
+$lock = [IO.FileStream]::new($lockPath, 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
+try {
+if ($StageFor -and (Test-Path -LiteralPath (Join-Path $destination '.update\ready'))) { exit 0 }
+
 # SkreetOs's own voices: downloaded once, kept outside App\. Without them the app still builds, but can't read aloud.
-powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'get-voices.ps1')
+if (!$StageFor) { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'get-voices.ps1') }
 
 $exe = [IO.Path]::GetFullPath((Join-Path $app 'SkreetOs.exe'))
 $running = @(Get-Process SkreetOs -ErrorAction SilentlyContinue | Where-Object {
@@ -37,6 +48,7 @@ try {
     if ($LASTEXITCODE -ne 0) { Write-Host "Build failed (hook). App\ was not changed." -ForegroundColor Red; exit 1 }
     $hookHash = (Get-FileHash -LiteralPath (Join-Path $hookStage 'SkreetOs.Hook.exe') -Algorithm SHA256).Hash
 
+    if ($StageFor) { $env:SourceRevisionId = $Revision }
     dotnet publish (Join-Path $root 'src\SkreetOs.csproj') -c Release -r win-x64 --self-contained -o $out -nologo -v q "-p:HookSha256=$hookHash"
     if ($LASTEXITCODE -ne 0) { Write-Host "Build failed (app). App\ was not changed." -ForegroundColor Red; exit 1 }
 
@@ -51,10 +63,18 @@ try {
     Remove-Item -LiteralPath $hookStage -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-if ($running) {
+if ($StageFor) {
+    $target = Join-Path $destination '.update'
+    if (Test-Path -LiteralPath (Join-Path $target 'ready')) { exit 0 }
+    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+    Set-Content -LiteralPath (Join-Path $app 'ready') -Value $Revision -Encoding ASCII
+    [IO.Directory]::Move($app, $target)
+} elseif ($running) {
     Set-Content -LiteralPath (Join-Path $staged 'ready') -Value (Get-Date -Format o) -Encoding UTF8
     Write-Host 'Built. SkreetOs is running: click "Restart to apply changes" in its bottom-left corner when you are ready.' -ForegroundColor Green
 } else {
     Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue   # superseded by this build
     Write-Host "Built into $app. Start it with Open SkreetOs.cmd." -ForegroundColor Green
 }
+
+} finally { $lock.Dispose() }

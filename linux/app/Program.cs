@@ -22,6 +22,7 @@ namespace SkreetOs
               --pair                print an address and a code for another device (needs --listen tailscale or all)
               --no-browser          don't open a browser; the address and code are printed
               --data DIR            keep settings and data in DIR instead of ~/.config/skreetos and ~/.local/share/skreetos
+              --update-main       supervise this user's hub with --no-browser and update when idle
               --check               show which agent CLIs SkreetOs finds, and exit
               --help
             """;
@@ -30,7 +31,7 @@ namespace SkreetOs
         {
             public string Folder, Listen, Data, Problem;
             public int? Port;
-            public bool Pair, NoBrowser, Check, Help;
+            public bool Update, Worker, Pair, NoBrowser, Check, Help;
         }
 
         static Arguments Parse(string[] args)
@@ -52,6 +53,8 @@ namespace SkreetOs
                         break;
                     case "--pair": a.Pair = true; break;
                     case "--no-browser": a.NoBrowser = true; break;
+                    case "--update-main": a.Update = true; break;
+                    case "--hub-worker": a.Worker = true; break;
                     case "--check": a.Check = true; break;
                     case "--help" or "-h": a.Help = true; break;
                     default: a.Problem = "Unknown option " + args[i] + "."; break;
@@ -63,10 +66,21 @@ namespace SkreetOs
 
         static int Main(string[] args)
         {
+            MainUpdates.TakeCredential();
             var a = Parse(args);
             if (a.Problem != null) { Console.Error.WriteLine(a.Problem + " See --help."); return 2; }
             if (a.Help) { Console.WriteLine(Help); return 0; }
             if (a.Data != null) Platform.UseFolder(a.Data);
+            if (a.Update || a.Worker)
+            {
+                if (!OperatingSystem.IsLinux() || Environment.UserName == "root" || !a.NoBrowser ||
+                    a.Pair || a.Check || (a.Update && a.Worker))
+                {
+                    Console.Error.WriteLine("Use --update-main --no-browser under the profile's own Linux user without pairing or diagnostics.");
+                    return 2;
+                }
+                if (a.Update) return HubUpdates.Run(args).GetAwaiter().GetResult();
+            }
             if (a.Check) return Check();
 
             if (RunningCopy.Ask(a.Pair ? "pair" : a.NoBrowser ? "address" : "open") is string answer)
@@ -101,7 +115,12 @@ namespace SkreetOs
             Session session = null;
             loop.Post(async () =>
             {
-                try { session = new Session(loop, config); await session.Start(!a.NoBrowser, a.Pair, stop.Token); }
+                try
+                {
+                    session = new Session(loop, config);
+                    await session.Start(!a.NoBrowser, a.Pair, stop.Token,
+                        a.Worker ? () => { code = HubUpdates.Swap; stop.Cancel(); } : null, stop.Cancel);
+                }
                 catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or InvalidOperationException)
                 {
                     Console.Error.WriteLine($"SkreetOs couldn't listen on port {config.Remote.Port}: {ex.Message.TrimEnd('.')}. Try another one: --port 8400");
@@ -163,15 +182,20 @@ namespace SkreetOs
                 server = new RemoteServer(host, auth);
             }
 
-            public async Task Start(bool browser, bool pair, CancellationToken stop)
+            public async Task Start(bool browser, bool pair, CancellationToken stop, Action swap, Action quit)
             {
                 await Listen();
+                if (swap != null)
+                {
+                    if (!HubUpdates.Accept(Local)) { quit(); return; }
+                    _ = Task.Run(() => HubUpdates.Commands(loop, host, swap, quit));
+                }
                 timers.Add(new Timer(_ => loop.Post(host.Tick), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2)));
                 if (Mode != "local") timers.Add(new Timer(_ => loop.Post(() => _ = CheckTailscale()), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15)));
                 _ = RunningCopy.Listen(command => loop.Do(() => command switch { "pair" => Pair(), "address" => Address(), _ => Open() }), stop);
                 foreach (var p in Providers.All.Where(p => p.Availability() != null)) Console.WriteLine($"{p.Name}: {p.Availability()}");
                 if (pair) Console.WriteLine(Pair());
-                if (browser) Open(); else if (!pair) Console.WriteLine(Address());
+                if (browser) Open(); else if (!pair && swap == null) Console.WriteLine(Address());
                 Console.WriteLine($"SkreetOs is running at {Local}. Press Ctrl+C here to quit; agents stop with it.");
             }
 

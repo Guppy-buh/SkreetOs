@@ -287,6 +287,7 @@ namespace SkreetOs
                 start = local.ToUniversalTime();
             }
             if (launch && Providers.Get(provider)?.Availability() is string missing) { ShowProblem(missing); return; }
+            if (!SecretWarning.MaySend(PromptBox) || target == null && !SecretWarning.MaySend(TitleBox)) return;
 
             var request = new NewTaskRequest
             {

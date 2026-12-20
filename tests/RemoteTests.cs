@@ -243,6 +243,26 @@ internal static class RemoteTests
             var want = new[] { "create T|P|C:\\x|high|claude|True|False", "move 1 Qa", "launch 1 codex", "send a-1 hi", "stop a-1", "orchestrator plan", "need 5",
                                "approve ap1 AllowOnce", "approve ap1 DenyAndStop" };
             Check(host.Calls.SequenceEqual(want), "Actions arrive as sent: " + string.Join("; ", host.Calls));
+
+            // A message that looks like it holds a key is held back until you say Send anyway, and never comes back unmasked.
+            host.Calls.Clear();
+            var key = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8";
+            foreach (var (path, body, sent) in new (string, object, object)[]
+            {
+                ("/api/agents/a-1/messages", new { text = "use " + key }, new { text = "use " + key, sendAnyway = true }),
+                ("/api/orchestrator", new { text = "use " + key }, new { text = "use " + key, sendAnyway = true }),
+                ("/api/tasks", new { prompt = "use " + key }, new { prompt = "use " + key, sendAnyway = true }),
+                ("/api/tasks", new { prompt = "deploy", title = key }, new { prompt = "deploy", title = key, sendAnyway = true }),
+                ("/api/tasks/1/launch", new { prompt = "use " + key }, new { prompt = "use " + key, sendAnyway = true })
+            })
+            {
+                var held = await Ask(path, body);
+                Check(held.Status == 422 && held.Body.Contains("\"secret\"") && held.Body.Contains("GitHub token") && !held.Body.Contains(key[5..]), "Key held back on " + path);
+                Check(host.Calls.Count == 0, "A held message never reaches SkreetOs: " + path);
+                await Expect(200, "Send anyway on " + path, path, sent);
+                Check(host.Calls.Count == 1, "Sent once: " + path);
+                host.Calls.Clear();
+            }
             host.Refuse = "Not now";
             var refused = await Ask("/api/tasks/1/move", new { to = "Qa" });
             Check(refused.Status == 409 && refused.Body.Contains("Not now"), "SkreetOs's reason is passed on");

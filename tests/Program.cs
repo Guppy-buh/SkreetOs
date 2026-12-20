@@ -21,6 +21,15 @@ if (args.Contains("--voice"))
     return;
 }
 
+if (args.Contains("--provider-status"))
+{
+    await ProviderStatusTests.Run();
+    Console.WriteLine("Provider status checks passed.");
+    if (args.Contains("--live"))   // asks your real CLIs; prints only the label
+        foreach (var id in HelperModels.Ids) Console.WriteLine($"{id}: {(await ProviderStatus.Check(id)).Label}");
+    return;
+}
+
 if (args.Contains("--remote"))
 {
     await RemoteTests.Run();
@@ -531,10 +540,12 @@ Check(HelperModels.ClaudeError("claude", "{\"is_error\":true,\"result\":\"Claude
     }
 }
 Console.WriteLine("Hook and helper checks passed.");
+await ProviderStatusTests.Run();
+Console.WriteLine("Provider status checks passed.");
 await RemoteTests.Run();
 Console.WriteLine("iPhone access checks passed.");
 if (args.Contains("--live-helper"))
-    Console.WriteLine("Live helper: " + (await HelperModels.StatusPhrase("Please fix the tab order on the settings page and add a test", "claude") ?? "(no answer) " + HelperModels.LastError));
+    Console.WriteLine("Live helper: " + (await HelperModels.StatusPhrase("Please fix the tab order on the settings page and add a test") ?? "(no answer) " + HelperModels.LastError));
 
 
 if (args.Contains("--live"))

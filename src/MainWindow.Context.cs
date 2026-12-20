@@ -178,7 +178,7 @@ namespace SkreetOs
             intro.Children.Add(folderBtn);
 
             // ---- helper models (HelperModels.cs) ----
-            var helpers = App.Config.Helpers ??= new HelperSettings();
+            var helpers = App.Config.Helpers;
             var helperCard = Card("Helper models",
                 "Small, fast models do chores for SkreetOs. They have no tools and read nothing but the text they're given. " +
                 "Each call uses a little of that plan's usage (Claude Haiku, Codex at low effort, or Gemini Flash-Lite).");
@@ -190,24 +190,12 @@ namespace SkreetOs
                 Text = "Each prompt you send gets a short label, like “Fixing tab order in settings”, shown in the pane's header while the agent works.",
                 Foreground = muted, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(28, 0, 0, 6)
             });
-            var pick = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
-            pick.Children.Add(new TextBlock { Text = "Use", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
-            var providerBox = new ComboBox { MinWidth = 220 };
-            foreach (var (id, label) in new[] { ("auto", "Automatic (first one available)"), ("claude", "Claude · Haiku"), ("codex", "Codex · low effort"), ("gemini", "Gemini · Flash-Lite") })
-                providerBox.Items.Add(new ComboBoxItem
-                {
-                    Content = label + (id != "auto" && ChatRunner.Availability(id) != null ? " (not installed)" : ""),
-                    Tag = id, IsSelected = helpers.Provider == id
-                });
-            if (providerBox.SelectedIndex < 0) providerBox.SelectedIndex = 0;
-            providerBox.SelectionChanged += (s, e) =>
-            {
-                helpers.Provider = (providerBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto";
-                try { App.Config.Save(); } catch { }
-            };
-            pick.Children.Add(providerBox);
-            helperCard.Children.Add(pick);
-            helperCard.Children.Add(Small("If the chosen one fails, the next available one is tried, and the failed one is skipped for 10 minutes.", faint, 6));
+            helperCard.Children.Add(Small("Tried from top to bottom. Untick one and helpers never use it.", muted, 4));
+            var helperRows = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+            helperCard.Children.Add(helperRows);
+            FillHelperRows(helperRows, helpers);   // MainWindow.Providers.cs
+            helperCard.Children.Add(Small("If one fails, the next is tried. One that hits a usage limit or needs you to sign in is skipped for 10 minutes. " +
+                "The Orchestrator's Auto setting uses this list too; a model you pick on its page goes first there, even when it's unticked here.", faint, 6));
 
             // ---- sections: About me, the open panes' projects, then every other project file ----
             var user = ContextStore.ReadUser();

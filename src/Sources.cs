@@ -18,8 +18,6 @@ namespace SkreetOs
         public abstract List<SessionInfo> List(string root);
         public abstract List<ChatMessage> Get(string root, SessionInfo s);
 
-        protected static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-
         // Summaries are cached by file path + modified time + size, so refreshes only re-read changed files.
         readonly Dictionary<string, (DateTime m, long len, SessionInfo v)> cache = new Dictionary<string, (DateTime, long, SessionInfo)>();
         protected SessionInfo Cached(string file, Func<FileInfo, SessionInfo> parse)
@@ -44,7 +42,7 @@ namespace SkreetOs
         public override string Name => "Claude Code";
         public override string Vendor => "Anthropic";
         public override string Note => "Claude Code sessions, including the Code tab of the Claude desktop app, and their subagents.";
-        public override string DefaultPath => Path.Combine(Home, ".claude", "projects");
+        public override string DefaultPath => Path.Combine(Accounts.Claude, "projects");
 
         class Parsed
         {
@@ -176,7 +174,7 @@ namespace SkreetOs
         public override string Name => "Codex";
         public override string Vendor => "OpenAI";
         public override string Note => "OpenAI Codex sessions (CLI, IDE extension and desktop app).";
-        public override string DefaultPath => Path.Combine(Home, ".codex", "sessions");
+        public override string DefaultPath => Path.Combine(Accounts.Codex, "sessions");
 
         static readonly Regex Uuid = new Regex(@"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", RegexOptions.IgnoreCase);
 
@@ -357,7 +355,7 @@ namespace SkreetOs
         public override string Name => "OpenCode";
         public override string Vendor => "Any provider";
         public override string Note => "OpenCode sessions. Uses whichever AI providers you log into inside OpenCode.";
-        public override string DefaultPath => Path.Combine(Home, ".local", "share", "opencode", "storage");
+        public override string DefaultPath => Path.Combine(Accounts.OpenCodeData, "storage");
         public override bool Detect(string root) => Directory.Exists(Path.Combine(root, "session"));
 
         static List<JsonElement> ReadDir(string dir)
@@ -435,7 +433,7 @@ namespace SkreetOs
         public override string Name => "Gemini CLI";
         public override string Vendor => "Google";
         public override string Note => "Gemini CLI chat sessions saved under .gemini\\tmp.";
-        public override string DefaultPath => Path.Combine(Home, ".gemini", "tmp");
+        public override string DefaultPath => Path.Combine(Accounts.Gemini, "tmp");
 
         static string Text(JsonElement c)
         {
@@ -511,7 +509,7 @@ namespace SkreetOs
         public override string Name => "ECC";
         public override string Vendor => "Everything Claude Code";
         public override string Note => "Sessions and work items from ECC's own databases, if you install ECC or ECC2 later.";
-        public override string DefaultPath => Path.Combine(Home, ".claude");
+        public override string DefaultPath => Accounts.Claude;
 
         public static (string name, string path)[] Dbs(string root) => new[]
         {
@@ -621,7 +619,9 @@ namespace SkreetOs
             {
                 var root = RootOf(cfg, s);
                 var st = new SourceStatus { Id = s.Id, Name = s.Name, Vendor = s.Vendor, Note = s.Note, Enabled = cfg.For(s.Id).Enabled, Path = root };
-                try { st.Detected = s.Detect(root); } catch { }
+                // A folder you set yourself may lead into the other profile: say so and read nothing.
+                st.Error = Profiles.Refusal(root, orAbove: true);
+                if (st.Error == null) try { st.Detected = s.Detect(root); } catch { }
                 if (st.Enabled && st.Detected)
                 {
                     try
@@ -666,10 +666,9 @@ namespace SkreetOs
 
         public static List<AgentDefinition> AgentDefinitions(AppConfig cfg, string home = null)
         {
-            home ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var defs = new List<AgentDefinition>();
             // Personal agent files can be created before connecting session discovery.
-            foreach (var p in InstalledPlugins.Claude(home, "agents"))
+            foreach (var p in InstalledPlugins.Claude(home == null ? Accounts.Claude : Path.Combine(home, ".claude"), "agents"))
             {
                 if (p.where != "Claude Code (yours)" && !cfg.For("claude").Enabled) continue;
                 foreach (var f in Util.Files(p.dir, "*.md", p.depth))
@@ -689,7 +688,7 @@ namespace SkreetOs
                     catch { }
                 }
             }
-            foreach (var f in Util.Files(AgentProfiles.Folder(home, "codex"), "*.*", 2))
+            foreach (var f in Util.Files(home == null ? AgentProfiles.Folder("codex") : AgentProfiles.Folder(home, "codex"), "*.*", 2))
             {
                 var ext = Path.GetExtension(f).ToLowerInvariant();
                 if (ext is not (".md" or ".toml")) continue;
@@ -711,7 +710,6 @@ namespace SkreetOs
 
         public static List<AgentDefinition> SkillDefinitions(AppConfig cfg)
         {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var defs = new List<AgentDefinition>();
             void Add(string root, int depth, Func<string, string> where)
             {
@@ -732,9 +730,9 @@ namespace SkreetOs
             }
             if (cfg.For("claude").Enabled)
             {
-                foreach (var p in InstalledPlugins.Claude(home, "skills")) Add(p.dir, p.depth, _ => p.where);
+                foreach (var p in InstalledPlugins.Claude(Accounts.Claude, "skills")) Add(p.dir, p.depth, _ => p.where);
             }
-            if (cfg.For("codex").Enabled) Add(Path.Combine(home, ".codex", "skills"), 3, f => "Codex");
+            if (cfg.For("codex").Enabled) Add(Path.Combine(Accounts.Codex, "skills"), 3, f => "Codex");
             return defs.GroupBy(d => d.Where + "|" + d.Name).Select(g => g.First()).OrderBy(d => d.Where).ThenBy(d => d.Name).ToList();
         }
     }

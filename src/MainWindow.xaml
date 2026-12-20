@@ -127,7 +127,7 @@
             <Button DockPanel.Dock="Right" Style="{StaticResource CaptionButton}" Content="&#xE921;"
                     Click="CaptionMin_Click" ToolTip="Minimize" AutomationProperties.Name="Minimize"/>
             <Image x:Name="TitleIcon" Width="16" Height="16" Margin="12,0,8,0" VerticalAlignment="Center"/>
-            <TextBlock Text="SkreetOs" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center"/>
+            <TextBlock x:Name="TitleName" Text="SkreetOs" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center"/>
         </DockPanel>
     </Border>
     <!-- Sidebar: every page, top to bottom. Hidden until the mouse reaches the window's right edge, then it slides in
@@ -234,6 +234,10 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal">
+                <!-- Which profile this is, on every page (Profiles.cs; filled in by ShowProfile, MainWindow.TitleBar.cs). -->
+                <Border x:Name="ProfileBadge" CornerRadius="6" Padding="8,1" Margin="2,2,6,2" VerticalAlignment="Center">
+                    <TextBlock x:Name="ProfileBadgeText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </Border>
                 <!-- A newer build is waiting (App.UpdateAvailable, build.ps1). Only a click restarts; it never happens by itself. -->
                 <Border x:Name="RestartUpdate" Background="{StaticResource AccentSoft}" CornerRadius="6" Margin="0,2,6,2"
                         VerticalAlignment="Center" Visibility="Collapsed">

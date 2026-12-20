@@ -39,7 +39,7 @@ namespace SkreetOs
         string DefaultTerminalFolder()
         {
             var folder = ScaleTarget()?.CurrentFolder;
-            return Directory.Exists(folder ?? "") ? folder : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return Directory.Exists(folder ?? "") ? folder : Platform.StartFolder;
         }
 
         bool TerminalShown => TermDrawer.Visibility == Visibility.Visible;

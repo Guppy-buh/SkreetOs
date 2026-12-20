@@ -156,7 +156,7 @@ namespace SkreetOs
             AgentPreviewProvider.Text = (codex ? "Codex (GPT)" : "Claude Code") + "  ·  " + model;
             AgentPreviewDescription.Text = NewAgentDescription.Text.Trim();
             AgentPreviewStarters.ItemsSource = DraftStarters().Take(6);
-            AgentPreviewPath.Text = AgentProfiles.Folder(UserHome, DraftTool);
+            AgentPreviewPath.Text = AgentProfiles.Folder(DraftTool);
         }
 
         void ShowCreator(object sender, RoutedEventArgs e)
@@ -202,7 +202,7 @@ namespace SkreetOs
                     CreatorError.Text = "This provider already has an agent with that name.";
                     return;
                 }
-                var folder = AgentProfiles.Folder(UserHome, tool);
+                var folder = AgentProfiles.Folder(tool);
                 var path = Path.Combine(folder, name + (tool == "codex" ? ".toml" : ".md"));
                 string temp = null;
                 try

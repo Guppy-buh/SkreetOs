@@ -237,6 +237,7 @@ namespace SkreetOs
 
     public class AppConfig
     {
+        public string ProfileId { get; set; }   // whose settings these are, "personal" or "work" (Profiles.cs); null = from before profiles
         public string Theme { get; set; } = "SkreetOs";
         public AlertSettings Alerts { get; set; } = new AlertSettings();
         public VoiceSettings Voice { get; set; } = new VoiceSettings();
@@ -280,7 +281,8 @@ namespace SkreetOs
 #endif
 
         public static string Dir => Platform.DataDir;
-        public static string FilePath { get; internal set; } = System.IO.Path.Combine(Platform.ConfigDir, "config.json");   // tests use their own
+        public static string FilePath { get => filePath ?? System.IO.Path.Combine(Platform.ConfigDir, "config.json"); internal set => filePath = value; }   // tests use their own
+        static string filePath;
         static readonly JsonSerializerOptions Opts = new JsonSerializerOptions { WriteIndented = true };
 
         public SourceConfig For(string id)
@@ -291,9 +293,8 @@ namespace SkreetOs
 
         internal static void ImportPreviousSettings()
         {
-            if (File.Exists(FilePath)) return;
-            var previous = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".agent-dashboard", "config.json");
+            if (Profiles.Required() != Profile.Personal || File.Exists(FilePath)) return;   // settings from before profiles are Personal
+            var previous = Path.Combine(Platform.Home, ".agent-dashboard", "config.json");
             if (!File.Exists(previous)) return;
             Directory.CreateDirectory(Dir);
             File.Copy(previous, FilePath);
@@ -301,26 +302,34 @@ namespace SkreetOs
 
         public static AppConfig Load()
         {
+            _ = Profiles.Current;
             string text = null;
             try { if (File.Exists(FilePath)) text = File.ReadAllText(FilePath); } catch { }
             if (text == null) return WithDefaults(new AppConfig());
-            try { return WithDefaults(JsonSerializer.Deserialize<AppConfig>(text) ?? new AppConfig()); }
+            AppConfig read = null;
+            try { read = JsonSerializer.Deserialize<AppConfig>(text) ?? new AppConfig(); }
             catch { }
+            if (read != null) { Profiles.CheckConfig(read.ProfileId, FilePath); return WithDefaults(read); }
             // Unreadable: keep a copy (config.json.bak), then try again without Appearance, so one bad appearance value
             // (hand-edited, or from a newer build) costs only the appearance and not every other setting.
             try { File.Copy(FilePath, FilePath + ".bak", true); } catch { }
             try
             {
                 if (System.Text.Json.Nodes.JsonNode.Parse(text) is System.Text.Json.Nodes.JsonObject o && o.Remove("Appearance"))
-                    return WithDefaults(o.Deserialize<AppConfig>() ?? new AppConfig());
+                {
+                    read = o.Deserialize<AppConfig>() ?? new AppConfig();
+                    Profiles.CheckConfig(read.ProfileId, FilePath);
+                    return WithDefaults(read);
+                }
             }
-            catch { /* corrupt file: start fresh */ }
+            catch (Exception ex) when (ex is not ProfileException) { /* corrupt file: start fresh */ }
             return WithDefaults(new AppConfig());
         }
 
         // Older config files have no Appearance yet: start from the defaults, keeping the old compact-rows choice.
         static AppConfig WithDefaults(AppConfig c)
         {
+            c.ProfileId = Profiles.Id(Profiles.Current);
 #if !SKREETOS_WEB
             c.Appearance ??= new AppearanceSettings { Density = c.CompactRows ? "Compact" : "Comfortable" };
 #endif
@@ -342,6 +351,8 @@ namespace SkreetOs
 
         public void Save()
         {
+            ProfileId ??= Profiles.Id(Profiles.Required());
+            if (Profiles.Parse(ProfileId) != Profiles.Required()) throw new ProfileException("These settings belong to the other profile, so they weren't saved.");
             if (Viewed != null)
             {
                 var cutoff = DateTime.UtcNow.AddDays(-30).Ticks;

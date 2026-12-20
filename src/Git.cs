@@ -43,7 +43,8 @@ namespace SkreetOs
         public static bool Available => Exe != null;
 
         // Where task worktrees live: ~/.skreetos/worktrees/<repo>-<hash>/<KEY>.
-        public static string WorktreeRoot { get; set; } = System.IO.Path.Combine(AppConfig.Dir, "worktrees");   // --snapshot and tests use their own
+        public static string WorktreeRoot { get => worktreeRoot ?? System.IO.Path.Combine(AppConfig.Dir, "worktrees"); set => worktreeRoot = value; }   // --snapshot and tests use their own
+        static string worktreeRoot;
 
         public static GitResult Run(string dir, params string[] args) => Run(dir, TimeSpan.FromSeconds(60), args);
 

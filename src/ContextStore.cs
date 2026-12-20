@@ -42,14 +42,15 @@ namespace SkreetOs
     public static class ContextStore
     {
         // The context folder. Tests point it at a scratch folder (UseFolder) so your own facts are never touched.
-        public static string Dir { get; private set; } = Path.Combine(AppConfig.Dir, "context");
+        public static string Dir { get => dir ?? Path.Combine(AppConfig.Dir, "context"); private set => dir = value; }
+        static string dir;
         public static string UserPath => Path.Combine(Dir, "user.md");
         public static string ProjectsDir => Path.Combine(Dir, "projects");
         public static string TasksDir => Path.Combine(Dir, "tasks");
         static string DismissedPath => Path.Combine(Dir, "dismissed.txt");
         static string LogPath => Path.Combine(Dir, "log.jsonl");
 
-        public static void UseFolder(string dir) { lock (Gate) Dir = Path.GetFullPath(dir); }
+        public static void UseFolder(string folder) { lock (Gate) Dir = folder == null ? null : Path.GetFullPath(folder); }
 
         public const int MaxFactChars = 300;          // a fact you type yourself; suggestions are kept to 160
         const string ProjectHeading = "# Project facts for ";

@@ -9,12 +9,15 @@ using SkreetOs;
 var temp = Path.Combine(Path.GetTempPath(), "skreetos-linux-tests-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(temp);
 Platform.UseFolder(Path.Combine(temp, "data"));
+Profiles.UseForTests(Profile.Personal);
 int skipped = 0;
 
 try
 {
     Paths();
     Group("Path");
+    await ProfileTests.Run(temp);
+    Group("Profile");
     if (OperatingSystem.IsWindows()) Skip("CLI lookup, nvm and npm links"); else { Clis(); Group("CLI lookup"); }
     if (OperatingSystem.IsWindows()) Skip("Hook copy: file modes and links"); else { Hooks(); Group("Hook copy"); }
     Database();

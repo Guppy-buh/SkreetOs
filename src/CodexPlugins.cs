@@ -133,7 +133,7 @@ namespace SkreetOs
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var info = new ProcessStartInfo(exe)
             {
-                WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                WorkingDirectory = Platform.StartFolder,
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
                 ArgumentList = { "mcp", "list" }
@@ -180,13 +180,13 @@ namespace SkreetOs
             var token = timeout.Token;
             var info = new ProcessStartInfo
             {
-                WorkingDirectory = Directory.Exists(folder) ? folder : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                WorkingDirectory = Directory.Exists(folder) ? folder : Platform.StartFolder,
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 ArgumentList = { "app-server" }
             };
             CliLauncher.Use(info, "codex", ChatRunner.CodexScript, "The Codex CLI was not found.");
-            if (!OperatingSystem.IsWindows()) CliLauncher.Prepare(info);
+            if (OperatingSystem.IsWindows()) Profiles.CheckLaunch(info); else CliLauncher.Prepare(info);
             using var process = Process.Start(info);
             process.ErrorDataReceived += (_, _) => { };
             process.BeginErrorReadLine();

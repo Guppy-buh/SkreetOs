@@ -36,6 +36,7 @@
   <!-- The engine. Files with a few WPF lines leave them out here (#if !SKREETOS_WEB). -->
   <ItemGroup>
     <Compile Include="../../src/Remote/*.cs" LinkBase="Engine/Remote" />
+    <Compile Include="../../src/Accounts.cs" LinkBase="Engine" />
     <Compile Include="../../src/AgentLimit.cs" LinkBase="Engine" />
     <Compile Include="../../src/AgentProfiles.cs" LinkBase="Engine" />
     <Compile Include="../../src/ApprovalReview.cs" LinkBase="Engine" />
@@ -61,6 +62,9 @@
     <Compile Include="../../src/PlanFile.cs" LinkBase="Engine" />
     <Compile Include="../../src/PlanUsage.cs" LinkBase="Engine" />
     <Compile Include="../../src/Platform.cs" LinkBase="Engine" />
+    <Compile Include="../../src/DbBackup.cs" LinkBase="Engine" />
+    <Compile Include="../../src/ProfileBackup.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Profiles.cs" LinkBase="Engine" />
     <Compile Include="../../src/Providers.cs" LinkBase="Engine" />
     <Compile Include="../../src/SecretWarning.cs" LinkBase="Engine" />
     <Compile Include="../../src/Sources.cs" LinkBase="Engine" />

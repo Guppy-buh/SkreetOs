@@ -55,23 +55,22 @@ namespace SkreetOs
         {
             if (DateTime.UtcNow - claudeAsked < TimeSpan.FromMinutes(5)) return;
             claudeAsked = DateTime.UtcNow;
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string status;
             try
             {
-                var credPath = System.IO.Path.Combine(home, ".claude", ".credentials.json");
-                if (!System.IO.File.Exists(credPath)) { Log(home, "no Claude login file"); return; }
+                var credPath = System.IO.Path.Combine(Accounts.Claude, ".credentials.json");
+                if (!System.IO.File.Exists(credPath)) { Log("no Claude login file"); return; }
                 string token; long expires;
                 using (var cred = JsonDocument.Parse(Util.ReadShared(credPath)))
                 {
-                    if (!Util.Has(cred.RootElement, "claudeAiOauth", out var oauth)) { Log(home, "no claudeAiOauth login"); return; }
+                    if (!Util.Has(cred.RootElement, "claudeAiOauth", out var oauth)) { Log("no claudeAiOauth login"); return; }
                     token = Util.Str(oauth, "accessToken");
                     expires = Util.Num(oauth, "expiresAt");
                 }
-                if (string.IsNullOrEmpty(token)) { Log(home, "no access token"); return; }
+                if (string.IsNullOrEmpty(token)) { Log("no access token"); return; }
                 // An expired login is renewed by Claude Code itself the next time it runs.
                 if (expires > 0 && DateTimeOffset.FromUnixTimeMilliseconds(expires) < DateTimeOffset.UtcNow)
-                { Log(home, "login expired; waiting for Claude Code to renew it"); claudeAsked = DateTime.UtcNow - TimeSpan.FromMinutes(4); return; }
+                { Log("login expired; waiting for Claude Code to renew it"); claudeAsked = DateTime.UtcNow - TimeSpan.FromMinutes(4); return; }
 
                 using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, "https://api.anthropic.com/api/oauth/usage");
                 req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
@@ -80,7 +79,7 @@ namespace SkreetOs
                 using var res = await http.SendAsync(req);
                 var body = await res.Content.ReadAsStringAsync();
                 status = "HTTP " + (int)res.StatusCode;
-                if (!res.IsSuccessStatusCode) { Log(home, status); return; }
+                if (!res.IsSuccessStatusCode) { Log(status); return; }
                 using var doc = JsonDocument.Parse(body);
                 var keys = new List<string>();
                 var now = DateTime.UtcNow;
@@ -98,16 +97,16 @@ namespace SkreetOs
                     var end = reset ?? now + (p.Name == "five_hour" ? TimeSpan.FromHours(5) : TimeSpan.FromDays(7));
                     Record("claude", p.Name, label, pct / 100, now, new DateTimeOffset(DateTime.SpecifyKind(end, DateTimeKind.Utc)).ToUnixTimeSeconds());
                 }
-                Log(home, status + " - recorded: " + string.Join(", ", Current("claude").Select(w => $"{w.Label} {w.Fraction:P0}")) + " - fields: " + string.Join(",", keys));
+                Log(status + " - recorded: " + string.Join(", ", Current("claude").Select(w => $"{w.Label} {w.Fraction:P0}")) + " - fields: " + string.Join(",", keys));
             }
-            catch (Exception ex) { Log(home, "error: " + ex.GetType().Name + ": " + ex.Message); }
+            catch (Exception ex) { Log("error: " + ex.GetType().Name + ": " + ex.Message); }
         }
 
-        static void Log(string home, string line)
+        static void Log(string line)
         {
             try
             {
-                var dir = System.IO.Path.Combine(home, ".agent-dashboard");
+                var dir = AppConfig.Dir;
                 System.IO.Directory.CreateDirectory(dir);
                 System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "claude-usage.log"), DateTime.Now.ToString("s") + " " + line + Environment.NewLine);
             }

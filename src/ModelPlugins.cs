@@ -66,7 +66,7 @@ namespace SkreetOs
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var info = new ProcessStartInfo(exe)
             {
-                WorkingDirectory = Home, UseShellExecute = false, CreateNoWindow = true,
+                WorkingDirectory = Platform.StartFolder, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
                 ArgumentList = { "plugin", "list", "--json" }
             };
@@ -110,7 +110,7 @@ namespace SkreetOs
 
         static List<ModelPlugin> ReadCodex()
         {
-            var codexHome = Environment.GetEnvironmentVariable("CODEX_HOME") is string ch && Directory.Exists(ch) ? ch : Path.Combine(Home, ".codex");
+            var codexHome = Accounts.Codex;
             var config = Path.Combine(codexHome, "config.toml");
             var list = new List<ModelPlugin>();
             if (!File.Exists(config)) return list;
@@ -143,7 +143,7 @@ namespace SkreetOs
         static List<ModelPlugin> ReadGemini()
         {
             var list = new List<ModelPlugin>();
-            var root = Path.Combine(Home, ".gemini", "extensions");
+            var root = Path.Combine(Accounts.Gemini, "extensions");
             if (!Directory.Exists(root)) return list;
             foreach (var dir in Directory.GetDirectories(root))
             {
@@ -165,7 +165,7 @@ namespace SkreetOs
         static List<ModelPlugin> ReadOpenCode()
         {
             var list = new List<ModelPlugin>();
-            var root = Path.Combine(Home, ".config", "opencode");
+            var root = Accounts.OpenCodeConfig;
             foreach (var name in new[] { "opencode.json", "opencode.jsonc" })
             {
                 var file = Path.Combine(root, name);

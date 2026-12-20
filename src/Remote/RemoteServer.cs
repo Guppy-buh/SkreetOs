@@ -146,7 +146,7 @@ namespace SkreetOs
             if (route == "GET session")
             {
                 if (device != null) SetCookie(c, token);   // keeps a phone in use signed in
-                await Send(c, 200, new { paired = device != null });
+                await Send(c, 200, new { paired = device != null, profile = Profiles.Name(Profiles.Current) });
                 return;
             }
             if (device == null && route != "POST pair") { await Error(c, 401, "Pair this phone first."); return; }
@@ -356,7 +356,8 @@ namespace SkreetOs
             c.Request.IsHttps || c.Connection.RemoteIpAddress is IPAddress a && IPAddress.IsLoopback(a) && c.Request.Headers["X-Forwarded-Proto"] == "https";
 
         // Two names: a browser won't let an http page replace a Secure cookie of the same name.
-        static string CookieName(HttpContext c) => IsHttps(c) ? "__Host-skreetos" : "skreetos";
+        // Work has its own: browsers send a cookie to every port of a computer, and the hub serves both profiles from one.
+        static string CookieName(HttpContext c) => (IsHttps(c) ? "__Host-skreetos" : "skreetos") + (Profiles.Current == Profile.Work ? "-work" : "");
         static CookieOptions Cookie(HttpContext c) =>
             new() { HttpOnly = true, Secure = IsHttps(c), SameSite = SameSiteMode.Strict, Path = "/", MaxAge = RemoteAuth.IdleLife };
         static void SetCookie(HttpContext c, string token) => c.Response.Cookies.Append(CookieName(c), token, Cookie(c));

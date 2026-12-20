@@ -168,7 +168,7 @@ namespace SkreetOs
     // No agent prompt text is stored here (the orchestrator chat in Store.Attention.cs is the one conversation kept).
     public sealed partial class SkreetStore : IDisposable
     {
-        public static readonly string DefaultPath = Path.Combine(AppConfig.Dir, "skreetos.db");
+        public static string DefaultPath => Path.Combine(AppConfig.Dir, "skreetos.db");
         public static SkreetStore Shared { get; private set; }   // null until Open succeeds (the app works without it)
 
         public SqliteDb Db { get; }
@@ -280,7 +280,10 @@ namespace SkreetOs
         public SkreetStore(string file)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file));
+            Profiles.Required();
             Db = new SqliteDb(file);
+            try { Profiles.ClaimDatabase(Db, file); }   // before anything in it is changed
+            catch { Db.Dispose(); throw; }
             Db.Query("PRAGMA journal_mode=WAL");
             Db.Exec("PRAGMA foreign_keys=ON");
             Migrate();
@@ -294,6 +297,7 @@ namespace SkreetOs
                 Shared = new SkreetStore(file ?? DefaultPath);
                 Shared.Prune(TimeSpan.FromDays(30));
             }
+            catch (ProfileException) { Shared = null; throw; }   // the other profile's, or unclear: say so
             catch { Shared = null; }   // the store is history only: never block startup on it
         }
 

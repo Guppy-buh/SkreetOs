@@ -15,6 +15,7 @@ namespace SkreetOs
             SkreetOs for Linux
 
               (no options)          start SkreetOs and open it in your browser; if it already runs, open it again
+              --profile WHICH       personal or work: what this SkreetOs is. Needed once, the first time; it can't be changed
               --folder DIR          add a project folder to choose from
               --port N              port to use (default 8377); remembered
               --listen WHO          local: this computer only (default) · tailscale: also your tailnet · all: also your home
@@ -30,6 +31,7 @@ namespace SkreetOs
         {
             public string Folder, Listen, Data, Problem;
             public int? Port;
+            public Profile? Profile;
             public bool Pair, NoBrowser, Check, Help;
         }
 
@@ -43,6 +45,9 @@ namespace SkreetOs
                 {
                     case "--folder": a.Folder = Value(); break;
                     case "--data": a.Data = Value(); break;
+                    case "--profile":
+                        if (Value() is string which && (a.Profile = Profiles.Parse(which)) == null) a.Problem = "--profile takes personal or work.";
+                        break;
                     case "--listen":
                         a.Listen = Value();
                         if (a.Listen != null && !RemoteNetwork.Modes.Contains(a.Listen)) a.Problem = "--listen takes local, tailscale or all.";
@@ -67,7 +72,9 @@ namespace SkreetOs
             if (a.Problem != null) { Console.Error.WriteLine(a.Problem + " See --help."); return 2; }
             if (a.Help) { Console.WriteLine(Help); return 0; }
             if (a.Data != null) Platform.UseFolder(a.Data);
-            if (a.Check) return Check();
+            if (a.Check) return Check(a.Profile);
+            try { Profiles.Begin(a.Profile, Console.IsInputRedirected ? null : AskProfile); }
+            catch (ProfileException ex) { return Refused(ex); }
 
             if (RunningCopy.Ask(a.Pair ? "pair" : a.NoBrowser ? "address" : "open") is string answer)
             {
@@ -76,13 +83,22 @@ namespace SkreetOs
                 return 0;
             }
 
-            var config = App.Config = AppConfig.Load();
+            AppConfig config;
+            try
+            {
+                Profiles.Finish();
+                if (Profiles.BackedUpTo != null) Console.WriteLine("Your data is now Personal. A checked backup is in " + Profiles.BackedUpTo);
+                config = App.Config = AppConfig.Load();
+            }
+            catch (ProfileException ex) { return Refused(ex); }
+            Console.WriteLine("Profile: " + Profiles.Name(Profiles.Current));
             if (a.Folder != null) config.Tasks.Folder = Path.GetFullPath(a.Folder);
             if (a.Port is int port) config.Remote.Port = port;
             if (a.Listen != null) { config.Remote.Enabled = a.Listen != "local"; config.Remote.Listen = a.Listen; }
             try { config.Save(); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.Error.WriteLine("SkreetOs can't write its settings: " + ex.Message); return 1; }
-            SkreetStore.Open();
+            try { SkreetStore.Open(); }
+            catch (ProfileException ex) { return Refused(ex); }
             if (SkreetStore.Shared == null)
             {
                 Console.Error.WriteLine($"SkreetOs couldn't open its database {SkreetStore.DefaultPath}: {WhyNoStore()}");
@@ -115,16 +131,39 @@ namespace SkreetOs
             return code;
         }
 
+        static int Refused(ProfileException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            if (!File.Exists(Profiles.RecordFile)) Console.Error.WriteLine("Say which it is once: bash run-linux.sh --profile personal (or --profile work).");
+            return 3;
+        }
+
+        // The first start in a terminal. Anything but a whole answer is no answer, and then SkreetOs doesn't start.
+        static Profile? AskProfile(bool personalData)
+        {
+            if (personalData) Console.WriteLine("SkreetOs found your data from before profiles. It becomes Personal; a checked backup is made first.");
+            else Console.WriteLine("Is this SkreetOs Personal or Work? It stays that way, and the two never share accounts, chats, tasks or settings.");
+            Console.Write(personalData ? "Type personal to go on: " : "Type personal or work: ");
+            var answer = Profiles.Parse(Console.ReadLine());
+            return personalData && answer != Profile.Personal ? null : answer;
+        }
+
         static string WhyNoStore()
         {
             try { new SkreetStore(SkreetStore.DefaultPath).Dispose(); return "it was busy. Try again."; }
             catch (Exception ex) { return ex.Message; }
         }
 
-        static int Check()
+        static int Check(Profile? requested)
         {
-            Console.WriteLine("Settings:    " + AppConfig.FilePath);
-            Console.WriteLine("Data:        " + Platform.DataDir);
+            try
+            {
+                Profiles.Begin(requested);
+                Console.WriteLine("Profile:     " + Profiles.Name(Profiles.Current) + (Profiles.Ready ? "" : " (not set up yet)"));
+                Console.WriteLine("Settings:    " + AppConfig.FilePath);
+                Console.WriteLine("Data:        " + Platform.DataDir);
+            }
+            catch (ProfileException ex) { Console.WriteLine("Profile:     not set. " + ex.Message); }
             Console.WriteLine("Git:         " + (Git.Exe ?? "not found"));
             Console.WriteLine("Node.js:     " + (CliLauncher.FindNode() ?? "not found"));
             foreach (var p in Providers.All)

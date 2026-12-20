@@ -24,6 +24,7 @@ namespace SkreetOs
         void InitTitleBar()
         {
             TitleIcon.Source = Icon;
+            ShowProfile();
             ShowRailPin();
             // Each sidebar row names its page in CommandParameter ("ChatTab"…); the current one gets Tag "current" (styled).
             // Nested tab controls (Agents' sections) bubble their own SelectionChanged; only the page switch counts.
@@ -33,6 +34,19 @@ namespace SkreetOs
             barTimer.Start();
             StateChanged += (_, _) => FitMaximized();
             SourceInitialized += (_, _) => FitMaximized();
+        }
+
+        // The profile in the window's title, the title bar and the badge in the bottom bar. Work has its own colour.
+        void ShowProfile()
+        {
+            var name = Profiles.Name(Profiles.Current);
+            Title = TitleName.Text = App.TitleText;
+            ProfileBadgeText.Text = name;
+            bool work = Profiles.Current == Profile.Work;
+            ProfileBadge.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, work ? "WarningSoft" : "AccentSoft");
+            ProfileBadgeText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, work ? "Warning" : "AccentText");
+            ProfileBadge.ToolTip = $"This SkreetOs is {name}. It only holds {name} accounts, agents, chats, tasks, settings and history.";
+            System.Windows.Automation.AutomationProperties.SetName(ProfileBadgeText, "Profile: " + name);
         }
 
         // The page sidebar on the right (MainWindow.xaml, "SideBar") works the same way from the right edge.

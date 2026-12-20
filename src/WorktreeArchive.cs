@@ -20,7 +20,8 @@ namespace SkreetOs
     // WorktreeRestore.cs puts one back when its task is reopened.
     public static partial class WorktreeArchive
     {
-        public static string Root { get; set; } = Path.Combine(AppConfig.Dir, "archives", "worktrees");   // --snapshot and tests use their own
+        public static string Root { get => root ?? Path.Combine(AppConfig.Dir, "archives", "worktrees"); set => root = value; }   // --snapshot and tests use their own
+        static string root;
 
         public const int DefaultRetentionDays = 30;
         const string Partial = ".partial";

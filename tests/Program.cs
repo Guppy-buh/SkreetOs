@@ -1,5 +1,15 @@
 using SkreetOs;
 
+Profiles.UseForTests(Profile.Personal);   // ProfileTests.cs tries both; everything else just needs one
+
+if (args.Contains("--profiles"))
+{
+    using var scratch = new ScratchFolder();
+    await ProfileTests.Run(scratch.Path, () => new RemoteTests.FakeHost());
+    Console.WriteLine("Profile checks passed.");
+    return;
+}
+
 if (args.Contains("--themes"))
 {
     ThemeTests.Run();
@@ -330,6 +340,7 @@ TerminalE2ETests.Run(temp.Path); Console.WriteLine("Terminal end-to-end checks p
 ApprovalTests.Run(); Console.WriteLine("Approval checks passed.");
 OrchestratorTests.Run(temp.Path); Console.WriteLine("Orchestrator checks passed.");
 DbBackupTests.Run(temp.Path); Console.WriteLine("Database backup checks passed.");
+await ProfileTests.Run(temp.Path, () => new RemoteTests.FakeHost()); Console.WriteLine("Profile checks passed.");
 SecretTests.Run(); Console.WriteLine("Secret warning checks passed.");
 ContextTests.Run(temp.Path); Console.WriteLine("Context engine checks passed.");
 TaskLaunchTests.Run(temp.Path); Console.WriteLine("New task launch queue checks passed.");

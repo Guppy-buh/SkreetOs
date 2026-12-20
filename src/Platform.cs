@@ -26,24 +26,61 @@ namespace SkreetOs
         // a name is a folder in whatever directory SkreetOs was started from.
         public static string Folder(Environment.SpecialFolder folder) => Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify);
 
-        public static string Home => Folder(Environment.SpecialFolder.UserProfile);
+        static string home, folder;   // home: tests only (UseHome); folder: UseFolder
+
+        public static string Home => home ?? Folder(Environment.SpecialFolder.UserProfile);
 
         // Windows: %LOCALAPPDATA%. Linux: $XDG_DATA_HOME, else ~/.local/share.
-        public static string LocalData => Folder(Environment.SpecialFolder.LocalApplicationData);
+        public static string LocalData => home == null ? Folder(Environment.SpecialFolder.LocalApplicationData)
+            : OperatingSystem.IsWindows() ? Path.Combine(home, "AppData", "Local") : Path.Combine(home, ".local", "share");
 
-        static string data, config, local;
+        // Every folder below belongs to one profile (Profiles.cs). Personal keeps the names SkreetOs always used; Work adds
+        // "-work". Without a profile they throw, so nothing is read or written before SkreetOs knows which one it is.
+        static string Suffix(Profile p) => p == Profile.Work ? "-work" : "";
+
+        internal static string DataDirOf(Profile p) => OperatingSystem.IsWindows() ? Path.Combine(Home, ".skreetos" + Suffix(p)) : Path.Combine(LocalData, "skreetos" + Suffix(p));
+        internal static string ConfigDirOf(Profile p) => OperatingSystem.IsWindows() ? DataDirOf(p)
+            : Path.Combine(home != null ? Path.Combine(home, ".config") : Folder(Environment.SpecialFolder.ApplicationData), "skreetos" + Suffix(p));
+        internal static string LocalDirOf(Profile p) => OperatingSystem.IsWindows() ? Path.Combine(LocalData, "SkreetOs" + Suffix(p)) : DataDirOf(p);
 
         // SkreetOs's database, worktrees and archives. Windows: ~\.skreetos. Linux: ~/.local/share/skreetos.
-        public static string DataDir => data ??= OperatingSystem.IsWindows() ? Path.Combine(Home, ".skreetos") : Path.Combine(LocalData, "skreetos");
+        public static string DataDir { get { var p = Profiles.Current; return folder ?? DataDirOf(p); } }
 
         // config.json's folder. Windows: ~\.skreetos. Linux: $XDG_CONFIG_HOME/skreetos, else ~/.config/skreetos.
-        public static string ConfigDir => config ??= OperatingSystem.IsWindows() ? Path.Combine(Home, ".skreetos") : Path.Combine(Folder(Environment.SpecialFolder.ApplicationData), "skreetos");
+        public static string ConfigDir { get { var p = Profiles.Current; return folder ?? ConfigDirOf(p); } }
 
-        // The verified hook copy and files from phones. Windows: %LOCALAPPDATA%\SkreetOs. Linux: with the rest of its data.
-        public static string LocalDir => local ??= OperatingSystem.IsWindows() ? Path.Combine(LocalData, "SkreetOs") : DataDir;
+        // Files from phones. Windows: %LOCALAPPDATA%\SkreetOs. Linux: with the rest of its data.
+        public static string LocalDir { get { var p = Profiles.Current; return folder ?? LocalDirOf(p); } }
+
+        // Pasted pictures and the helper models' scratch folder.
+        public static string TempDir => Path.Combine(Path.GetTempPath(), "SkreetOs" + Suffix(Profiles.Current));
+
+        // Where agents and terminals start when they have no folder of their own. Personal: your home folder, as before.
+        // Work: a folder in Work's data, because an agent started in the home folder reads ~/.claude and ~/.codex there as
+        // its project's settings, and those are Personal's.
+        public static string StartFolder
+        {
+            get
+            {
+                if (Profiles.Current != Profile.Work) return Home;
+                var dir = Path.Combine(DataDir, "workspace");
+                Directory.CreateDirectory(dir);
+                return dir;
+            }
+        }
+
+        // The install itself, whichever profile it is: the verified hook copy (a program, no data) and the record of the
+        // install's profile. Windows: %LOCALAPPDATA%\SkreetOs. Linux: ~/.local/share/skreetos.
+        public static string SharedDir => folder ?? LocalDirOf(Profile.Personal);
+
+        internal static bool OneFolder => folder != null;
+        internal static string OneFolderPath => folder;
 
         // Keeps everything in one folder instead (skreetos --data, and tests). Call it before anything else in SkreetOs is used.
-        internal static void UseFolder(string folder) => data = config = local = Path.GetFullPath(folder);
+        internal static void UseFolder(string dir) => folder = dir == null ? null : TrimEnd(Path.GetFullPath(dir));
+
+        // Tests only: both profiles' usual folders, inside a stand-in for your home folder.
+        internal static void UseHome(string dir) => home = dir == null ? null : Path.GetFullPath(dir);
 
         // A pipe's name. On Linux a .NET named pipe is a Unix socket; a full path puts it in the session's own private
         // folder ($XDG_RUNTIME_DIR, which only you can open) instead of the shared /tmp, wherever the hook thinks /tmp is.

@@ -9,6 +9,7 @@ const columns = { Backlog: 'Backlog', InProgress: 'In progress', Qa: 'QA', Resol
 const drafts = {};            // unsent text per view, so a live update or a tab switch never loses it
 let paired = null, loaded = false, filter = 'Open', view = { parts: [] };
 let chat = null, detail = null;   // the open agent's messages, the open task's prompt
+let changes = null, diff = null;  // a task's changed files, one file's diff
 
 // ---------------- small helpers ----------------
 // h('a.card', { href }, child, …): builds an element. Strings become text nodes.
@@ -175,6 +176,29 @@ async function loadDetail(id) {
   if (detail === want && view.name === 'task') redraw();
 }
 
+// The list stays while you go through its files, and is read again each time it's opened.
+async function loadChanges(id) {
+  const want = changes = { id, data: changes?.id === id ? changes.data : null };
+  try { want.data = await api(`tasks/${encodeURIComponent(id)}/changes`); } catch (e) { want.problem = e.message; }
+  if (changes === want && view.name === 'changes') redraw();
+}
+
+async function loadDiff(id, file) {
+  const want = diff = { id, file };
+  try { want.data = await api(`tasks/${encodeURIComponent(id)}/diff?file=${encodeURIComponent(file)}`); } catch (e) { want.problem = e.message; }
+  if (diff === want && view.name === 'diff') redraw();
+}
+
+const counts = c => [h('span.added', null, '+' + c.added), h('span.removed', null, '−' + c.removed)];
+const changeMeta = c => h('div.meta', null, h('span.' + c.kind, null, c.kind[0].toUpperCase() + c.kind.slice(1)),
+  h('span.end.mono.counts', null, c.note || counts(c)));
+
+function changeCard(id, c) {
+  const at = c.path.lastIndexOf('/') + 1;
+  return h('a.card', { href: `#diff/${id}/${c.id}` }, changeMeta(c), h('h2', null, c.path.slice(at) || c.path),
+    at > 0 && c.path.slice(at) && h('p.meta.mono', null, c.path.slice(0, at)), c.oldPath && h('p.meta.mono', null, 'was ' + c.oldPath));
+}
+
 // ---------------- views ----------------
 // Each returns { title, tab, nodes, parts (the state that redraws it), back?, action?, composer?, follow? }.
 const views = {
@@ -208,6 +232,8 @@ const views = {
         t.agents.length > 0 && h('p.section', null, 'Agents'),
         t.agents.map(a => h(a.agentId ? 'a.card' : 'div.card', { href: a.agentId && '#agent/' + a.agentId },
           h('span.dot.' + (a.tone || 'Idle'), null, a.text), !a.agentId && h('p.meta', null, 'Not open in SkreetOs'))),
+        t.branch && h('p.section', null, 'Changes'),
+        t.branch && h('a.card', { href: '#changes/' + t.id }, h('h2', null, 'Review changes'), h('p.meta.mono', null, t.branch)),
         h('p.section', null, 'Move to'),
         h('div.row', null, t.moves.map(to => {
           const go = b => act(b, `tasks/${t.id}/move`, { to });
@@ -218,6 +244,43 @@ const views = {
           confirmButton('launch ' + t.id + p.id, '', p.name, 'Tap again to start ' + p.name, b => act(b, `tasks/${t.id}/launch`, { provider: p.id })))),
         d?.prompt && h('p.section', null, 'Prompt'), d?.prompt && h('pre.wrap', null, d.prompt),
         d?.folder && h('p.section', null, 'Folder'), d?.folder && h('p.mono.meta', null, d.folder)
+      ]
+    };
+  },
+
+  changes(id) {
+    if (changes?.id !== id || changes.stale) loadChanges(id);
+    const d = changes.data, problem = changes.problem || d?.problem;
+    return {
+      title: 'Changes', tab: 'tasks', back: 'task/' + id, parts: [],
+      action: { label: 'Refresh', run: () => { loadChanges(id); toast('Reading the changes…'); } },
+      nodes: [
+        d && h('p.meta', null, h('span', null, d.files === 1 ? '1 file' : d.files + ' files'), h('span.mono.counts', null, counts(d)),
+          d.branch && h('span.mono', null, d.branch + (d.baseBranch ? ' → ' + d.baseBranch : ''))),
+        problem && h('p.problem', { role: 'alert' }, problem),
+        d?.changes.length > 0 && h('p.section', null, 'Files'),
+        d?.changes.map(c => changeCard(id, c)),
+        d?.files > d?.changes.length && h('p.empty', null, `The first ${d.changes.length} files are listed. See the rest on the PC.`),
+        !problem && !d?.files && h('p.empty', null, d ? 'No changes yet.' : 'Loading…')
+      ]
+    };
+  },
+
+  diff(arg) {
+    const [id, file] = arg.split('/');
+    if (diff?.id !== id || diff.file !== file) loadDiff(id, file || '');
+    const d = diff.data, list = changes?.id === id && changes.data?.changes || [];
+    const next = list[list.findIndex(c => c.id === file) + 1];
+    return {
+      title: d ? d.file.path.split('/').filter(Boolean).pop() : 'Diff', tab: 'tasks', back: 'changes/' + id, parts: [],
+      action: next && next.id !== file && list.some(c => c.id === file) ? { label: 'Next file', run: () => location.hash = `diff/${id}/${next.id}` } : null,
+      nodes: [
+        d && changeMeta(d.file),
+        d && h('p.meta.mono.path', null, d.file.path), d?.file.oldPath && h('p.meta.mono.path', null, 'was ' + d.file.oldPath),
+        d?.lines.length > 0 && h('div.diff', null, d.lines.map(l => h('div.' + l.kind, null, l.text || ' '))),
+        d?.more && h('p.empty', null, 'This diff is long, so only the start is shown. See the rest on the PC.'),
+        d?.note && h('p.empty', null, d.note),
+        diff.problem ? h('p.problem', { role: 'alert' }, diff.problem) : !d && h('p.empty', null, 'Loading…')
       ]
     };
   },
@@ -342,7 +405,7 @@ function draw() {
   if (!paired) { if (name !== 'pair') [name, rest] = ['pair', []]; }
   else if (name === 'pair' || !Object.hasOwn(views, name)) name = 'tasks';
   const arg = rest.join('/'), key = name + '/' + arg, same = view.key === key;
-  if (!same) detail = null;   // a task's prompt is read again each time it's opened
+  if (!same) { detail = diff = null; if (changes) changes.stale = true; }   // read again each time they're opened
   const next = views[name](arg);
   const stick = next.follow && (!same || main.scrollHeight - main.scrollTop - main.clientHeight < 80), top = main.scrollTop;
   const open = same ? [...main.querySelectorAll('details')].map(d => d.open) : [];

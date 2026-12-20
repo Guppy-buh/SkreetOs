@@ -175,6 +175,13 @@ namespace SkreetOs
                     await c.Response.WriteAsync("{" + string.Join(",", (await Sections()).Select(s => $"\"{s.Key}\":{s.Value}")) + "}", c.RequestAborted);
                     break;
                 case "GET tasks *": await Found(c, await host.TaskDetail(number)); break;
+                case "GET tasks * changes": await Found(c, await host.TaskChanges(number)); break;
+                case "GET tasks * diff":   // ?file= an Id from that list, never a path
+                    var file = c.Request.Query["file"].ToString();
+                    if (!RemoteDiffs.IsId(file)) await Error(c, 400, "Pick a file from the task's changes.");
+                    else if (await host.TaskDiff(number, file) is RemoteDiff diff) await Send(c, 200, diff);
+                    else await Error(c, 404, "That file isn't one of the task's changes any more.");
+                    break;
                 case "GET agents * messages": await Found(c, await host.AgentMessages(id)); break;
                 case "POST unpair":
                     auth.Remove(device);

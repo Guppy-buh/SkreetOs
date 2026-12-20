@@ -10,6 +10,13 @@ namespace SkreetOs
     public sealed record RemoteTask(long Id, string Key, string Title, string Status, string Priority, bool Pinned, string Project,
                                     string Branch, string Schedule, IReadOnlyList<string> Moves, IReadOnlyList<RemoteTaskAgent> Agents);
     public sealed record RemoteTaskDetail(long Id, string Prompt, string Summary, string Folder);
+    // What a task's agent changed in its worktree (RemoteDiffs.cs). Id stands for the file when asking for its diff.
+    // Kind: added · modified · deleted · renamed (from OldPath). Note: "binary" or "large" when there's no text to show.
+    public sealed record RemoteChange(string Id, string Path, string OldPath, string Kind, int Added, int Removed, string Note);
+    // Files, Added and Removed count everything, even when Changes is cut short. Problem: why it couldn't be read, or null.
+    public sealed record RemoteChanges(string Branch, string BaseBranch, int Files, int Added, int Removed, IReadOnlyList<RemoteChange> Changes, string Problem);
+    // Note: shown instead of Lines when there are none. More: the diff was cut short.
+    public sealed record RemoteDiff(RemoteChange File, IReadOnlyList<DiffLine> Lines, bool More, string Note);
     // Rev changes whenever the chat does, so an open chat knows when to fetch its messages again.
     public sealed record RemoteAgent(string Id, string Name, string Tool, string Title, string Tone, string State, string Activity,
                                      string Folder, long? TaskId, string TaskKey, int Queued, string Rev);
@@ -34,6 +41,8 @@ namespace SkreetOs
     {
         Task<RemoteState> State();
         Task<RemoteTaskDetail> TaskDetail(long taskId);                       // null = no such task
+        Task<RemoteChanges> TaskChanges(long taskId);                         // null = no such task, or no worktree
+        Task<RemoteDiff> TaskDiff(long taskId, string fileId);                // null = not one of that task's changed files
         Task<IReadOnlyList<RemoteMessage>> AgentMessages(string agentId);     // null = no such agent
         Task<RemoteResult> CreateTask(RemoteNewTask task);
         Task<RemoteResult> MoveTask(long taskId, string to);

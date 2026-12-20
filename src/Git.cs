@@ -15,8 +15,8 @@ namespace SkreetOs
     }
 
     // One changed file in a worktree, against the commit it branched from. Kind: M modified, A added, D deleted,
-    // ? new and not yet added to git.
-    public sealed record ChangedFile(string Path, string Kind, int Added, int Removed, bool Binary);
+    // ? new and not yet added to git, R renamed from OldPath (only when renames are asked for).
+    public sealed record ChangedFile(string Path, string Kind, int Added, int Removed, bool Binary, string OldPath = null);
 
     // Git for the Review page and task worktrees (after Kairos IDE): a task can work in its own worktree on its own
     // branch, so agents never touch your checkout; you review the diff and merge it, or throw it away.
@@ -116,36 +116,66 @@ namespace SkreetOs
         }
 
         // What changed in a worktree since baseCommit: commits made there, uncommitted edits and new files.
-        public static List<ChangedFile> Changes(string worktree, string baseCommit)
+        // renames: a renamed file is one entry (R), not a deleted and an added one. Git only sees a rename once the new
+        // file is added or committed. strict: throws when git fails, instead of leaving out what it couldn't read.
+        public static List<ChangedFile> Changes(string worktree, string baseCommit, bool renames = false, bool strict = false)
         {
+            // -z: names as they are, each ended by a NUL.
+            string[] Read(params string[] args)
+            {
+                var r = Run(worktree, args);
+                if (strict && !r.Ok) throw new InvalidOperationException("git " + args[0] + " failed: " + r.Message);
+                return r.Ok ? r.Out.Split('\0', StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>();
+            }
             var list = new List<ChangedFile>();
             var kinds = new Dictionary<string, string>();
-            foreach (var line in Lines(Run(worktree, "diff", "--name-status", "--no-renames", baseCommit)))
+            var find = renames ? "-M" : "--no-renames";
+            var names = Read("diff", "--name-status", "-z", find, baseCommit);   // kind, path (renamed: kind, old path, path)
+            for (int i = 0; i + 1 < names.Length; i += 2)
             {
-                var tab = line.IndexOf('\t');
-                if (tab > 0) kinds[line.Substring(tab + 1)] = line.Substring(0, 1);
+                var kind = names[i].Substring(0, 1);
+                if (kind == "R") i++;
+                kinds[names[i + 1]] = kind;
             }
-            foreach (var line in Lines(Run(worktree, "diff", "--numstat", "--no-renames", baseCommit)))
+            var counts = Read("diff", "--numstat", "-z", find, baseCommit);   // "1<tab>2<tab>path" (renamed: "1<tab>2<tab>", old path, path)
+            for (int i = 0; i < counts.Length; i++)
             {
-                var parts = line.Split('\t', 3);
+                var parts = counts[i].Split('\t', 3);
                 if (parts.Length < 3) continue;
                 bool binary = parts[0] == "-";
                 int.TryParse(parts[0], out var add); int.TryParse(parts[1], out var del);
-                list.Add(new ChangedFile(parts[2], kinds.TryGetValue(parts[2], out var k) ? k : "M", add, del, binary));
+                string path = parts[2], old = null;
+                if (path == "") { old = counts[i + 1]; path = counts[i + 2]; i += 2; }
+                list.Add(new ChangedFile(path, kinds.TryGetValue(path, out var k) ? k : "M", add, del, binary, old));
             }
-            foreach (var path in Lines(Run(worktree, "ls-files", "--others", "--exclude-standard")))
+            foreach (var path in Read("ls-files", "-z", "--others", "--exclude-standard"))
             {
-                var full = System.IO.Path.Combine(worktree, path.Replace('/', '\\'));
-                var (lines, binary) = CountLines(full);
+                var (lines, binary) = CountLines(SafePath(worktree, path));
                 list.Add(new ChangedFile(path, "?", lines, 0, binary));
             }
             return list.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
+        // The full path of a file in a worktree, or null when it's outside, is a link, or is reached through one (a
+        // symlink or junction an agent made could point at any file on this PC).
+        public static string SafePath(string worktree, string path)
+        {
+            try
+            {
+                var root = Norm(worktree);
+                var full = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, path.Replace('/', '\\'))).TrimEnd('\\');
+                if (!IsSameOrUnder(full, root) || full.Length <= root.Length) return null;
+                for (var at = full; at.Length > root.Length; at = System.IO.Path.GetDirectoryName(at))
+                    if ((Directory.Exists(at) ? new DirectoryInfo(at) : (FileSystemInfo)new FileInfo(at)) is { Exists: true, LinkTarget: not null }) return null;
+                return full;
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException or UnauthorizedAccessException) { return null; }
+        }
+
         static IEnumerable<string> Lines(GitResult r) =>
             r.Ok ? r.Out.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0) : Enumerable.Empty<string>();
 
-        const int MaxPreviewBytes = 512 * 1024;
+        public const int MaxPreviewBytes = 512 * 1024;
 
         static (int Lines, bool Binary) CountLines(string file)
         {
@@ -166,7 +196,8 @@ namespace SkreetOs
         {
             if (f.Kind == "?")
             {
-                var full = System.IO.Path.Combine(worktree, f.Path.Replace('/', '\\'));
+                var full = SafePath(worktree, f.Path);
+                if (full == null) return "A link to another file or folder: its contents aren't shown.";
                 if (f.Binary) return "Binary file (new)";
                 try
                 {
@@ -178,8 +209,24 @@ namespace SkreetOs
                 }
                 catch (Exception ex) { return "Couldn't read the file: " + ex.Message; }
             }
-            var r = Run(worktree, "diff", "--no-renames", "-U3", baseCommit, "--", f.Path);
+            // Literal names: "[id].ts" is a file, not a pattern. And git's own diff, not a tool from someone's settings.
+            var args = new List<string> { "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", f.OldPath != null ? "-M" : "--no-renames", "-U3", baseCommit, "--" };
+            if (f.OldPath != null) args.Add(f.OldPath);
+            args.Add(f.Path);
+            var r = Run(worktree, args.ToArray());
             return r.Ok ? r.Out : "git diff failed: " + r.Message;
+        }
+
+        // Says what each line of a diff is. Everything from "diff" up to the first @@ is git's header.
+        public static IEnumerable<DiffLine> DiffLines(IEnumerable<string> lines)
+        {
+            bool inHeader = true;
+            foreach (var l in lines)
+            {
+                if (l.StartsWith("@@", StringComparison.Ordinal)) { inHeader = false; yield return new DiffLine(l, "hunk"); continue; }
+                if (l.StartsWith("diff ", StringComparison.Ordinal)) inHeader = true;
+                yield return new DiffLine(l, inHeader || l.StartsWith('\\') ? "meta" : l.StartsWith('+') ? "add" : l.StartsWith('-') ? "del" : "ctx");
+            }
         }
 
         // Commits everything in a worktree (new files too). Returns null when done or there was nothing to commit.

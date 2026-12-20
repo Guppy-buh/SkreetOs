@@ -461,7 +461,7 @@ function draw() {
   main.querySelectorAll('details').forEach((d, i) => { if (open[i]) d.open = true; });
   if (focused >= 0) controls()[focused]?.focus({ preventScroll: true });
   $('title').textContent = next.title;
-  document.title = next.title + ' · SkreetOs';
+  document.title = next.title + ' · SkreetOs ' + $('profile').textContent;
   $('back').hidden = !next.back;
   $('action').hidden = !next.action;
   if (next.action) $('action').textContent = next.action.label;
@@ -548,11 +548,20 @@ function signedOut() {
   draw();
 }
 
+// Personal or Work, beside the title on every page.
+function showProfile(name) {
+  $('profile').textContent = name || '';
+  $('profile').hidden = !name;
+  $('profile').classList.toggle('work', name === 'Work');
+  document.title = ($('title').textContent || 'SkreetOs') + ' · SkreetOs ' + (name || '');
+}
+
 // Checks the pairing, then opens the stream. Also the way back after a lost connection.
 async function start() {
   clearTimeout(retry);
   let r;
   try { r = await api('session'); } catch { reconnect(); return; }
+  showProfile(r.profile);
   if (!r.paired) { signedOut(); return; }
   const was = paired;
   paired = true;

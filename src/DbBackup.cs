@@ -9,7 +9,7 @@ namespace SkreetOs
     // The copy is made next to the old one and checked; only a good copy replaces it.
     public static class DbBackup
     {
-        public static readonly string DefaultPath = Path.Combine(AppConfig.Dir, "backups", "skreetos.db");
+        public static string DefaultPath => Path.Combine(AppConfig.Dir, "backups", "skreetos.db");
 
         // When the copy was made (UTC), from the file itself, so a deleted copy is simply made again. Null = no copy.
         public static DateTime? LastBackup(string target)
@@ -27,6 +27,8 @@ namespace SkreetOs
         {
             // Opening a missing database would create an empty one.
             if (!File.Exists(source)) throw new FileNotFoundException("The database isn't there: " + source);
+            Profiles.CheckDatabase(source);   // the other profile's database is never copied, or copied over
+            if (IsProfileDatabase(target)) Profiles.CheckDatabase(target);
             Directory.CreateDirectory(Path.GetDirectoryName(target));
             var tmp = target + ".tmp";
             File.Delete(tmp);   // left over if SkreetOs was closed mid-backup; VACUUM INTO wants a new file
@@ -44,6 +46,13 @@ namespace SkreetOs
                 try { File.Delete(tmp); } catch { }
                 throw;
             }
+        }
+
+        // False for a missing or damaged old copy, which may be replaced.
+        static bool IsProfileDatabase(string file)
+        {
+            try { return File.Exists(file) && WinSqlite.Query(file, "PRAGMA application_id").FirstOrDefault()?.Values.FirstOrDefault() is string mark && mark != "0"; }
+            catch { return false; }
         }
 
         // Throws unless the file is an undamaged SkreetOs database.

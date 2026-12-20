@@ -87,9 +87,9 @@ namespace SkreetOs
         {
             try
             {
-                var f = Path.Combine(Home, ".claude", "plugins", "installed_plugins.json");
+                var f = Path.Combine(Accounts.Claude, "plugins", "installed_plugins.json");
                 if (File.Exists(f) && Regex.IsMatch(File.ReadAllText(f), "\"ecc@[^\"]*\"")) return true;
-                var settings = Path.Combine(Home, ".claude", "settings.json");
+                var settings = Path.Combine(Accounts.Claude, "settings.json");
                 return File.Exists(settings) && Regex.IsMatch(File.ReadAllText(settings), "\"ecc@ecc\"\\s*:\\s*true");
             }
             catch { return false; }
@@ -124,10 +124,11 @@ namespace SkreetOs
             {
                 UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-                WorkingDirectory = Directory.Exists(workingDir ?? "") ? workingDir : Home
+                WorkingDirectory = Directory.Exists(workingDir ?? "") ? workingDir : Platform.StartFolder
             };
             psi.ArgumentList.Add(script);
             foreach (var a in args) psi.ArgumentList.Add(a);
+            Profiles.CheckLaunch(psi);
             psi.Environment["NO_COLOR"] = "1";
             psi.Environment["FORCE_COLOR"] = "0";
             psi.Environment["CI"] = "1"; // tells interactive prompts not to wait for input
@@ -174,8 +175,9 @@ namespace SkreetOs
 
         static void StartCmd(string line, string workingDir)
         {
-            var psi = new ProcessStartInfo("cmd.exe") { UseShellExecute = true, WorkingDirectory = Directory.Exists(workingDir ?? "") ? workingDir : Home };
+            var psi = new ProcessStartInfo("cmd.exe") { UseShellExecute = true, WorkingDirectory = Directory.Exists(workingDir ?? "") ? workingDir : Platform.StartFolder };
             psi.Arguments = "/c \"" + line + "\"";
+            Profiles.CheckLaunch(psi);
             Process.Start(psi);
         }
     }

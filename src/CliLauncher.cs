@@ -178,6 +178,7 @@ namespace SkreetOs
         // Call just before Process.Start. Leaves an .exe alone; makes a .cmd / .bat safe to start (see the top).
         public static void Prepare(ProcessStartInfo psi)
         {
+            Profiles.CheckLaunch(psi);   // every agent CLI starts through here: only ever with this profile's folders
             if (psi.UseShellExecute) return;
             if (!OperatingSystem.IsWindows())
             {

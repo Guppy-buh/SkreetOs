@@ -18,7 +18,6 @@ namespace SkreetOs
     // Never reads or shows account names, emails or keys. Cached for a minute since these files rarely change.
     public static class ToolInfo
     {
-        static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         static readonly Dictionary<string, (DateTime At, List<ToolDetail> Items)> cache = new Dictionary<string, (DateTime, List<ToolDetail>)>();
 
         public static List<ToolDetail> For(string tool)
@@ -56,7 +55,7 @@ namespace SkreetOs
                 Add(list, "CLI version", v);
             }
 
-            using (var s = ReadJson(Path.Combine(Home, ".claude", "settings.json")))
+            using (var s = ReadJson(Path.Combine(Accounts.Claude, "settings.json")))
             {
                 var r = s?.RootElement;
                 if (r?.ValueKind == JsonValueKind.Object)
@@ -73,7 +72,7 @@ namespace SkreetOs
                 }
             }
 
-            using (var cj = ReadJson(Path.Combine(Home, ".claude.json")))
+            using (var cj = ReadJson(Accounts.ClaudeJson))
             {
                 var r = cj?.RootElement;
                 if (r?.ValueKind == JsonValueKind.Object)
@@ -98,7 +97,7 @@ namespace SkreetOs
                 using (var pkg = ReadJson(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(script)), "package.json")))
                     if (pkg?.RootElement.ValueKind == JsonValueKind.Object) Add(list, "CLI version", Util.Str(pkg.RootElement, "version"));
 
-            var toml = Path.Combine(Home, ".codex", "config.toml");
+            var toml = Path.Combine(Accounts.Codex, "config.toml");
             if (File.Exists(toml))
             {
                 var top = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -127,7 +126,7 @@ namespace SkreetOs
                 if (mcp.Count > 0) Add(list, "MCP servers", mcp.Count + " · " + string.Join(", ", mcp.Take(4)) + (mcp.Count > 4 ? "…" : ""));
             }
 
-            using (var auth = ReadJson(Path.Combine(Home, ".codex", "auth.json")))
+            using (var auth = ReadJson(Path.Combine(Accounts.Codex, "auth.json")))
             {
                 var mode = auth?.RootElement.ValueKind == JsonValueKind.Object ? Util.Str(auth.RootElement, "auth_mode") : null;
                 Add(list, "Sign-in", mode == null ? null : mode.Equals("chatgpt", StringComparison.OrdinalIgnoreCase) ? "ChatGPT account" : mode.Contains("key", StringComparison.OrdinalIgnoreCase) ? "API key" : mode);

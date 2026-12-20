@@ -125,8 +125,6 @@ namespace SkreetOs
     {
         const long MaxBytes = 256 * 1024;
         const int MaxLevels = 12;
-        static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-
         // Overridable for tests: the folder that stands in for your profile.
         public static string HomeOverride { get; set; }
 
@@ -162,7 +160,8 @@ namespace SkreetOs
                     if (Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git"))) break;   // the repository root
                     dir = Path.GetDirectoryName(dir);
                 }
-                if (global != null) Add(Path.Combine(HomeOverride ?? Home, global));
+                if (global != null) Add(HomeOverride != null ? Path.Combine(HomeOverride, global)
+                    : Path.Combine(tool.ToLowerInvariant() switch { "claude" => Accounts.Claude, "codex" => Accounts.Codex, _ => Accounts.Gemini }, Path.GetFileName(global)));
             }
             catch { }
             return new InstructionSet(found);

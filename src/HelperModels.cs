@@ -25,7 +25,7 @@ namespace SkreetOs
     {
         static readonly ConcurrentDictionary<string, DateTime> cooldown = new();
         static readonly SemaphoreSlim slots = new(2);   // at most two helper calls at a time
-        static string Scratch => Path.Combine(Path.GetTempPath(), "SkreetOs", "helper");
+        static string Scratch => Path.Combine(Platform.TempDir, "helper");
 
         public static readonly string[] Ids = { "claude", "codex", "gemini" };   // also the default order
         public static readonly string[] Choices = new[] { "auto" }.Concat(Ids).ToArray();   // the orchestrator's menu

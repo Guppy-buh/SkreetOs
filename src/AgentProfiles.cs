@@ -17,6 +17,9 @@ namespace SkreetOs
         public static string Folder(string home, string tool) =>
             Path.Combine(tool == "codex" ? CodexHome(home) : Path.Combine(home, ".claude"), "agents");
 
+        // Your own agent files in this profile's accounts (Accounts.cs).
+        public static string Folder(string tool) => Path.Combine(tool == "codex" ? Accounts.Codex : Accounts.Claude, "agents");
+
         public static string Key(string tool, string name) => tool + "|" + name;
 
         public static bool IsNameValid(string name) => Slug.IsMatch(name) && name is not ("con" or "prn" or "aux" or "nul");

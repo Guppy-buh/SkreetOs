@@ -96,9 +96,10 @@ namespace SkreetOs
         {
             try
             {
-                var files = new List<string> { Path.Combine(Home, ".codex", "config.toml") };
+                var files = new List<string> { Path.Combine(Accounts.Codex, "config.toml") };
                 for (var d = string.IsNullOrEmpty(folder) ? null : new DirectoryInfo(folder); d != null; d = d.Parent)
-                    files.Add(Path.Combine(d.FullName, ".codex", "config.toml"));
+                    if (Profiles.Current != Profile.Work || !string.Equals(Platform.TrimEnd(d.FullName), Platform.TrimEnd(Platform.Home), Platform.PathComparison))   // Work: ~/.codex is Personal's
+                        files.Add(Path.Combine(d.FullName, ".codex", "config.toml"));
                 return files.Distinct(StringComparer.OrdinalIgnoreCase)
                             .Any(toml => File.Exists(toml) && File.ReadLines(toml).Any(l => Regex.IsMatch(l, @"^\s*developer_instructions\s*=")));
             }
@@ -138,12 +139,14 @@ namespace SkreetOs
         internal static (ProcessStartInfo StartInfo, string Prompt, string Speaker) PrepareTurn(ChatSession chat, string prompt, TurnOptions o)
         {
             var provider = Providers.Get(chat.Tool) ?? throw new ArgumentException("Unknown framework: " + chat.Tool);
+            Profiles.Required();
+            foreach (var dir in (o.AddDirs ?? new List<string>()).Append(o.Folder)) Profiles.CheckAgentFolder(dir);
             var psi = new ProcessStartInfo
             {
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, StandardInputEncoding = Util.Utf8NoBom,
-                WorkingDirectory = Directory.Exists(o.Folder ?? "") ? o.Folder : Home
+                WorkingDirectory = Directory.Exists(o.Folder ?? "") ? o.Folder : Platform.StartFolder
             };
             psi.Environment["NO_COLOR"] = "1";
             var plan = new TurnPlan

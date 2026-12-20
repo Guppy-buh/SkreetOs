@@ -27,7 +27,7 @@ namespace SkreetOs
         public TerminalSession(string folder, string commandLine, double fontSize)
         {
             ui = Dispatcher.CurrentDispatcher;
-            Folder = Directory.Exists(folder ?? "") ? folder : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            Folder = Directory.Exists(folder ?? "") ? folder : Platform.StartFolder;
             Buffer = new TerminalBuffer(120, 30);
             View = new TerminalView { FontSize = fontSize };
             View.Screen = Buffer;
@@ -64,6 +64,7 @@ namespace SkreetOs
             Exited = false;
             try
             {
+                Profiles.CheckTerminal(Folder);
                 pty = PtySession.Start(CommandLine, Folder, Math.Max(2, Buffer.Cols), Math.Max(1, Buffer.Rows));
                 var mine = pty;
                 pty.Output += (data, count) => { if (mine == pty) View.Write(data, count); };

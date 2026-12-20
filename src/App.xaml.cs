@@ -40,6 +40,7 @@ namespace SkreetOs
                 var sb = new System.Text.StringBuilder();
                 try
                 {
+                    BeginReadOnly();
                     var cfg = AppConfig.Load();
                     foreach (var s in Scanner.Sources) cfg.For(s.Id).Enabled = true;
                     var r = Scanner.Scan(cfg);
@@ -67,7 +68,13 @@ namespace SkreetOs
             if (sn >= 0 && e.Args.Length > sn + 1)
             {
                 Snapshot = true;
-                Config = AppConfig.Load();
+                try { BeginReadOnly(); Config = AppConfig.Load(); }
+                catch (ProfileException ex)
+                {
+                    try { Directory.CreateDirectory(e.Args[sn + 1]); File.WriteAllText(Path.Combine(e.Args[sn + 1], "snapshot-error.txt"), ex.Message); } catch { }
+                    Shutdown();
+                    return;
+                }
                 foreach (var id in new[] { "claude", "codex", "ecc" }) Config.For(id).Enabled = true;
                 Themes.Current.Load();
                 // optional: --appearance <background>:<Light|Dark>[:<highlight>] renders in that appearance (never saved)
@@ -136,6 +143,19 @@ namespace SkreetOs
                 }
             }) { IsBackground = true }.Start();
 
+            // Personal or Work, before anything of yours is opened; refuses when that isn't clear (Profiles.cs).
+            try
+            {
+                Profiles.Begin(choose: ProfileWindow.Ask);
+                Profiles.Finish();
+            }
+            catch (ProfileException ex)
+            {
+                MessageBox.Show(ex.Message, "SkreetOs", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Shutdown();
+                return;
+            }
+
             try { AppConfig.ImportPreviousSettings(); }
             catch (Exception ex)
             {
@@ -143,7 +163,17 @@ namespace SkreetOs
                 Shutdown();
                 return;
             }
-            Config = AppConfig.Load();
+            try
+            {
+                Config = AppConfig.Load();
+                SkreetStore.Open();     // history database (Store.cs); the app runs without it if it can't open
+            }
+            catch (ProfileException ex)
+            {
+                MessageBox.Show(ex.Message, "SkreetOs", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Shutdown();
+                return;
+            }
             if (!Config.FirstRunDone)
             {
                 Config.FirstRunDone = true;
@@ -153,11 +183,10 @@ namespace SkreetOs
             }
             try { Autostart.Apply(Config.StartWithWindows); } catch { }
             Themes.Current.Load();  // saved appearance (light/dark, background, highlight, glass) before any window shows
-            SkreetStore.Open();     // history database (Store.cs); the app runs without it if it can't open
             StatusPipe.Start();     // status reports from Claude Code's hooks (StatusPipe.cs)
 
             AppIcon = MakeIcon();
-            tray = new Forms.NotifyIcon { Icon = AppIcon, Text = "SkreetOs", Visible = true };
+            tray = new Forms.NotifyIcon { Icon = AppIcon, Text = TitleText, Visible = true };
             var menu = new Forms.ContextMenuStrip
             {
                 Renderer = new DarkMenuRenderer(),
@@ -184,6 +213,16 @@ namespace SkreetOs
             if (e.Args.Contains("--maximized")) window.WindowState = WindowState.Maximized; // autostart opens full-screen
         }
 
+        // "SkreetOs Personal": the window's title, the tray icon and the notifications always name the profile.
+        internal static string TitleText => "SkreetOs " + Profiles.Name(Profiles.Current);
+
+        // --selftest and --snapshot only look: they never set a profile up or migrate anything.
+        static void BeginReadOnly()
+        {
+            Profiles.Begin();
+            Profiles.Required();
+        }
+
         public void ShowWindow()
         {
             if (window == null) return;
@@ -203,7 +242,7 @@ namespace SkreetOs
             notifyClick = onClick;
             try
             {
-                tray.ShowBalloonTip(6000, Util.OneLine("SkreetOs · " + title, 60), Util.OneLine(text, 240),
+                tray.ShowBalloonTip(6000, Util.OneLine(TitleText + " · " + title, 60), Util.OneLine(text, 240),
                                     warning ? Forms.ToolTipIcon.Warning : Forms.ToolTipIcon.Info);
             }
             catch { }

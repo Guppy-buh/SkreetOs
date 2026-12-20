@@ -42,7 +42,7 @@ namespace SkreetOs
                 .FirstOrDefault(a => a.Key == "HookSha256" && IsHash(a.Value))?.Value.ToUpperInvariant();
 
         public static string Source => Path.Combine(AppContext.BaseDirectory, FileName);
-        public static string Root => Path.Combine(Platform.LocalDir, "hook");
+        public static string Root => Path.Combine(Platform.SharedDir, "hook");
 
         // Why the last check refused the hook (null when it passed). Shown in the pane for that turn.
         public static string Problem { get; private set; }

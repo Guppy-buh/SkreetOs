@@ -137,7 +137,7 @@ namespace SkreetOs
             InitializeComponent();
             Number = number;
             _ = new ChatScroll(Messages);
-            folder = Directory.Exists(startFolder ?? "") ? startFolder : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            folder = Directory.Exists(startFolder ?? "") ? startFolder : Platform.StartFolder;
             Chips.ItemsSource = chips;
             chips.CollectionChanged += (_, _) => Chips.Visibility = chips.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             Chat = new ChatSession { Tool = Tool };
@@ -268,12 +268,11 @@ namespace SkreetOs
         // key: "model" or "effort" (Claude "effortLevel", Codex "model_reasoning_effort").
         static string ConfiguredValue(string tool, string key)
         {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             try
             {
                 if (tool == "claude")
                 {
-                    var p = Path.Combine(home, ".claude", "settings.json");
+                    var p = Path.Combine(Accounts.Claude, "settings.json");
                     if (!File.Exists(p)) return null;
                     using var d = JsonDocument.Parse(File.ReadAllText(p));
                     return d.RootElement.ValueKind == JsonValueKind.Object ? Util.Str(d.RootElement, key == "effort" ? "effortLevel" : key) : null;
@@ -290,7 +289,7 @@ namespace SkreetOs
 
         static List<CodexModel> CodexModels()
         {
-            var p = Path.Combine(AgentProfiles.CodexHome(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), "models_cache.json");
+            var p = Path.Combine(Accounts.Codex, "models_cache.json");
             try
             {
                 var stamp = File.Exists(p) ? File.GetLastWriteTimeUtc(p) : default;
@@ -686,7 +685,7 @@ namespace SkreetOs
             {
                 var img = Clipboard.GetImage();
                 if (img == null) return;
-                var dir = Path.Combine(Path.GetTempPath(), "SkreetOs", "pasted");
+                var dir = Path.Combine(Platform.TempDir, "pasted");
                 Directory.CreateDirectory(dir);
                 var file = Path.Combine(dir, "image-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".png");
                 using (var fs = File.Create(file))
@@ -746,10 +745,9 @@ namespace SkreetOs
             }
             if (Tool == "claude")
             {
-                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 try
                 {
-                    foreach (var (dir, where, _) in InstalledPlugins.Claude(home, "commands"))
+                    foreach (var (dir, where, _) in InstalledPlugins.Claude(Accounts.Claude, "commands"))
                         foreach (var f in Util.Files(dir, "*.md", 2))
                         {
                             var rel = Path.GetRelativePath(dir, f);

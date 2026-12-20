@@ -166,6 +166,10 @@ On first launch, SkreetOs finds agent sessions in the default folders (see [Wher
 
 SkreetOs also runs on Linux, in your browser instead of a window of its own: tasks, agents, live approvals, worktrees and the orchestrator. `scripts\make-portable.ps1` makes a folder with the editable source to copy to a flash drive. [docs/LINUX.md](docs/LINUX.md) has the steps and what's missing there.
 
+### Personal and Work
+
+Each install is either **Personal** or **Work**, chosen on its first start and shown in the bottom bar, the title and the phone app. The two never share accounts, agents, chats, tasks, settings or history, and anything that isn't clearly one or the other is refused. Data from before profiles becomes Personal after a checked backup. See [docs/PROFILES.md](docs/PROFILES.md).
+
 ## Building
 
 | Command | What it does |
@@ -224,6 +228,8 @@ SkreetOs/
 
 ## Where data lives
 
+These are a **Personal** install's folders. A **Work** install keeps everything in folders of its own, agent CLI sign-ins included: see [docs/PROFILES.md](docs/PROFILES.md).
+
 **Read from (configurable under Settings → Connections):**
 
 | Tool | Folder |
@@ -246,6 +252,8 @@ SkreetOs/
 | Archived worktrees | `%USERPROFILE%\.skreetos\archives\worktrees\` |
 | Downloaded voices | `%LOCALAPPDATA%\SkreetOs\voices\` |
 | Verified hook copy | `%LOCALAPPDATA%\SkreetOs\hook\` |
+| Which profile this install is | `%LOCALAPPDATA%\SkreetOs\install-profile.json` |
+| Backup made before your data became Personal | `%USERPROFILE%\.skreetos-backups\` |
 | Start at sign-in | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\SkreetOs` |
 
 ### Daily backup

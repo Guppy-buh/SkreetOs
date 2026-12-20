@@ -1,0 +1,17 @@
+<Window x:Class="SkreetOs.ProfileWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Set up SkreetOs" Width="480" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" ShowInTaskbar="True"
+        Background="{DynamicResource Page}" Foreground="{DynamicResource Text}">
+    <!-- The first start: is this SkreetOs Personal or Work? (ProfileWindow.xaml.cs) -->
+    <StackPanel Margin="24,20,24,24">
+        <TextBlock x:Name="Heading" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock x:Name="Details" FontSize="13" Margin="0,10,0,20" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="QuitBtn" Content="Quit" IsCancel="True" MinWidth="80" Padding="14,6" Margin="0,0,8,0"/>
+            <Button x:Name="WorkBtn" Content="Work" MinWidth="80" Padding="14,6" Margin="0,0,8,0" Click="Work_Click"/>
+            <Button x:Name="PersonalBtn" Content="Personal" MinWidth="80" Padding="14,6" Click="Personal_Click"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

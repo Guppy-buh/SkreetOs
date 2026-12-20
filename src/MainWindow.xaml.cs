@@ -573,6 +573,13 @@ namespace SkreetOs
             var src = Scanner.ById(id);
             var sc = App.Config.For(id);
             var p = (path ?? "").Trim();
+            if (Profiles.Refusal(Environment.ExpandEnvironmentVariables(p), orAbove: true) is string why)
+            {
+                MessageBox.Show(this, why + " The folder wasn't changed.", "SkreetOs");
+                ConnRows.ItemsSource = null;
+                ForceFullRefresh();
+                return;
+            }
             sc.Path = string.Equals(p, src.DefaultPath, StringComparison.OrdinalIgnoreCase) ? "" : p;
             App.Config.Save();
             ConnRows.ItemsSource = null;
@@ -742,7 +749,7 @@ namespace SkreetOs
             int working = panes.Count(p => p.Tone == AgentTone.Working);
             if (working > 0) parts.Add($"{working} working");
             parts.AddRange(AttentionParts(shortReview: true));
-            (Application.Current as App)?.SetTrayStatus(parts.Count == 0 ? "SkreetOs" : "SkreetOs · " + string.Join(" · ", parts));
+            (Application.Current as App)?.SetTrayStatus(string.Join(" · ", parts.Prepend(App.TitleText)));
         }
 
         void Spin(bool on)

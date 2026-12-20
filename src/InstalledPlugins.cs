@@ -8,9 +8,8 @@ namespace SkreetOs
 {
     internal static class InstalledPlugins
     {
-        public static List<(string dir, string where, int depth)> Claude(string home, string folder)
+        public static List<(string dir, string where, int depth)> Claude(string root, string folder)
         {
-            var root = Path.Combine(home, ".claude");
             var plugins = Path.Combine(root, "plugins");
             var places = new List<(string dir, string where, int depth)>
             {

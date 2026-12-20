@@ -45,16 +45,44 @@ async function api(path, body) {
   }
   const data = await r.json().catch(() => ({}));
   if (r.status === 401) signedOut();
-  if (!r.ok) throw new Error(data.error || 'SkreetOs answered with an error (' + r.status + ').');
+  if (!r.ok) throw Object.assign(new Error(data.error || 'SkreetOs answered with an error (' + r.status + ').'), { secret: data.secret });
   return data;
 }
 
 // Runs a change with its button disabled, and says how it went. True when it worked.
 async function act(button, path, body) {
+  body = { ...body };   // what was checked is what Send anyway sends, even if you keep typing
   if (button) button.disabled = true;
-  try { const r = await api(path, body || {}); toast(r.message || 'Done'); return true; }
+  try {
+    const r = await api(path, body).catch(async e => {
+      if (!e.secret) throw e;
+      return await sendAnyway(e.secret) ? api(path, { ...body, sendAnyway: true }) : null;
+    });
+    if (!r) return false;   // Edit: the text is still in its box
+    toast(r.message || 'Done');
+    return true;
+  }
   catch (e) { toast(e.message, true); return false; }
   finally { if (button) button.disabled = false; }
+}
+
+// SkreetOs held a message back because it looks like it contains a key. True for Send anyway; Edit (or Esc) goes back to the text.
+function sendAnyway(secret) {
+  return new Promise(answer => {
+    const edit = h('button.main', { type: 'button', onclick: () => ask.close() }, 'Edit');
+    const ask = h('dialog', { 'aria-label': 'Send this?' },
+      h('h2', null, 'Send this?'), h('p', null, secret.message), h('p.lead', null, secret.advice),
+      h('div.row', null, edit, h('button', { type: 'button', onclick: () => ask.close('send') }, 'Send anyway')));
+    ask.addEventListener('close', () => {
+      const yes = ask.returnValue === 'send';
+      ask.remove();
+      if (!yes) (view.composer ? box : main.querySelector('textarea'))?.focus();
+      answer(yes);
+    });
+    document.body.append(ask);
+    ask.showModal();
+    edit.focus();
+  });
 }
 
 const button = (cls, label, run) => h('button' + cls, { type: 'button', onclick: e => run(e.currentTarget) }, label);

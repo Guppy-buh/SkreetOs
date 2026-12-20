@@ -640,9 +640,11 @@ namespace SkreetOs
 
     // Text that looks like a secret is never suggested and never saved, even when you type it yourself:
     // facts are sent to every chat. Check returns why in plain words, or null when the text looks safe.
-    public static class SecretFilter
+    // Find, for messages you send, is in SecretWarning.cs.
+    public static partial class SecretFilter
     {
-        static readonly (Regex Pattern, string Why)[] Rules =
+        // Known key formats. Rules adds what only facts are refused for.
+        static readonly (Regex Pattern, string Why)[] Formats =
         {
             (new Regex(@"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"), "it contains a private key"),
             (new Regex(@"(?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{16,}"), "it looks like an API key (sk-…)"),
@@ -653,10 +655,19 @@ namespace SkreetOs
             (new Regex(@"(?<![A-Za-z0-9])AIza[0-9A-Za-z_\-]{30,}"), "it looks like a Google API key"),
             (new Regex(@"\bBearer\s+[A-Za-z0-9\-._~+/]{12,}=*", RegexOptions.IgnoreCase), "it looks like a bearer token"),
             (new Regex(@"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"), "it looks like a login token (JWT)"),
+            (new Regex(@"(?<![A-Za-z0-9])[sr]k_(live|test)_[A-Za-z0-9]{16,}"), "it looks like a Stripe key"),
+            (new Regex(@"(?<![A-Za-z0-9])glpat-[A-Za-z0-9_\-]{20,}"), "it looks like a GitLab token"),
+            (new Regex(@"(?<![A-Za-z0-9])npm_[A-Za-z0-9]{30,}"), "it looks like an npm token"),
+            (new Regex(@"(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,}"), "it looks like a Hugging Face token"),
+            (new Regex(@"https://(hooks\.slack\.com/services|discord(app)?\.com/api/webhooks)/[A-Za-z0-9/_\-]{20,}"), "it looks like a webhook address, which works like a password"),
+        };
+
+        static readonly (Regex Pattern, string Why)[] Rules = Formats.Concat(new[]
+        {
             (new Regex(@"\b[a-z][a-z0-9+.\-]*://[^/\s:@]+:[^/\s@]+@", RegexOptions.IgnoreCase), "it's a web or database address with a password in it"),
             (new Regex(@"\b(password|passwd|pwd|passphrase|secret|client[_\- ]?secret|api[_\- ]?key|access[_\- ]?key|auth[_\- ]?token|access[_\- ]?token|token)\s*[:=]\s*\S+", RegexOptions.IgnoreCase),
                 "it looks like a password or secret being set"),
-        };
+        }).ToArray();
 
         // "password hunter2", "pwd is swordfish": a secret word followed by a value. Plural words ("never commit passwords",
         // "store tokens in the vault") never match. After "is"/"was" any word counts unless it's ordinary English
@@ -707,7 +718,7 @@ namespace SkreetOs
                 if (s.Any(char.IsDigit) && s.Any(char.IsUpper) && s.Any(char.IsLower) && Entropy(s) >= 4.0)
                     return Say("it has a long random-looking string, like a key or token");
             }
-            return null;
+            return Find(text) is SecretHit hit ? Say(hit.Why) : null;
         }
 
         static string Say(string why) => "Not saved: " + why + ". Facts are added to every chat, so anything that looks like a secret is never kept.";

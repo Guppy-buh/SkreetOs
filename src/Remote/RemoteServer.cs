@@ -166,6 +166,15 @@ namespace SkreetOs
             if (text?.Length > MaxText || prompt?.Length > MaxText) { await Error(c, 400, $"Keep it under {MaxText:N0} characters."); return; }
             if (route is "POST orchestrator" or "POST agents * messages" && string.IsNullOrEmpty(text)) { await Error(c, 400, "Write a message first."); return; }
             if (route == "POST tasks" && string.IsNullOrEmpty(prompt)) { await Error(c, 400, "Write what the task is about."); return; }
+            // Looks like a key: the phone asks Edit or Send anyway, and only the second sends it again with sendAnyway.
+            // The answer carries the masked form only. A launch without a prompt sends the one the task was saved with.
+            var saved = route == "POST tasks * launch" && string.IsNullOrEmpty(prompt) ? (await host.TaskDetail(number))?.Prompt : null;
+            if (route is "POST orchestrator" or "POST agents * messages" or "POST tasks" or "POST tasks * launch" && !Util.Bool(body, "sendAnyway") &&
+                (SecretFilter.Find(text) ?? SecretFilter.Find(prompt) ?? SecretFilter.Find(saved) ?? SecretFilter.Find(Util.Str(body, "title"))) is SecretHit hit)
+            {
+                await Send(c, 422, new { error = hit.Message + " It wasn't sent.", secret = new { message = hit.Message, advice = SecretWarning.Advice } });
+                return;
+            }
 
             switch (route)
             {

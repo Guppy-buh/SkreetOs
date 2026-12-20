@@ -32,6 +32,7 @@ Built with WPF on .NET 10.
 - **Helper models** add a short live status line to the pane header. They are small calls with no tools: Claude Haiku, Codex at low effort, or Gemini Flash-Lite. Under **Settings → Context → Helper models** you choose the order they're tried in and turn each one on or off. One that hits a usage limit or needs you to sign in is skipped for 10 minutes.
 - **Pane size:** Ctrl+mouse wheel resizes one pane (60–200%) and Ctrl+Shift+wheel resizes all of them. Ctrl+0 / Ctrl+Shift+0 reset the size, and Ctrl+plus/minus step it. Each pane remembers its size.
 - Each pane stays scrolled to the newest message, including after a resize or reopening it.
+- **Secret warning:** if a message, an orchestrator request or a task prompt looks like it contains a key or password, SkreetOs asks before sending it: **Edit** or **Send anyway**. Only a masked form is shown. Messages from the phone are checked too.
 
 ### Voice
 - SkreetOs reads each new chat pane message aloud, one at a time, and says the pane's name when a different pane starts talking.
@@ -238,6 +239,8 @@ To restore it, quit SkreetOs from the tray. In `%USERPROFILE%\.skreetos`, move `
   - A paired phone can do nearly everything you can: start agents, approve commands and read the changes in task worktrees. Pair only your own, and remove one you lose.
 - **Hook integrity.** Claude never runs the hook from `App\`, because an agent working inside this repo could swap it. `build.ps1` builds the hook's SHA-256 into SkreetOs, and SkreetOs runs a verified, locked copy from `%LOCALAPPDATA%\SkreetOs\hook\`. If that copy doesn't match, SkreetOs replaces it from a matching build, or runs the turn without hooks and says so in the pane (`src\HookGuard.cs`).
 - **Fact screening.** Facts that look like secrets or prompt injection are held back, so a line another program writes into a facts file can't take over later chats.
+- **Secrets in messages.** What you type is checked on your PC before it's sent (`src\SecretWarning.cs`). Known key formats, passwords in addresses, values next to words like "password" or "token", and long random strings ask first. Placeholders, variable names and plain hashes don't. It's a safety net that can miss things: a password that is an ordinary word isn't noticed, and attached files, saved automations and terminals aren't checked. The warning is never logged.
+- **Agents and secrets.** Every agent SkreetOs starts is told never to ask for secrets in chat or write them into files, even with facts turned off.
 - **Approvals.** Agents ask before doing anything outside their permission mode, and you see the exact command, file or URL first.
 
 ---

@@ -253,7 +253,7 @@ namespace SkreetOs
         void SendToOrchestrator()
         {
             var text = OrchInput.Text.Trim();
-            if (text.Length == 0 || orch == null || orch.Busy) return;
+            if (text.Length == 0 || orch == null || orch.Busy || !SecretWarning.MaySend(OrchInput) || orch.Busy) return;
             OrchInput.Text = "";
             AskOrchestrator(text);
         }

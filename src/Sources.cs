@@ -465,7 +465,7 @@ namespace SkreetOs
                         foreach (var m in ms) if (Util.Has(m, "tokens", out var t)) tokens += Util.Num(t, "total");
                         var s = NewSession(f);
                         s.Id = Util.Str(e, "sessionId") ?? Path.GetFileNameWithoutExtension(f);
-                        s.Title = firstUser.ValueKind == JsonValueKind.Object && Util.Has(firstUser, "content", out var c) ? Util.OneLine(Text(c)) : "";
+                        s.Title = firstUser.ValueKind == JsonValueKind.Object && Util.Has(firstUser, "content", out var c) ? Util.OneLine(ContextStore.StripInjected(Text(c))) : "";
                         if (s.Title == "") s.Title = "(no messages yet)";
                         var ph = Util.Str(e, "projectHash");
                         s.Project = ph != null ? "project " + ph.Substring(0, Math.Min(8, ph.Length)) : "";
@@ -496,7 +496,7 @@ namespace SkreetOs
                         tools.Add(new ToolCall { Name = Util.Str(x, "name"), Input = Util.Has(x, "args", out var a) ? Util.Brief(a) : "" });
                 outList.Add(new ChatMessage
                 {
-                    Role = t == "user" ? "user" : "assistant", Text = Util.Clip(Util.Has(m, "content", out var c) ? Text(c) : ""),
+                    Role = t == "user" ? "user" : "assistant", Text = Util.Clip(Util.Has(m, "content", out var c) ? ContextStore.StripInjected(Text(c)) : ""),
                     Tools = tools, Ts = Util.Date(Util.Str(m, "timestamp")), Model = Util.Str(m, "model") ?? "", Speaker = "Gemini"
                 });
             }

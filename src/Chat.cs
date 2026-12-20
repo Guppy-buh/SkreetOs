@@ -151,7 +151,7 @@ namespace SkreetOs
                 Model = !string.IsNullOrWhiteSpace(o.Model) && SafeModel.IsMatch(o.Model.Trim()) ? o.Model.Trim() : null,
                 Effort = !string.IsNullOrWhiteSpace(o.Effort) && SafeEffort.IsMatch(o.Effort.Trim()) ? o.Effort.Trim() : null,
                 Dirs = (o.AddDirs ?? new List<string>()).Where(d => Path.IsPathFullyQualified(d ?? "") && Directory.Exists(d)).ToList(),
-                Context = string.IsNullOrWhiteSpace(o.Context) ? null : o.Context.Trim()
+                Context = AgentRules.With(o.Context)   // SecretWarning.cs: every agent gets the rule about secrets
             };
             provider.Build(psi, plan);
             return (psi, plan.Prompt, plan.Speaker);

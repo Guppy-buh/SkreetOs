@@ -976,7 +976,8 @@ namespace SkreetOs
 
         void Interrupt_Click(object sender, RoutedEventArgs e)
         {
-            if (!Busy || stopping) return;
+            if (!Busy || stopping || !SecretWarning.MaySend(Input)) return;
+            if (!Busy || stopping) { StatusText.Text = "The turn ended meanwhile. Press Enter to send."; return; }   // while you were asked
             var prompt = WithAttachments(Input.Text.Trim(), null);
             if (prompt == "") { StatusText.Text = "Type the replacement prompt first."; Input.Focus(); return; }
             if (!CanResume) { StatusText.Text = "Session starting. Queue now or interrupt once connected."; return; }
@@ -1026,7 +1027,18 @@ namespace SkreetOs
         }
 
         // typed: the text is what you typed in this pane, so it may be read for fact suggestions (ChatPane.Context.cs).
-        public async void Send(string text, bool typed = false) => await SendAsync(text, typed);
+        // It's checked for keys and passwords first (SecretWarning.cs); the phone's messages are checked in RemoteServer.
+        public async void Send(string text, bool typed = false)
+        {
+            if (typed)
+            {
+                var asked = Input.Text;
+                if (!SecretWarning.MaySend(Input)) return;
+                // A turn that failed while you were asked puts its queued messages back in the box: sending now would lose them.
+                if (stopping || Input.Text != asked) { StatusText.Text = "Not sent: the turn ended while you were asked. Check the message, then press Enter."; return; }
+            }
+            await SendAsync(text, typed);
+        }
 
         List<string> TakeApproved() { var a = approvedNext; approvedNext = new(); return a; }
 

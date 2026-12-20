@@ -97,6 +97,10 @@ pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; ove
 details.tools { font-size: 13px; color: var(--muted); margin-top: 6px; }
 summary { min-height: 36px; padding-top: 8px; }
 
+dialog { width: min(440px, 90vw); padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--text); overflow-wrap: anywhere; }
+dialog::backdrop { background: #0009; }
+dialog h2 { font-size: 18px; margin-bottom: 8px; }
+
 #toast { position: fixed; left: 50%; bottom: calc(126px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: 88vw;
          background: var(--text); color: var(--page); padding: 10px 16px; border-radius: 12px; font-size: 15px; opacity: 0; pointer-events: none; transition: opacity .2s; }
 #toast.show { opacity: 1; }

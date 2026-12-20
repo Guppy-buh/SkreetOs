@@ -244,6 +244,33 @@ internal static class RemoteTests
             var want = new[] { "create T|P|C:\\x|high|claude|True|False", "move 1 Qa", "launch 1 codex", "send a-1 hi", "stop a-1", "orchestrator plan", "need 5",
                                "approve ap1 AllowOnce", "approve ap1 DenyAndStop" };
             Check(host.Calls.SequenceEqual(want), "Actions arrive as sent: " + string.Join("; ", host.Calls));
+
+            // A message that looks like it holds a key is held back until you say Send anyway, and never comes back unmasked.
+            host.Calls.Clear();
+            var key = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8";
+            foreach (var (path, body, sent) in new (string, object, object)[]
+            {
+                ("/api/agents/a-1/messages", new { text = "use " + key }, new { text = "use " + key, sendAnyway = true }),
+                ("/api/orchestrator", new { text = "use " + key }, new { text = "use " + key, sendAnyway = true }),
+                ("/api/tasks", new { prompt = "use " + key }, new { prompt = "use " + key, sendAnyway = true }),
+                ("/api/tasks", new { prompt = "deploy", title = key }, new { prompt = "deploy", title = key, sendAnyway = true }),
+                ("/api/tasks/1/launch", new { prompt = "use " + key }, new { prompt = "use " + key, sendAnyway = true })
+            })
+            {
+                var held = await Ask(path, body);
+                Check(held.Status == 422 && held.Body.Contains("\"secret\"") && held.Body.Contains("GitHub token") && !held.Body.Contains(key[5..]), "Key held back on " + path);
+                Check(host.Calls.Count == 0, "A held message never reaches SkreetOs: " + path);
+                await Expect(200, "Send anyway on " + path, path, sent);
+                Check(host.Calls.Count == 1, "Sent once: " + path);
+                host.Calls.Clear();
+            }
+            // The phone starts an agent without sending the task's saved prompt, so that is checked too.
+            host.Prompt = "use " + key;
+            var launch = await Ask("/api/tasks/1/launch", new { provider = "codex" });
+            Check(launch.Status == 422 && !launch.Body.Contains(key[5..]) && host.Calls.Count == 0, "A key in the saved prompt holds the launch back");
+            await Expect(200, "Launch anyway", "/api/tasks/1/launch", new { provider = "codex", sendAnyway = true });
+            host.Prompt = "Do it";
+            host.Calls.Clear();
             host.Refuse = "Not now";
             var refused = await Ask("/api/tasks/1/move", new { to = "Qa" });
             Check(refused.Status == 409 && refused.Body.Contains("Not now"), "SkreetOs's reason is passed on");
@@ -306,6 +333,7 @@ internal static class RemoteTests
         public string Refuse;
         public volatile string Title = "First task";
         public bool Break;
+        public string Prompt = "Do it";
         public readonly List<TaskItem> Reviewed = new();   // tasks with a worktree (RemoteDiffTests)
 
         Task<RemoteResult> Did(string call)
@@ -323,7 +351,7 @@ internal static class RemoteTests
             new RemoteOrchestrator(false, false, Array.Empty<RemoteMessage>()),
             new RemoteOptions(new[] { "C:\\x" }, "C:\\x", new[] { new RemoteProvider("claude", "Claude") }, "claude")));
         public Task<RemoteTaskDetail> TaskDetail(long id) => Break ? throw new InvalidOperationException("secret detail")
-            : Task.FromResult(id == 1 ? new RemoteTaskDetail(1, "Do it", null, "C:\\x") : null);
+            : Task.FromResult(id == 1 ? new RemoteTaskDetail(1, Prompt, null, "C:\\x") : null);
         public Task<RemoteChanges> TaskChanges(long id) => Task.FromResult(RemoteDiffs.List(Reviewed.FirstOrDefault(t => t.Id == id)));
         public Task<RemoteDiff> TaskDiff(long id, string file) => Task.FromResult(RemoteDiffs.Diff(Reviewed.FirstOrDefault(t => t.Id == id), file));
         public Task<IReadOnlyList<RemoteMessage>> AgentMessages(string id) =>

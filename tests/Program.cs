@@ -37,6 +37,13 @@ if (args.Contains("--remote"))
     return;
 }
 
+if (args.Contains("--secrets"))
+{
+    SecretTests.Run();
+    Console.WriteLine("Secret warning checks passed.");
+    return;
+}
+
 if (args.Contains("--chat-scroll"))
 {
     ChatScrollTests.Run();
@@ -303,6 +310,7 @@ TerminalE2ETests.Run(temp.Path); Console.WriteLine("Terminal end-to-end checks p
 ApprovalTests.Run(); Console.WriteLine("Approval checks passed.");
 OrchestratorTests.Run(temp.Path); Console.WriteLine("Orchestrator checks passed.");
 DbBackupTests.Run(temp.Path); Console.WriteLine("Database backup checks passed.");
+SecretTests.Run(); Console.WriteLine("Secret warning checks passed.");
 ContextTests.Run(temp.Path); Console.WriteLine("Context engine checks passed.");
 TaskLaunchTests.Run(temp.Path); Console.WriteLine("New task launch queue checks passed.");
 

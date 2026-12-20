@@ -81,6 +81,25 @@ namespace SkreetOs
             return list.OrderBy(e => Tones.Rank(e.Tone)).ThenBy(e => e.Pane == null).ThenByDescending(e => e.Since ?? DateTime.MinValue).ToList();
         }
 
+        // ---------------- next agent that needs you (Ctrl+Shift+J, Ctrl+K) ----------------
+        readonly AgentJump agentJump = new();
+
+        // The chat panes calling for you, most urgent first. Chats in other windows aren't included: going to one opens a copy.
+        List<AttentionEntry> PanesNeedingYou() => AttentionEntries().Where(e => e.Pane != null).ToList();
+
+        // Goes to the next of them. With none, opens the status bar's list, which says so and shows chats elsewhere and alerts.
+        void JumpToNextAgent()
+        {
+            static string Id(AttentionEntry e) => $"{e.Pane.Number}|{e.Tone}|{e.Since?.Ticks}";
+            var entries = PanesNeedingYou();
+            var current = entries.FirstOrDefault(e => e.Pane.IsKeyboardFocusWithin);
+            var next = agentJump.Next(entries.Select(Id).ToList(), current == null ? null : Id(current));
+            if (next == null) { if (!AttentionPopup.IsOpen) AttentionSeg_Click(null, null); return; }
+            AttentionPopup.IsOpen = false;
+            CloseDrawer();
+            ShowPane(entries.First(e => Id(e) == next).Pane);
+        }
+
         static string CountText(AgentTone t, int n) => t switch
         {
             AgentTone.Error => n == 1 ? "1 error" : $"{n} errors",
@@ -112,7 +131,7 @@ namespace SkreetOs
                 parts.Add(text);
                 AttentionSummary.Children.Add(BarText(text, Tones.Brush(groups[i].Key)));
             }
-            AttentionSeg.ToolTip = "Chats that need you, here and in other windows, and the recent alerts. Click to see them.";
+            AttentionSeg.ToolTip = "Chats that need you, here and in other windows, and the recent alerts. Click to see them. Ctrl+Shift+J goes to the next pane that needs you.";
             AutomationProperties.SetName(AttentionSeg, string.Join(", ", parts));
         }
 

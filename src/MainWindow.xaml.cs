@@ -219,6 +219,12 @@ namespace SkreetOs
                 e.Handled = true;
                 if (!e.IsRepeat && !TaskSheet.IsOpen) TogglePalette();
             }
+            // Ctrl+Shift+J: the next agent that needs you (MainWindow.StatusBar.cs), also from a terminal.
+            else if (e.Key == Key.J && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+            {
+                e.Handled = true;
+                if (!e.IsRepeat && !TaskSheet.IsOpen && !Palette.IsOpen) JumpToNextAgent();
+            }
             else if (e.Key == Key.N && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
             {
                 e.Handled = true;

@@ -6,6 +6,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -47,6 +48,10 @@ public sealed class TerminalView : FrameworkElement
 
     ITerminalScreen screen;
     double fontSize = DefaultFontSize;
+    TermFonts fonts = TermFonts.Default;
+    double lineHeight = 1;                        // times the font's own
+    CursorShape ownCursor = CursorShape.Block;    // drawn until a program asks for another shape
+    bool cursorBlinks = true;
     string placeholder;
 
     // Cell metrics in DIPs, snapped to device pixels; recomputed when the font size or DPI changes.
@@ -115,7 +120,7 @@ public sealed class TerminalView : FrameworkElement
         blinkTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(530) };
         blinkTimer.Tick += (_, _) =>
         {
-            if (screen?.CursorBlink == true) { blinkOn = !blinkOn; UpdateOverlay(); }
+            if (cursorBlinks && screen?.CursorBlink == true) { blinkOn = !blinkOn; UpdateOverlay(); }
             else blinkOn = true;
         };
         resizeTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(50) };
@@ -181,6 +186,24 @@ public sealed class TerminalView : FrameworkElement
             FontSizeChanged?.Invoke(v);
         }
     }
+
+    // The font (null = the default), line height and cursor from Settings → Appearance → Terminal.
+    public void SetLook(string fontFamily, double height, CursorShape cursor, bool blink)
+    {
+        var f = TermFonts.For(fontFamily);
+        height = double.IsFinite(height) ? Math.Clamp(height, 1, 2) : 1;
+        bool cells = f != fonts || height != lineHeight;
+        fonts = f; lineHeight = height; ownCursor = cursor; cursorBlinks = blink;
+        if (cells)
+        {
+            metricsValid = false;
+            ApplySize(false, false);
+            InvalidateVisual();
+        }
+        ResetBlink();
+    }
+
+    internal string FontName => fonts.Family.Source;
 
     public string Placeholder
     {
@@ -369,12 +392,12 @@ public sealed class TerminalView : FrameworkElement
         if (metricsValid && dpi == ppd) return;
         ppd = dpi;
         metricsValid = true;
-        var gt = TermFonts.Faces[0];
+        var gt = fonts.Faces[0];
         double px = fontSize * ppd;
-        double adv = TermFonts.Maps[0].TryGetValue('0', out ushort zero) && gt.AdvanceWidths.TryGetValue(zero, out double a) ? a : 0.6;
+        double adv = fonts.Maps[0].TryGetValue('0', out ushort zero) && gt.AdvanceWidths.TryGetValue(zero, out double a) ? a : 0.6;
         cw = Math.Max(1, Math.Round(adv * px)) / ppd;
         double heightPx = gt.Height * px;
-        double chPx = Math.Max(1, Math.Ceiling(heightPx - 0.01));
+        double chPx = Math.Max(1, Math.Ceiling(heightPx * lineHeight - 0.01));   // extra height goes evenly above and below
         ch = chPx / ppd;
         baseline = Math.Round(gt.Baseline * px + (chPx - heightPx) / 2) / ppd;
         lineThick = Math.Max(1, Math.Round(gt.UnderlineThickness * px)) / ppd;
@@ -407,7 +430,7 @@ public sealed class TerminalView : FrameworkElement
             if (!string.IsNullOrEmpty(placeholder))
             {
                 var ft = new FormattedText(placeholder, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                    TermFonts.Typeface, fontSize, Brush(PlaceholderColor), null, TextFormattingMode.Display, ppd);
+                    fonts.Typeface, fontSize, Brush(PlaceholderColor), null, TextFormattingMode.Display, ppd);
                 dc.DrawText(ft, new Point(Snap((RenderSize.Width - ft.Width) / 2), Snap((RenderSize.Height - ft.Height) / 2)));
             }
             UpdateOverlay();
@@ -480,11 +503,11 @@ public sealed class TerminalView : FrameworkElement
             int rune = cell.Rune;
             if (rune <= ' ' || rune == 0x7F || hidden)
             {
-                if (runStart >= 0) glyphBuf.Add(TermFonts.Space[runFace]);
+                if (runStart >= 0) glyphBuf.Add(fonts.Space[runFace]);
                 continue;
             }
             int face = FaceOf(a);
-            if ((a & CellAttr.Wide) == 0 && rune <= 0xFFFF && TermFonts.Maps[face].TryGetValue(rune, out ushort g))
+            if ((a & CellAttr.Wide) == 0 && rune <= 0xFFFF && fonts.Maps[face].TryGetValue(rune, out ushort g))
             {
                 if (runStart >= 0 && (face != runFace || fg != runFg)) FlushRun(dc);
                 if (runStart < 0) { runStart = c; runFace = face; runFg = fg; }
@@ -509,11 +532,11 @@ public sealed class TerminalView : FrameworkElement
         {
             var idx = new ushort[count];
             glyphBuf.CopyTo(0, idx, 0, count);
-            var run = new GlyphRun(TermFonts.Faces[runFace], 0, false, fontSize, (float)ppd, idx,
+            var run = new GlyphRun(fonts.Faces[runFace], 0, false, fontSize, (float)ppd, idx,
                 new Point(origin + runStart * cw, runY + baseline), Advances(count), null, null, null, null, null, null);
             var brush = Brush(runFg);
             dc.DrawGlyphRun(brush, run);
-            if (TermFonts.Synthetic[runFace])
+            if (fonts.Synthetic[runFace])
             {
                 dc.PushTransform(boldShift);
                 dc.DrawGlyphRun(brush, run);
@@ -572,10 +595,11 @@ public sealed class TerminalView : FrameworkElement
             double x = origin + cx * cw, y = origin + cy * ch, w = ((cell.Attr & CellAttr.Wide) != 0 ? 2 : 1) * cw;
             double thick = Math.Max(1, Math.Round(ppd * 2)) / ppd;
             bool focused = IsKeyboardFocused;
+            var shape = s.CursorStyleSet ? s.CursorShape : ownCursor;
             // over default-coloured text the cursor takes the theme's accent, with the glyph under it in the background colour
             if (cell.Fg == TermColor.Default && (cell.Attr & CellAttr.Inverse) == 0 && !s.ReverseVideo) { fg = CursorColor; bg = ThemeBg; }
             var brush = Brush(fg);
-            if (!focused && s.CursorShape == CursorShape.Block)
+            if (!focused && shape == CursorShape.Block)
             {
                 double t = lineThick;
                 dc.DrawRectangle(brush, null, new Rect(x, y, w, t));
@@ -583,9 +607,9 @@ public sealed class TerminalView : FrameworkElement
                 dc.DrawRectangle(brush, null, new Rect(x, y, t, ch));
                 dc.DrawRectangle(brush, null, new Rect(x + w - t, y, t, ch));
             }
-            else if (!focused || !s.CursorBlink || blinkOn)
+            else if (!focused || !cursorBlinks || !s.CursorBlink || blinkOn)
             {
-                switch (s.CursorShape)
+                switch (shape)
                 {
                     case CursorShape.Underline: dc.DrawRectangle(brush, null, new Rect(x, y + ch - thick, w, thick)); break;
                     case CursorShape.Bar: dc.DrawRectangle(brush, null, new Rect(x, y, thick, ch)); break;
@@ -606,9 +630,9 @@ public sealed class TerminalView : FrameworkElement
         int rune = cell.Rune;
         if (rune <= ' ' || (cell.Attr & CellAttr.Hidden) != 0) return;
         int face = FaceOf(cell.Attr);
-        if ((cell.Attr & CellAttr.Wide) == 0 && rune <= 0xFFFF && TermFonts.Maps[face].TryGetValue(rune, out ushort g))
+        if ((cell.Attr & CellAttr.Wide) == 0 && rune <= 0xFFFF && fonts.Maps[face].TryGetValue(rune, out ushort g))
         {
-            var run = new GlyphRun(TermFonts.Faces[face], 0, false, fontSize, (float)ppd, new[] { g },
+            var run = new GlyphRun(fonts.Faces[face], 0, false, fontSize, (float)ppd, new[] { g },
                 new Point(x, y + baseline), Advances(1), null, null, null, null, null, null);
             dc.DrawGlyphRun(Brush(color), run);
         }
@@ -1117,32 +1141,69 @@ public sealed class TerminalView : FrameworkElement
     }
 }
 
-// The terminal's fonts, loaded once: Cascadia Mono (else Consolas) in four faces. A missing bold face is drawn twice
-// with a small offset; a missing italic face falls back to the upright one.
-static class TermFonts
+// One terminal font in four faces, loaded once per family. The default is Cascadia Mono (else Consolas). A missing bold
+// face is drawn twice with a small offset; a missing italic face falls back to the upright one.
+sealed class TermFonts
 {
-    public static readonly FontFamily Family;
-    public static readonly Typeface Typeface;
     public static readonly FontFamily Fallback = new("Cascadia Mono, Segoe UI Emoji, Segoe UI Symbol, Microsoft YaHei, Malgun Gothic");
-    public static readonly GlyphTypeface[] Faces = new GlyphTypeface[4];   // regular, bold, italic, bold italic
-    public static readonly IDictionary<int, ushort>[] Maps = new IDictionary<int, ushort>[4];
-    public static readonly ushort[] Space = new ushort[4];
-    public static readonly bool[] Synthetic = new bool[4];
+    static readonly ConcurrentDictionary<string, TermFonts> loaded = new(StringComparer.OrdinalIgnoreCase);
+    public static readonly TermFonts Default = LoadDefault();
 
-    static TermFonts()
+    public readonly FontFamily Family;
+    public readonly Typeface Typeface;
+    public readonly GlyphTypeface[] Faces = new GlyphTypeface[4];   // regular, bold, italic, bold italic
+    public readonly IDictionary<int, ushort>[] Maps = new IDictionary<int, ushort>[4];
+    public readonly ushort[] Space = new ushort[4];
+    public readonly bool[] Synthetic = new bool[4];
+
+    // The font with this name, or the default when it's blank, not installed or not fixed-width (cells need one width).
+    public static TermFonts For(string name) => string.IsNullOrWhiteSpace(name) ? Default : loaded.GetOrAdd(name.Trim(), n =>
+    {
+        var family = Fonts.SystemFontFamilies.FirstOrDefault(f => string.Equals(f.Source, n, StringComparison.OrdinalIgnoreCase));
+        return family != null && FixedWidth(family) is GlyphTypeface regular ? new TermFonts(family, regular) : Default;
+    });
+
+    // Every installed fixed-width font. It opens each font file, so call it off the UI thread.
+    public static List<string> FixedWidthNames() =>
+        Fonts.SystemFontFamilies.Where(f => FixedWidth(f) != null).Select(f => f.Source).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+
+    // The regular face when letters, digits and the space are all equally wide, else null.
+    static GlyphTypeface FixedWidth(FontFamily family)
+    {
+        try
+        {
+            var g = Regular(family);
+            if (g == null || g.Symbol) return null;
+            double width = 0;
+            foreach (char c in "0iWm. ")
+            {
+                if (!g.CharacterToGlyphMap.TryGetValue(c, out ushort glyph)) return null;
+                double w = g.AdvanceWidths[glyph];
+                if (width == 0) width = w;
+                if (w <= 0 || Math.Abs(w - width) > 0.001) return null;
+            }
+            return g;
+        }
+        catch { return null; }   // a damaged font file: not offered
+    }
+
+    static TermFonts LoadDefault()
     {
         foreach (var name in new[] { "Cascadia Mono", "Consolas", "Courier New" })
         {
             var family = new FontFamily(name);
-            if (family.FamilyTypefaces.Count == 0) continue;
-            var regular = Find(family, false, false)
-                ?? (new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal).TryGetGlyphTypeface(out var g) ? g : null);
-            if (regular == null) continue;
-            Family = family;
-            Faces[0] = regular;
-            break;
+            if (family.FamilyTypefaces.Count > 0 && Regular(family) is GlyphTypeface regular) return new TermFonts(family, regular);
         }
-        if (Faces[0] == null) throw new InvalidOperationException("No monospace font found for the terminal.");
+        throw new InvalidOperationException("No monospace font found for the terminal.");
+    }
+
+    static GlyphTypeface Regular(FontFamily family) => Find(family, false, false)
+        ?? (new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal).TryGetGlyphTypeface(out var g) ? g : null);
+
+    TermFonts(FontFamily family, GlyphTypeface regular)
+    {
+        Family = family;
+        Faces[0] = regular;
         Typeface = new Typeface(Family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         var bold = Find(Family, true, false);
         Faces[1] = bold ?? Faces[0];

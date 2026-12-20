@@ -36,6 +36,7 @@ namespace SkreetOs
         void OpenReview(TaskItem task)
         {
             CloseDrawer();
+            if (task != null) CloseReviewPlan();
             if (task != null && reviewTaskId != task.Id) { reviewTaskId = task.Id; reviewFile = null; reviewFilesSig = reviewDiffSig = ""; }
             Tabs.SelectedItem = ReviewTab;
             reviewTasksSig = "";
@@ -48,6 +49,7 @@ namespace SkreetOs
         async void RefreshReview()
         {
             if (!ReviewTab.IsSelected || reviewBusy || reviewActing) return;
+            RefreshReviewPlan();   // MainWindow.ReviewPlan.cs: only while a plan is open
             reviewBusy = true;
             try
             {
@@ -144,6 +146,7 @@ namespace SkreetOs
             row.SetResourceReference(Border.CornerRadiusProperty, "RadiusSm");
             row.MouseLeftButtonUp += (s, e) =>
             {
+                CloseReviewPlan();
                 if (reviewTaskId == t.Id) return;
                 reviewTaskId = t.Id; reviewFile = null; reviewFilesSig = reviewDiffSig = ""; mergeArmed = discardArmed = default;
                 ShowReviewMessage(null);
@@ -186,6 +189,7 @@ namespace SkreetOs
             border.SetResourceReference(Border.CornerRadiusProperty, "RadiusSm");
             border.MouseLeftButtonUp += (s, e) =>
             {
+                CloseReviewPlan();
                 if (reviewFile == c.Path) return;
                 reviewFile = c.Path; reviewDiffSig = ""; reviewFilesSig = "";
                 RefreshReview();

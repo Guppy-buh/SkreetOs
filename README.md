@@ -32,6 +32,7 @@ Built with WPF on .NET 10.
 - **Helper models** add a short live status line to the pane header. They are small calls with no tools: Claude Haiku, Codex at low effort, or Gemini Flash-Lite.
 - **Pane size:** Ctrl+mouse wheel resizes one pane (60–200%) and Ctrl+Shift+wheel resizes all of them. Ctrl+0 / Ctrl+Shift+0 reset the size, and Ctrl+plus/minus step it. Each pane remembers its size.
 - Each pane stays scrolled to the newest message, including after a resize or reopening it.
+- **Ctrl+Shift+J** (or Ctrl+K → **Next agent that needs you**) goes to the next pane with an error, a permission request or an unread reply, most urgent first. Press it again for the one after. If no pane needs you, it opens the status bar's list.
 
 ### Voice
 - SkreetOs reads each new chat pane message aloud, one at a time, and says the pane's name when a different pane starts talking.
@@ -56,6 +57,7 @@ It offers **Allow once**, **Allow for this chat**, **Deny** and **Deny and stop*
 ### Worktrees and Review
 - Tick **Work in its own git worktree** and the agent works on its own branch (`skreetos/<KEY>`) under `%USERPROFILE%\.skreetos\worktrees`, so your checkout is never touched.
 - The **Review** page lists those tasks with the files changed (+/− counts) and a coloured diff.
+- **Open plan** shows the project's plan file in place of the diff and follows changes to it. It uses the selected task's project (its worktree first), or the project of the chat pane you used last. It looks for `PLAN.md`, `IMPLEMENTATION_PLAN.md` or `IMPLEMENTATION-PLAN.md` in the project folder, `docs` and `.claude`, then for the newest `.md` file in `docs\plans`, `plans` or `.claude\plans`.
 - **Commit and merge** commits the worktree, merges it into the branch it came from (if a merge conflicts, it is undone), removes the worktree and resolves the task. **Discard** deletes the worktree and its branch. Both need a second click to confirm.
 
 ### Orchestrator
@@ -72,6 +74,7 @@ It offers **Allow once**, **Allow for this chat**, **Deny** and **Deny and stop*
 ### Terminals
 - **Ctrl+`** opens a terminal drawer below the chat panes. It runs real PowerShell 7, Windows PowerShell or Command Prompt in a ConPTY with full colour, and full-screen apps like vim or the Claude Code CLI work in it.
 - Ctrl+Shift+` opens a new tab. Ctrl+wheel changes the font size. Select text to copy it, and Ctrl+V pastes.
+- **Settings → Appearance → Terminal** sets the font (any installed fixed-width font), line height, cursor shape and blinking. Open terminals change at once. A program that asks for its own cursor shape still gets it.
 - You can open a terminal in a pane's folder or a task's worktree from the palette, a task card or the Review page. Open terminals come back on the next launch.
 
 ### Agents, skills, plugins and automations
@@ -88,7 +91,7 @@ It offers **Allow once**, **Allow for this chat**, **Deny** and **Deny and stop*
 ### Everything else
 - System tray app that can start when you sign in (turn this off under **Settings → Connections**).
 - Refreshes every 5 seconds while the window is open.
-- Dark theme (`src\Themes.cs`).
+- **Settings → Appearance:** light, dark or system mode, background themes including Liquid Glass, and a highlight color. Pick a swatch or type your own hex color, such as `#FF8800` (`src\Themes.cs`).
 
 ---
 

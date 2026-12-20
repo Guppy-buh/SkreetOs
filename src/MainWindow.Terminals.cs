@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -96,6 +97,7 @@ namespace SkreetOs
         {
             session ??= new TerminalSession(folder, TermCfg.Shell, TermCfg.FontSize);
             session.View.Visibility = Visibility.Collapsed;
+            SetLook(session.View);
             session.View.FontSizeChanged += size => SetTerminalFontSize(size, session);
             session.Changed += RenderTerminalTabs;
             terminals.Add(session);
@@ -142,6 +144,81 @@ namespace SkreetOs
             finally { syncingTermFont = false; }
             TermCfg.FontSize = size;
             SaveTerminals();
+        }
+
+        // ---------------- font, line height and cursor (Settings → Appearance → Terminal) ----------------
+        static readonly double[] LineHeights = { 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2.0 };
+        List<string> termFontNames;   // the installed fixed-width fonts, once found
+        bool termFontsLoading;
+
+        void SetLook(TerminalView view) => view.SetLook(TermCfg.FontFamily, TermCfg.LineHeightValue, TermCfg.CursorValue, TermCfg.CursorBlink);
+
+        // Open terminals change at once; new ones start with the same look (AddTerminal).
+        void ApplyTerminalLook()
+        {
+            foreach (var t in terminals) SetLook(t.View);
+            SaveTerminals();
+        }
+
+        void ChangeTerminalLook(Action<TerminalSettings> change)
+        {
+            if (appearanceSyncing || !appearanceHooked) return;
+            change(TermCfg);
+            ApplyTerminalLook();
+        }
+
+        void ApTermFont_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (ApTermFont.SelectedItem is ComboBoxItem { Tag: string font }) ChangeTerminalLook(c => c.FontFamily = font == "" ? null : font);
+        }
+
+        void ApTermLine_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (ApTermLine.SelectedItem is ComboBoxItem { Tag: double height }) ChangeTerminalLook(c => c.LineHeight = height);
+        }
+
+        void ApTermCursor_Checked(object sender, RoutedEventArgs e)
+        {
+            if (sender is RadioButton { Tag: string shape }) ChangeTerminalLook(c => c.Cursor = shape);
+        }
+
+        void ApTermBlink_Click(object sender, RoutedEventArgs e) => ChangeTerminalLook(c => c.CursorBlink = ApTermBlink.IsChecked == true);
+
+        // Puts the saved choices in the controls. Called by RefreshAppearance, which holds appearanceSyncing.
+        void SyncTerminalLook()
+        {
+            var cfg = TermCfg;
+            ApTermLine.Items.Clear();
+            foreach (var h in LineHeights.Append(cfg.LineHeightValue).Distinct().OrderBy(h => h))
+                ApTermLine.Items.Add(new ComboBoxItem { Content = h == 1 ? "Normal" : h.ToString("0.##") + "×", Tag = h, IsSelected = h == cfg.LineHeightValue });
+            (cfg.CursorValue switch { CursorShape.Underline => ApTermUnderline, CursorShape.Bar => ApTermBar, _ => ApTermBlock }).IsChecked = true;
+            ApTermBlink.IsChecked = cfg.CursorBlink;
+            FillTerminalFonts();
+            if (termFontNames == null) LoadTerminalFonts();
+        }
+
+        void FillTerminalFonts()
+        {
+            var saved = string.IsNullOrWhiteSpace(TermCfg.FontFamily) ? "" : TermCfg.FontFamily.Trim();
+            ApTermFont.Items.Clear();
+            void Add(string label, string font) =>
+                ApTermFont.Items.Add(new ComboBoxItem { Content = label, Tag = font, IsSelected = string.Equals(font, saved, StringComparison.OrdinalIgnoreCase) });
+            Add($"Default ({TermFonts.Default.Family.Source})", "");
+            foreach (var name in termFontNames ?? new()) Add(name, name);
+            if (ApTermFont.SelectedItem == null) Add(termFontNames == null ? saved : saved + " (not available)", saved);
+        }
+
+        // Finding the fixed-width fonts opens every font file, so it runs in the background, once.
+        async void LoadTerminalFonts()
+        {
+            if (termFontsLoading) return;
+            termFontsLoading = true;
+            try { termFontNames = await Task.Run(TermFonts.FixedWidthNames); }
+            catch { termFontNames = new(); }
+            bool was = appearanceSyncing;
+            appearanceSyncing = true;
+            try { FillTerminalFonts(); }
+            finally { appearanceSyncing = was; }
         }
 
         void RenderTerminalTabs()

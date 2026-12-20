@@ -77,6 +77,7 @@ namespace SkreetOs
         bool CursorVisible { get; }     // DECTCEM
         CursorShape CursorShape { get; }
         bool CursorBlink { get; }
+        bool CursorStyleSet => false;   // a program picked CursorShape (DECSCUSR); otherwise the view draws your own choice
 
         bool AltScreen { get; }         // DECSET 47 / 1047 / 1049
         bool AppCursorKeys { get; }     // DECCKM: arrows send ESC O A instead of ESC [ A

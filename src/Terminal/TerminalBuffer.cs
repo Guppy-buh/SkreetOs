@@ -81,6 +81,7 @@ namespace SkreetOs
         public bool CursorVisible { get; private set; } = true;
         public CursorShape CursorShape { get; private set; }
         public bool CursorBlink { get; private set; } = true;
+        public bool CursorStyleSet { get; private set; }
         public bool AltScreen => scr == alt;
         public bool AppCursorKeys { get; private set; }
         public bool AppKeypad { get; private set; }
@@ -484,6 +485,7 @@ namespace SkreetOs
         {
             CursorShape = style switch { 3 or 4 => CursorShape.Underline, 5 or 6 => CursorShape.Bar, _ => CursorShape.Block };
             CursorBlink = style == 0 || style % 2 == 1;
+            CursorStyleSet = style is >= 1 and <= 6;   // 0 goes back to the terminal's own cursor
         }
 
         // ---------------- OSC ----------------
@@ -963,6 +965,7 @@ namespace SkreetOs
             CursorVisible = true;
             CursorShape = CursorShape.Block;
             CursorBlink = true;
+            CursorStyleSet = false;
             AppCursorKeys = false;
             AppKeypad = false;
             BracketedPaste = false;

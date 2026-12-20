@@ -688,14 +688,14 @@ Settled ones show your answer. The others have a recommendation, and the documen
 |---|---|---|
 | **D1** | You message a PC that's off. Should it run when the PC wakes? | **Settled: yes.** It waits up to 24 hours, shown as waiting and cancellable |
 | **D2** | May Work chats and tasks be stored on your own Steam Machine at all? | **Settled: yes.** Your employer is fine with pairing the Work PC to the Steam Machine |
-| **D3** | Should a task be able to move from a PC to the Steam Machine, so it runs while the PC is off? | Not in the first version. Later: a *Continue on Steam Machine* button that makes a linked new task from a pushed branch |
-| **D4** | Which chats are copied, and for how long? | Chats in SkreetOs only, newest 500 messages, 30 days after last use, deleted from the hub when the PC is removed. Terminal and IDE chats would add a lot of history you never opened here |
+| **D3** | Should a task be able to move from a PC to the Steam Machine, so it runs while the PC is off? | **Settled: not in the first version.** Later: a *Continue on Steam Machine* button that makes a linked new task from a pushed branch |
+| **D4** | Which chats are copied, and for how long? | **Settled:** chats in SkreetOs only, newest 500 messages, 30 days after last use, deleted from the hub when the PC is removed |
 | **D5** | Should some settings follow you within a profile, such as appearance, "About me" facts and agent definitions? | Not in the first version. Later, one at a time, owned by the hub, with a warning if both sides changed |
 | **D6** | May the phone view a PC task's diff through the hub? It's code, and code moves through git only | **Settled: yes**, view-only, passed through live and never stored, only while the PC is online ([7.9](#79-viewing-a-tasks-changes)) |
 | **D7** | Are number blocks fine, so tasks made on the Steam Machine start at 5001? | Yes. The other choice is a different prefix, which changes how keys look and needs changes in prompt routing |
 | **D8** | Where does the hub keep its own private key? | **Settled: a file only that profile's Linux user can read (0600).** That's what keeps the hub working by itself after a restart; a keyring would need unlocking each time. The rule "keys never appear in files" covers CLI sign-ins and your API keys, and this key only proves which hub it is |
 | **D9** | Should Tailscale rules keep the Work PC away from everything except the Work instance? | **Settled: not required.** For ease, SkreetOs relies on its own protections (separate ports and sockets, pinned key, tokens, profile checks), which hold without extra Tailscale setup. You can still add such rules later as extra protection; nothing in SkreetOs depends on them |
-| **D10** | Should a PC ever be able to change profile? | No. Use a separate Windows account |
+| **D10** | Should a PC ever be able to change profile? | **Settled: no.** Use a separate Windows account |
 
 Two technical points need a trial, not a decision: two host names on one Steam Machine ([5.1](#51-the-phone)), and a pinned
 certificate with the app's small Kestrel setup (`UseKestrelCore`).

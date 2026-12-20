@@ -1505,6 +1505,11 @@
                                 <TextBlock Text="App settings" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                 <CheckBox x:Name="StartupCheck" Content="Start SkreetOs when I sign in to Windows (it starts in the tray)" Click="Startup_Click" Margin="0,0,0,6"/>
                                 <CheckBox x:Name="CompactCheck" Content="Compact table rows" Click="CompactRows_Click" Margin="0,0,0,6"/>
+                                <CheckBox x:Name="BackupCheck" Content="Back up tasks and history once a day (keeps one copy)" Click="Backup_Click"/>
+                                <StackPanel Margin="28,0,0,8">
+                                    <TextBlock x:Name="BackupStatus" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
+                                    <TextBlock x:Name="BackupError" TextWrapping="Wrap" Foreground="{StaticResource Danger}" FontSize="12" Visibility="Collapsed"/>
+                                </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,2,0,8">
                                     <TextBlock Text="Maximum agents" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                     <ComboBox x:Name="MaxAgentsBox" MinWidth="150" SelectionChanged="MaxAgents_Changed"

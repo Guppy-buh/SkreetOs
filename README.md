@@ -88,6 +88,7 @@ It offers **Allow once**, **Allow for this chat**, **Deny** and **Deny and stop*
 ### Everything else
 - System tray app that can start when you sign in (turn this off under **Settings → Connections**).
 - Refreshes every 5 seconds while the window is open.
+- Optional daily backup of tasks and history. See [Daily backup](#daily-backup).
 - Dark theme (`src\Themes.cs`).
 
 ---
@@ -204,11 +205,22 @@ SkreetOs/
 |---|---|
 | Settings, and paired phones (a hash of each phone's token) | `%USERPROFILE%\.skreetos\config.json` |
 | History, tasks, projects | `%USERPROFILE%\.skreetos\skreetos.db` |
+| Daily backup of `skreetos.db` (if turned on) | `%USERPROFILE%\.skreetos\backups\skreetos.db` |
 | Facts | `%USERPROFILE%\.skreetos\context\` |
 | Task worktrees | `%USERPROFILE%\.skreetos\worktrees\` |
 | Downloaded voices | `%LOCALAPPDATA%\SkreetOs\voices\` |
 | Verified hook copy | `%LOCALAPPDATA%\SkreetOs\hook\` |
 | Start at sign-in | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\SkreetOs` |
+
+### Daily backup
+
+Off by default. Tick **Settings → Connections → App settings → Back up tasks and history once a day** to keep one copy of `skreetos.db`. The last backup time and any error appear below the box.
+
+- The first copy is made right away, then one each day while SkreetOs is running (the tray is enough).
+- Each new copy is checked before it replaces the old one. If a backup fails, the old copy stays and SkreetOs tries again within an hour.
+- It's on the same disk and covers only the database, not settings, facts or worktrees.
+
+To restore it, quit SkreetOs from the tray. In `%USERPROFILE%\.skreetos`, move `skreetos.db`, `skreetos.db-wal` and `skreetos.db-shm` (if they're there) to another folder, then copy `backups\skreetos.db` into their place. With the backup turned on, the next day's copy replaces the one you restored from.
 
 ---
 

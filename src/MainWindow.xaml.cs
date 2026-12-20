@@ -39,6 +39,7 @@ namespace SkreetOs
             InitAlertSettings();
             InitVoiceSettings();   // MainWindow.Voice.cs
             InitRemoteSettings();   // MainWindow.Remote.cs: the phone web app
+            InitBackupSettings();   // MainWindow.Backup.cs
             AgentSearch.TextChanged += (s, e) => AgentSearchHint.Visibility = AgentSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             BuildEccButtons();
@@ -62,6 +63,7 @@ namespace SkreetOs
                 if (IsVisible || ++hiddenTicks % 2 == 0) RefreshNow();
                 CheckAutomations();
                 MaybeAutoCleanWorktrees();   // every 15 minutes (MainWindow.Review.cs)
+                MaybeBackUpDatabase();   // once a day, if turned on (MainWindow.Backup.cs)
                 SavePanes();
                 if (IsVisible) RestartUpdate.Visibility = App.UpdateAvailable() ? Visibility.Visible : Visibility.Collapsed;
             };

@@ -1,0 +1,697 @@
+# SkreetOs sync: design
+
+**Status: design only. Nothing here is built.** It describes how a Windows PC, the always-on Linux hub (the Steam
+Machine) and the phone share one profile's tasks and chats. A later wave implements it. Choices that belong to you are
+marked **D1** to **D10** and collected in [section 13](#13-open-decisions).
+
+"Must" marks a rule the implementation and its tests have to enforce. Numbers such as timeouts are starting values.
+
+## 1. The short version
+
+- **Each record has one owner: the computer it lives on.** Only the owner changes it. Every other device holds a read-only
+  copy and asks the owner to make changes. So there are no merges and no sync conflicts.
+- **Agents run on the computer that owns the chat.** The hub relays; it never runs a PC's chat.
+- **Personal and Work are two separate hubs on one machine**: two Linux users, two processes, two databases, two ports,
+  two keys. No process ever handles both.
+- **A PC is paired to exactly one profile.** Both the PC and the hub check it. If either is unsure, it refuses and says why.
+- **Sync is optional.** A PC that isn't paired, or can't reach the hub, works exactly as it does today.
+- **CLI sign-ins and keys never sync. Code moves through git only.**
+
+```
+ Home PC (Windows, Personal) ──┐                    ┌── hub instance "Personal" (Linux user A) ──┐
+                               ├── Tailscale ───────┤        nothing is shared between them       ├── Tailscale ── phone
+ Work PC (Windows, Work) ──────┘                    └── hub instance "Work"     (Linux user B) ──┘     (one profile
+                                                              Steam Machine                             at a time)
+```
+
+The Home PC only ever connects to the Personal instance, and the Work PC only to the Work instance.
+
+## 2. Words used here
+
+| Word | Meaning |
+|---|---|
+| Profile | `Personal` or `Work`. Has a **kind** (that word) and a **profileId** (a random GUID made once by its hub instance) |
+| Hub instance | The SkreetOs process of one profile on the Steam Machine. Also an ordinary computer: it owns the chats and tasks started on it |
+| Computer | Something that owns records and runs agents: a PC or a hub instance. Has a random **deviceId** |
+| Viewer | Something that owns no records: the phone |
+| Owner | The computer a record lives on |
+| Replica | A read-only copy of another computer's records |
+| Command | A request to the owner to do something: send a message, move a task, answer an approval |
+
+## 3. What this builds on
+
+| Today | Consequence for sync |
+|---|---|
+| `SkreetStore` (`src/Store*.cs`) holds projects, tasks, agents, runs, events, schedules, orchestrator messages and NEEDS-YOU items, with local integer ids | Two computers both have a task 12, so synced records need their own global id |
+| Task keys (`SKR-024`) and branches (`skreetos/SKR-024`) are numbered per project (`projects.next_number`), while a key must be unique in the whole database | Two computers can hand out the same key and push the same branch name. Two projects with the same prefix (`app`, `apple`) can already collide on one computer. See [6.3](#63-task-keys) |
+| `projects.folder` is a path on one computer | The same repository has different folders on different computers. Paths are never used to match records |
+| Chat text isn't in the database. It's in memory and in each CLI's own transcript files | Chats need their own sync lane ([7.4](#74-chat-text)) |
+| A phone's agent id (`launchId-number`) changes at every launch | Chats need a lasting id |
+| `config.json` mixes settings, open panes and paired phones' token hashes | It must never be sent as a whole |
+| `RemoteServer` sends state by server-sent events, and `IRemoteHost` is implemented by both the Windows and the Linux app. Its ids are local integers, `CreateTask` takes a folder path, and a result is only ok plus a message | Enough for one computer, not for a hub showing several. The hub's phone page needs a second version of the interface ([7.8](#78-the-phones-interface)) |
+| `RemoteAuth` has one-time codes (10 minutes, 5 tries) and stores token hashes only | Pairing a PC reuses these rules |
+| `Approvals` end by themselves when the turn ends or the hook's time runs out | An approval is live only and is never queued |
+| `SecretFilter` recognises text that looks like a key | It's used again on everything that leaves a computer |
+
+### What this needs from the other Wave 1 tasks
+
+| Task | Contract |
+|---|---|
+| Profile identity | A lasting `kind` (`Personal`, `Work` or *not set*) and a `deviceId`, readable before any network code starts. The kind is also stamped in `skreetos.db`, so a database restored from the other profile is noticed. *Not set* is a real state, not a default |
+| Linux hub service | One process per Linux user, each with its own home (mode 0700), data folder and `XDG_RUNTIME_DIR`. Its phone and sync ports are opened by root-owned systemd sockets and handed to it, so the other user can't take them while it's down ([5.2](#52-taking-over-a-port)). A way for that user to run a command such as `--pair-pc` |
+| GitHub updater | Updates programs only, never data. Can update the hub before the PCs. Both sides may be on different versions for a while ([7.7](#77-versions)) |
+
+If one of these turns out differently, adjust this document first, then the code.
+
+## 4. What syncs and what never does
+
+**The rule is an allowlist.** Each record type below is its own small type with exactly the listed fields, as in
+`RemoteTypes.cs`. Database rows and `AppConfig` must never be serialised directly. A new column or setting therefore stays
+private until someone adds it here.
+
+### 4.1 Stored records
+
+Every record travels in the same envelope:
+
+```
+type        "task"
+uid         global id (GUID), made by the owner, never reused
+owner       deviceId of the owner
+rev         the owner's change number; only ever goes up
+changeId    random id of this change (see 7.3)
+deleted     true = remove it; no data
+data        the fields below
+```
+
+| Type | Fields in `data` | Comes from |
+|---|---|---|
+| `computer` | name, platform, SkreetOs version, key block ([6.3](#63-task-keys)), installed agents (id and name only) | the app |
+| `project` | name, prefix, folder (for display only), repo (host and path of the git remote, e.g. `github.com/me/app`) | `projects` |
+| `task` | project uid, key, title, summary, prompt, status, priority, pinned, order key, branch, base branch, has a worktree (yes/no), created, updated, closed | `tasks` |
+| `agent` | task uid, chat uid, provider, model, effort, permission mode, title, activity, updated | `agents` |
+| `schedule` | task uid, next time, repeat, provider, enabled. For display: a replica never starts anything | `schedules` |
+| `need` | task uid, agent, reason, text, created, resolved | `needs_you` |
+| `orchestratorMessage` | role, text, time | `orchestrator_messages` |
+| `chat` | name, provider, model, title, task uid, project uid, created, last active, closed | a new `chats` table, kept up to date from the open panes (`PaneState`, `Agent`) |
+
+`repo` must have any user name, password or token removed. If it can't be parsed, it's left out.
+
+### 4.2 Chat text
+
+The messages of chats held in SkreetOs (a Windows chat pane, or an agent on the hub): role, speaker, text, time, and tool
+calls as one line each. The limits are the phone's today: 20,000 characters a message, 300 a tool call. The hub keeps the
+newest 500 messages of each chat that was active in the last 30 days (**D4**).
+
+Chats from terminals, IDEs and the desktop apps, which Windows shows in its session browser, don't sync (**D4**).
+
+### 4.3 Live only
+
+Sent while connected, held in memory, never written to a replica, gone when the connection ends:
+
+- whether a computer is online, and since when
+- each chat's uid, tone, activity phrase, whether it's working, the running turn's id, and how many messages are queued
+- waiting approvals: approval id, chat uid, tool, summary, detail, folder, risk and its reason, whether it can stop the
+  agent, when it expires
+- whether the orchestrator is busy or watching
+
+### 4.4 Never
+
+| Never syncs | Why |
+|---|---|
+| `~/.claude`, `~/.codex`, `~/.gemini`, `~/.claude.json`, git credentials, SSH keys, environment variables, MCP settings | Sign-ins and keys. You sign in on each computer yourself |
+| Account names, emails, plans, usage and limits | They identify an account |
+| Hook tokens, device tokens, token hashes, paired device lists, private keys | Access to SkreetOs itself |
+| `config.json` as a whole, and every setting in it | Paths, windows, permission modes and devices belong to one computer (**D5**) |
+| Repository files, worktrees, patches, diffs, worktree archives | Code moves through git only (**D6** covers viewing a diff) |
+| CLI transcript files and CLI session ids | Transcripts hold full tool output. Only the fields in 4.2 leave the computer |
+| `runs`, `events`, logs, database files and backups | Local history and diagnostics |
+| Context facts (`context/*.md`), agent definitions, plugins, automations and their output | Not in the first version (**D5**) |
+| Anything belonging to the other profile | The first rule of this design |
+
+### 4.5 Secrets inside text
+
+You or an agent may write a key into a chat. Before a title, prompt, summary, message, tool line, approval or any other
+free text leaves its owner, it goes through `SecretFilter`:
+
+- Each hit is replaced by its masked form. The owner's copy isn't changed.
+- The check runs on the full text, **before** it's shortened, at every place that shortens it. Today text is cut in several
+  places before sync would see it: the hook (4,000 characters), `Approvals.Describe`, `Util.Brief` and `OneLine` for tool
+  lines, 160 for titles. Each of those needs the check first, or must drop a cut-off tail that could be part of a key. A key
+  cut in half may no longer look like one.
+- Text that is still growing is sent without its unfinished last word, which goes out once it's complete.
+- If the check fails, the text isn't sent. The copy says "Hidden: SkreetOs couldn't check this text."
+- Commands are checked where they're typed, and ask *Edit or Send anyway* as they do now. **A command sent anyway is never
+  stored**: not in an outbox, not on the hub. It's passed on live, and refused if the owner is offline: "This looks like a
+  key, so SkreetOs only sends it while the PC is online." The hub deletes the text of every other command once it's
+  finished.
+
+The filter recognises patterns and can miss a key. It's a safety net. What keeps sign-ins out is the allowlist.
+`SecretFilter.Find` returns only the first hit today, so the implementation needs a variant that masks them all.
+
+## 5. Keeping profiles apart
+
+Each layer must hold without the others:
+
+1. **Operating system.** Each instance has its own Linux user, home (0700), systemd service, database, port, key and
+   backup. There's no shared data folder. Neither user may have passwordless `sudo` or be able to read the other's home,
+   because agents run as that user.
+2. **Network.** Two ports for two instances. Tailscale access rules let the Work PC reach only the Work instance (**D9**).
+3. **Hub key.** The PC remembers its instance's public key and won't talk to any other
+   ([8](#8-pairing-a-pc-to-one-profile)).
+4. **Token.** Each instance knows only its own devices. The other instance's token means nothing to it.
+5. **Profile check.** Both sides state kind and profileId at the start of each session, and every message carries the
+   profileId.
+6. **Storage.** `replica.db` is stamped with its profileId. A file with another stamp isn't opened.
+
+Both instances may run from the same installed program, which must be read-only to both. An administrator of the Steam
+Machine can read both profiles: the separation is between accounts, not from the machine's owner.
+
+### 5.1 The phone
+
+The phone may hold access to both profiles, but shows one at a time and never mixes them:
+
+- Each instance is its own address. Switching profile opens the other address. There's no combined list, search, count or
+  notification, and no request that returns both profiles.
+- The page always shows `Personal` or `Work` in its header, and the pairing screen names the profile before you type a code.
+- Each instance knows the other's address for the switch link, and nothing else about it.
+
+> **A trap in today's code.** Browsers share cookies between ports of one host name. `RemoteServer` always names its cookie
+> `skreetos` (or `__Host-skreetos`). With Personal on `hub:8377` and Work on `hub:8378`, pairing one would sign the
+> phone out of the other, and **each instance would receive the other's token**. Different cookie names fix only the
+> first half.
+
+A phone token must never reach the other instance. Two ways to do that:
+
+- **Recommended: a host name per instance**, for example `skreetos-personal` and `skreetos-work` on the tailnet. The cookie
+  stays HttpOnly. `RemoteNetwork.HostAllowed` must then accept only the instance's own name, and no longer the machine's
+  shared name or its bare IP address.
+- **Otherwise: no cookie.** The page keeps its token in storage, which browsers do separate by port, and sends it in an
+  `Authorization` header. `EventSource` can't send headers, so the live stream becomes a streaming `fetch`. A script that
+  got into the page could then read the token, which the strict content policy makes unlikely.
+
+The first needs a trial on the real tailnet, to see how Tailscale can give one machine two names. Until one of them is in
+place, the hub must not offer phone access to both instances.
+
+### 5.2 Taking over a port
+
+While one instance is stopped, any program of the other Linux user, including an agent, could listen on its port. A PC
+would notice, because it checks the hub's key ([7.1](#71-connection)). A phone wouldn't, and would send that program its
+token. Host names don't help, because a name still leads to a port.
+
+So each instance's ports **must** be opened by root-owned systemd socket units and handed to the instance when it starts.
+The port then stays taken while the instance is down, and the other user can't open it. The sync port gets the same
+treatment, so the key check isn't the only protection.
+
+## 6. Who owns what
+
+### 6.1 The rule
+
+| Record | Owner | Who may ask for changes |
+|---|---|---|
+| `computer` | that computer | nobody |
+| `project`, `task`, `schedule` | the computer whose folder the work happens in | any device of the profile, by command |
+| `agent`, `chat`, chat text, approvals | the computer running the CLI | any device of the profile, by command |
+| `need`, `orchestratorMessage` | the computer whose orchestrator or agent raised it | any device of the profile, by command |
+| Command | The hub keeps its state once it has accepted it; the target decides the result | the sender may cancel it until it's delivered |
+| Device list, revocation | the hub instance | you, on the Steam Machine |
+| Profile of a PC | that PC | nobody remotely |
+
+A command can ask only for what's listed in [7.6](#76-commands). Projects and schedules are view-only from other devices in
+the first version.
+
+Consequences:
+
+- **A PC that is switched off still owns its tasks.** You can read them from the phone. Changes wait until it's back.
+- **The hub's copy is never promoted.** If the Home PC is lost, the hub has a readable copy, not a working chat.
+- **Work doesn't change owner in the first version** (**D3**). To continue on the Steam Machine, push the branch with git
+  and create a task there. A CLI session can't move anyway: it belongs to that computer's CLI and sign-in.
+- Each computer's orchestrator sees and acts on its own computer's tasks only.
+
+### 6.2 Where copies live
+
+- The owner's data stays in `skreetos.db` and the CLI transcripts, as now.
+- Copies go in a separate `sync/replica.db` in the data folder. They **must not** be put in `skreetos.db`: `ClaimDue`
+  would start another computer's schedules, `TaskNamedIn` would route prompts to another computer's task, and the worktree
+  cleaner would look for folders that aren't there.
+- `replica.db` is disposable. Deleting it costs a new copy from the owners and nothing else. The hub's command list is not
+  disposable, so it's kept in the hub's `skreetos.db`.
+- The hub holds a replica of each of its PCs. A PC holds a replica of the hub's own records, and of any other PC in
+  the same profile, through the hub.
+
+### 6.3 Task keys
+
+Without a rule, the PC and the hub both create `SKR-025` for the same repository, and both push `skreetos/SKR-025`.
+
+- **Numbers are counted per prefix, not per project.** Today two projects named `app` and `apple` both get `APP`, keep
+  separate counters, and the second one's next task fails on the database's unique key. Because the failure rolls back,
+  every later try fails the same way. `CreateTask` must take the next number for the prefix across the whole database and
+  skip keys that are already used. This also fixes the problem without sync.
+- At pairing the hub gives each computer a block of numbers: the first PC 1–4999, the hub itself 5001–9999, the next PC
+  10001–14999, and so on. Blocks apply to every prefix. A block is never reused, even after a PC is removed.
+- When pairing, the PC reports its current block and its highest number for each prefix. The hub hands out new blocks
+  above everything any computer has reported, and moves its own block there too if needed. That keeps blocks unique even
+  after *Replace hub*, when the new hub doesn't know the old blocks.
+- Before naming a branch, `Git.CreateWorktree` checks remote branches (`refs/remotes`) as well as local ones, and picks
+  the next free number if the name is taken.
+- A prefix's counter moves to the start of the block if it's outside it. **Existing tasks keep their keys**; only new ones
+  use the block.
+- The format stays the same, so prompts that name `SKR-5001` work unchanged. A PC asks for another block 100 numbers before
+  the end of its own. If it runs out while offline, new tasks in that project have to wait, with the reason shown.
+- Keys that already collide are shown with the computer's name: `SKR-012 · Steam Machine`.
+- Commands always use the uid, never the key.
+
+See **D7**.
+
+### 6.4 Same repository on two computers
+
+Projects with the same `repo` are shown together under one heading. That's all: folders, tasks and settings stay separate.
+A project without a `repo` stands alone.
+
+## 7. How it works
+
+### 7.1 Connection
+
+- The PC always connects to the hub. The Windows app opens no new port for sync.
+- One WebSocket per PC over TLS 1.3, served by the hub instance itself on its own **sync port**, which is separate from
+  the phone's port. `tailscale serve` isn't used for it: that ends TLS for the whole machine, so the PC couldn't tell
+  which Linux user is answering.
+- The instance has a self-signed certificate. The PC accepts only the public key it stored at pairing. This
+  matters because any program on the Steam Machine could take the port while the real instance is down.
+- The sync port uses the same guards as `RemoteServer`: tailnet addresses only, no Funnel, a known host name, size limits.
+- Messages are JSON, at most 1 MB each. Attachments use HTTPS requests on the same port.
+
+### 7.2 Starting a session
+
+```
+PC                                                   Hub instance
+ │ 1. is my profile set, and does the database match?    │   no → stay offline, say why
+ │ 2. TLS; compare the hub's key with the stored one ───►│   differs → hang up, send nothing
+ │ 3. device token in the request ──────────────────────►│   unknown → 401
+ │ 4. hello {protocol, kind, profileId, deviceId, app} ─►│   checks in section 9
+ │◄──── welcome {protocol, kind, profileId, hubDeviceId, sessionId}
+ │ 5. PC checks kind, profileId and hubDeviceId          │   differs → hang up
+ │ 6. ready ────────────────────────────────────────────►│
+ │◄─── have {owner, rev, changeId} for each owner ──────►│   where each side's copy ends
+ │ 7. changes, live state and commands flow both ways    │
+```
+
+No record, title or count is sent before step 6, when both sides have passed their checks.
+
+### 7.3 Records
+
+Owner side:
+
+1. A change to a synced table and its line in `sync_changes(rev, change_id, type, uid, deleted)` are written in **one
+   transaction**. Database triggers are recommended, because they also catch writes that a caller forgot.
+2. The sender reads changes after the receiver's `rev`, builds the records as they are **now**, filters the text and sends
+   `changes {owner, from, to, records[]}`: at most 200 records or 256 KB. Ten changes to one task go out as one record.
+3. The receiver writes the records and the new position in one transaction, then answers `ack {owner, rev, changeId}`.
+4. The next batch goes out after the ack.
+
+**Catching up or starting over.** A position is the pair (`rev`, `changeId`). If the owner still has exactly that pair, it
+continues from there. If not, it sends a **snapshot**: `snapshot.begin`, all records, `snapshot.end`. The owner takes its
+current position **before** reading the first record and sends it in `snapshot.begin`. Changes made while the snapshot is
+being sent come afterwards as ordinary changes from that position, so nothing changed or deleted in the meantime is
+skipped. The receiver builds the snapshot on the side and swaps it in at the end, so a broken snapshot leaves the old copy
+in place. This one rule covers a first
+sync, a long absence, a pruned change list, and a `skreetos.db` restored from a backup. In the last case `rev` alone would
+look valid while the history behind it differs.
+
+**Relaying.** The hub saves the change lines it receives next to the replica, and passes one PC's records to another by the
+same rule. After a snapshot from the owner, the old lines are gone, so the next PC gets a snapshot too.
+
+Change lines older than 30 days are pruned, except the one at each receiver's position.
+
+Implementation notes:
+
+- `Migrate()` splits scripts at every `;`, which breaks a trigger body. It needs another way to run those.
+- Triggers are created at pairing, not by the migration, so an unpaired app has none.
+- **The insert trigger gives a new row its `uid`** (`lower(hex(randomblob(16)))`) and logs it, so every line in
+  `sync_changes` names a row, even when the row is deleted before it's sent. At pairing, existing rows get a `uid` first,
+  and then the snapshot goes out. The triggers are in the database, so they also fire when a previous version writes.
+- Migration numbers are one shared sequence. Agree on the numbers with the other tasks before merging.
+- Migrations may only add things, so the previous version can still open the database.
+- `Prune` and *Clear orchestrator chat* delete rows. Those deletions sync as `deleted`.
+
+### 7.4 Chat text
+
+A chat's messages have no lasting number: live messages and the same chat reloaded from its transcript can differ slightly.
+
+- When the owner opens or reloads a chat, it gives it a new random `load` id and numbers its messages from 0.
+- The receiver reports `{chat, load, next}`: the number of the message it expects next. Holding the newest 500 of 2,000
+  messages, that's 2,000, not 500. Same `load`: the owner sends from `next`. Another one: it sends the newest 500
+  messages, which replace the copy in one step.
+- Today a message is added whole. If a provider's text is later shown while it's being written, the owner resends that
+  message as a whole at most every 500 ms, and once when it's finished. A resend replaces the message with the same number,
+  so a repeated one does no harm. After a reconnect the last message the receiver has is always sent again.
+- Compaction or a new session in the same chat gives a new `load`. The chat's `uid` stays and is saved with the
+  pane, so it survives restarts.
+- **Text written while the hub is away.** Messages live in memory, and a pane may be closed or SkreetOs restarted before the
+  hub is back. So the `chats` table keeps, for each chat, the `load` and `next` the hub last acknowledged. On reconnect,
+  every chat of the last 30 days whose text the hub hasn't fully received is reloaded from its CLI transcript, even if its
+  pane is closed, and sent as a new `load`. A chat whose transcript is gone keeps what the hub already has.
+
+### 7.5 Live updates
+
+- The owner sends live state when it changes, at most four times a second for each chat. Only the newest counts. After
+  connecting it sends all of it once.
+- The hub passes it to the other computers and wakes the phone's event stream (`Wake()` in `RemoteServer`), instead of
+  waiting for the one-second tick.
+- Order of importance on a busy connection: commands and approvals, live state, records, chat text, snapshots. A large
+  first sync must not hold up an approval.
+- Targets on a normal tailnet: a status change or approval on the phone within 1 second, new text within 2.
+
+### 7.6 Commands
+
+```
+phone or PC          hub                         owner
+   │ command {id} ───►│ save: Waiting              │
+   │◄── accepted ─────│── command {id, ttl} ──────►│ finished this id before? → repeat the old answer
+   │                  │                            │ check, save "started", do it, save the result
+   │◄── result ───────│◄── result {id, ...} ───────│
+   │                  │ save: Done / Refused       │
+```
+
+A command has `id` (GUID), `target` (deviceId), `type`, `args`, `expect`, `from` and a lifetime. A command for the hub's own
+records takes the same path without the network. While a PC is offline, its own commands wait in an outbox in its
+`skreetos.db`; that waiting time counts towards the lifetime.
+
+**State**, shown to the sender: Waiting → Delivered → Done, Refused, Expired, Cancelled or Unknown.
+
+**At most once.** The owner keeps every started id and its result for 30 days, which is longer than any command lives, and
+such an id never runs twice. Changes to the database are saved together with their result. Starting or messaging an agent
+can't be, so if SkreetOs stops between "started" and the result, the answer is **Unknown**: "SkreetOs closed while sending
+this. Check the chat before you send it again." It's never retried automatically.
+
+**Messages behind a running turn.** The owner's queue stays in memory, as now, but each queued item keeps its command id.
+Such a message stays *Delivered* and is marked "started" only when its turn begins. Today a queued message can also end
+without running: on Windows, *Stop* or a failed turn puts queued text back in the input box (`RecallQueued`); on Linux it's
+dropped with a note. Either way the owner saves the final result **Not sent**, with the reason, so the hub won't deliver it
+again. If SkreetOs closes while the message is still queued, no result has been saved, and the hub delivers it again.
+
+**Lifetime.** It counts until the command is delivered. The hub measures it on its own clock and sends the time remaining,
+so a wrong clock on a PC doesn't matter. After delivery only the owner decides: it refuses a command whose time ran out
+before it could start, and its result always replaces whatever the hub showed, including Expired.
+
+| Command | If the owner is offline | Notes |
+|---|---|---|
+| `chat.send` (text, attachments) | waits up to 24 h (**D1**) | Queued behind a running turn, as now |
+| `task.launch` | waits up to 24 h (**D1**) | Uses the **owner's** saved model and permission mode |
+| `orchestrator.send` | waits up to 24 h (**D1**) | Refused if it's busy, as now |
+| `chat.stop` | refused at once | Stopping something hours later would hit another turn. Carries the turn's id |
+| `approval.answer` | refused at once | Allow once, deny, or deny and stop. Valid until the approval ends |
+| `task.create` | waits up to 7 days | Names a project uid, never a path. With "start an agent" ticked: 24 h, like `task.launch` |
+| `task.move`, `task.priority`, `task.pin`, `task.rename` | waits up to 7 days | `expect` holds the value you saw |
+| `need.resolve`, `chat.read` | waits up to 7 days | Harmless to repeat |
+
+**Changed in the meantime.** If `expect` no longer matches, the owner refuses: "SKR-024 moved to Resolved since you
+saw it." Nothing is overwritten silently. `Domain.CanMove` still decides which moves are allowed.
+
+**What a command can't do.** It can't name a folder path, set a permission mode, pass CLI arguments, change settings, or
+give "allow for this chat". So someone who got hold of the hub could message agents, but not loosen their permissions. They
+could still do a lot with that: an agent in auto mode acts on its messages.
+
+**Attachments.** The hub receives the file as `RemoteUploads` does now. The command carries its id, size and SHA-256. The PC
+downloads it over the sync port, checks it, and only then passes it on. The hub deletes it after the result,
+or when the command expires or is cancelled. Files aren't checked for secrets.
+
+### 7.7 Versions
+
+The hub and the PCs update at different times.
+
+- `protocol` is `major.minor`. A higher minor only adds things; unknown fields and types in records are ignored. A command
+  with an unknown type or field is refused.
+- The hub supports its own major and the one before. Update the hub first.
+- If there's no common major, sync stops and says which side to update. Local work goes on.
+
+### 7.8 The phone's interface
+
+`IRemoteHost` fits one computer. The hub's phone page uses a second version, `/api/v2`, next to it:
+
+- Tasks, chats, needs and approvals are named by `uid`, with their owner. The server never reads them as integers.
+- `State` adds each computer: name, online, last seen, and the age of its copy.
+- Creating a task names a project uid instead of a folder. A folder is typed only for the hub's own projects, under the
+  rules that apply now.
+- An action answers with the command id and its state (section [7.6](#76-commands)). The page can follow the command, and
+  cancel it while it waits.
+
+Phone access straight to a Windows PC, and to the hub before it's paired with anything, keeps today's interface unchanged.
+
+## 8. Pairing a PC to one profile
+
+### 8.1 Steps
+
+1. The PC's profile is set (profile identity task). If not, *Pair with hub* is off and says: "Choose Personal or Work for this
+   PC first."
+2. On the Steam Machine, signed in as that profile's Linux user, you run `skreetos --pair-pc`. It prints the
+   profile's name and a **pairing link** that works once, for 10 minutes. It holds the address, kind, profileId, the
+   hub's key fingerprint and a one-time code.
+3. You enter the link in the Windows app under **Settings → Connections**. The link is a temporary secret: it goes there,
+   never into a chat, and SkreetOs doesn't save or log it.
+4. **The PC checks the kind before it connects.** A Work link in a Personal PC is refused there, and nothing is sent.
+5. The PC connects, checks the hub's key against the link, and sends the code, its kind, deviceId and name.
+6. The hub checks the kind first, then the code. It creates a 256-bit device token, stores only its hash, and assigns a key
+   block. Both sides save the pairing as **unconfirmed**.
+7. The PC shows what will be copied: "This copies 14 projects, 212 tasks and 9 chats to your **Personal** hub." No record
+   is sent until you confirm. Neither side sends `ready` ([7.2](#72-starting-a-session)) for an unconfirmed pairing, so a
+   crash at this point can't start syncing. If you cancel, or the PC restarts first, it unpairs.
+
+Wrong codes follow `RemoteAuth`: five tries, then a new link is needed.
+
+### 8.2 What's stored
+
+| Where | What |
+|---|---|
+| PC, `skreetos.db` | The binding, in a table with at most one row: profileId, kind, hub deviceId, hub key fingerprint, address, confirmed yes/no. This is the record that counts |
+| PC, `config.json` | A copy of the same, for reading. If it differs from the database, or is missing while the database has a binding, sync doesn't start and says why. A corrupt `config.json` that falls back to defaults, or an older build that saves without it, can't lose the binding that way |
+| PC, Windows Credential Manager | The device token. Only the credential's name appears in files |
+| Hub, `skreetos.db` | Paired computers: deviceId, name, token hash, key block, confirmed, last seen. Separate from the phones' list: a phone's token doesn't open the sync port, or the other way round |
+| Hub, a file only that Linux user can read (0600) | The instance's private key. It must stay the same across restarts, and an always-on service has no unlocked keyring (**D8**) |
+
+### 8.3 Exactly one
+
+- Once you confirm the pairing, the PC is **bound** to that profileId. Unpairing later removes the token and the copies but
+  keeps the binding.
+- Pairing a bound PC again works only with the same profileId.
+- **Replacing the hub** (new installation, new profileId): the PC refuses until you choose *Replace hub* in Windows. The
+  kind must be the same. Copies are deleted and made again.
+- **Changing a PC from Personal to Work isn't offered.** Its database, chats and CLI sign-ins belong to the old profile.
+  Use a separate Windows account instead (**D10**).
+- Two SkreetOs installations can't share one pairing. If two copies of a PC (a cloned disk) keep replacing each other's
+  connection, 5 times in 5 minutes, the hub pauses that device and asks you to pair one of them again.
+
+The two instances share nothing, so neither can notice that a PC was also paired with the other. The guarantee comes from
+the PC's own profile and binding, plus the need for a link from each instance. A modified app could ignore the first two;
+the Tailscale rules in **D9** would still stop it.
+
+### 8.4 Removing a PC
+
+On the hub, *Remove* ends the connection at once, revokes the token, cancels waiting commands and deletes that PC's copies
+there (**D4**). On the PC, *Unpair* deletes the token and the copies it holds, also when the hub can't be reached. The PC's
+own tasks and chats are never touched. For a lost PC: remove it on the hub **and** in Tailscale, and sign its CLIs out from
+their providers' websites.
+
+## 9. How the hub rejects the wrong profile
+
+The checks run in this order, and the first failure ends the connection. A missing value counts as wrong. The hub never
+guesses, falls back to a default, or passes a PC on to the other instance.
+
+| # | Check | Code | What you see on the PC |
+|---|---|---|---|
+| 1 | The hub knows its own profile, and its database carries the same one | `HUB_PROFILE_UNSET` | "The hub doesn't know which profile it is, so it isn't accepting computers. Set it up on the Steam Machine." |
+| 2 | The caller is on the tailnet, and the host name is right | `NOT_ALLOWED` | "The hub doesn't accept connections from here." |
+| 3 | The device token is known (or a pairing is under way) | `UNPAIRED` | "This PC isn't paired with the hub any more. Pair it again." |
+| 4 | There's a common protocol | `VERSION` | "Update SkreetOs on this PC to sync again." Or "on the hub", if that's the older one |
+| 5 | The PC states a kind | `PROFILE_UNSET` | "This PC has no profile yet. Choose Personal or Work first." |
+| 6 | Same kind | `PROFILE_MISMATCH` | "This PC is set to Work, and this is the Personal hub. Nothing was synced." |
+| 7 | Same profileId (after pairing) | `PROFILE_REPLACED` | "This is a different Personal hub from the one this PC was paired with." |
+| 8 | The deviceId belongs to that token | `DEVICE_MISMATCH` | "This PC's identity doesn't match its pairing. Pair it again." |
+
+During pairing, the code is checked after these. During the session, **every** message is checked:
+
+| Check | Code | Result |
+|---|---|---|
+| Its profileId is the session's | `PROFILE_MISMATCH` | The message is dropped, the session ends, and sync stays off until you look at it |
+| Each record's `owner` is the sending device | `NOT_OWNER` | The whole batch is dropped and the session ends. A PC can't write another computer's records, or the hub's |
+| A command's target is a computer of this instance | `NO_TARGET` | That command is refused |
+
+The PC does the same checks on the hub ([7.2](#72-starting-a-session)). One difference: it accepts records of any owner the
+hub lists for this profile, because the hub relays other PCs. It never accepts records that claim to be its own.
+
+Rules for refusing:
+
+- The answer holds the code and the sentence. It never holds an account, title, folder, deviceId or count.
+- While pairing, the kind is checked before the code, and the answer doesn't say whether the code was right. A mismatch
+  doesn't use up the link.
+- `PROFILE_*`, `DEVICE_MISMATCH`, `NOT_OWNER` and a wrong hub key **aren't retried**. The app shows them until you act. Only
+  network errors are retried by themselves.
+- Both sides log time, code and deviceId. Never content, tokens or codes.
+
+**Example.** The Work PC is given the Personal hub's address by mistake, with its existing pairing. The key doesn't match at
+TLS, so the PC hangs up before sending its token: "This isn't the hub this PC is paired with." The Personal instance saw an
+unfinished connection and nothing about Work.
+
+## 10. Offline and reconnecting
+
+**The PC can't reach the hub.** Everything local works as it does today. Changes collect in `sync_changes`. The status bar
+shows "Hub offline, last synced 14:02". Copies of other computers stay readable, marked with their age. Changes to them go
+into the outbox, or are refused, according to [7.6](#76-commands).
+
+**The hub can't reach a PC.** The phone shows its tasks and chats with "Home PC is offline, last seen 14:02". An agent that
+was working is shown as "was working", not as working. Waiting approvals disappear from the phone, because it can't answer
+them. If the PC is still running, they stay open on its own screen.
+
+**Noticing it.** A ping every 15 seconds; 45 seconds of silence ends the session. The PC retries after 1, 2, 4, 8 and so on
+up to 60 seconds, with a random part, and at once when Windows wakes or the network changes. A new session of the same PC
+replaces the old one.
+
+**After reconnecting:** session start, live state, waiting commands, records, chat text. Commands needn't wait for the
+records, because the owner checks them against its own current data.
+
+| What goes wrong | What happens |
+|---|---|
+| Connection breaks in the middle of a batch | The batch wasn't acknowledged, so it's sent again. Writing a record twice gives the same result |
+| Connection breaks after a command ran, before its result arrived | The hub sends the command again; the PC repeats its saved answer |
+| The PC crashes while starting an agent | Unknown ([7.6](#76-commands)); no second agent |
+| Connection breaks in the middle of a snapshot | The old copy stays. The snapshot starts again |
+| `skreetos.db` was restored from a backup | The position isn't recognised, so a snapshot follows. Tasks made after the backup disappear from the hub's copy too, because the owner no longer has them. The hub first tells the PC the highest key it has seen for each prefix, so new tasks don't reuse one. Tasks made before that reconnect can still repeat a key |
+| `skreetos.db` came from the other profile | Its stamp doesn't match. The PC doesn't connect, and says why |
+| `replica.db` is damaged or missing | It's deleted and fetched again |
+| The hub's disk is full | The hub doesn't acknowledge, and says so. PCs keep working and their changes wait |
+| The hub is reinstalled | PCs send their copies again after *Replace hub*. The hub's **own** tasks and chats return only from its backup |
+| Hub and PC clocks differ | Nothing is ordered or expired by comparing clocks. Times shown may be off; over 5 minutes, the app mentions it |
+| Phone loses its connection | As now: the event stream reconnects and sends everything once |
+| You sent a message from the phone, then used the PC | The message arrives after the PC's current turn, marked as sent from the phone, with its time |
+
+## 11. Keeping today's Windows features
+
+- Without a pairing, no sync code runs: no connection, no port, no trigger that can make a write fail.
+- Phone access straight to a Windows PC stays as it is, with its current pairing. Through the hub is an addition.
+- Other computers' tasks and chats appear in Windows in their own group, labelled with the computer. They
+  never count towards the agent limit, schedules, worktree cleanup, alerts for your own panes or prompt routing.
+- Sync runs off the window's thread. A slow or broken hub can't freeze the window. If sync fails, it turns itself off and
+  says so.
+- `skreetos.db` gets a verified backup (`DbBackup`) before the sync migration runs for the first time.
+
+## 12. Test plan
+
+Tests use made-up data and temporary folders (`Platform.UseFolder`), never real settings, chats or sign-ins. Windows tests
+go in `tests/`, hub tests in `linux/tests/`. Shared sync code runs in both. A fake clock and a fake connection that can
+drop, delay and repeat messages avoid waiting in real time.
+
+### 12.1 Profiles (these block a release)
+
+| # | Test | Expected |
+|---|---|---|
+| P1 | Personal and Work instances and PCs on one test machine. Each record, chat and command contains a marker word for its profile | After a full run, neither the other side's files nor its recorded traffic contain the marker |
+| P2 | Each row of both tables in section 9, one at a time | That code, that sentence, the listed result, nothing stored, no retry where none is allowed |
+| P3 | Kind missing, empty, unknown, or in different letter case | Refused. Never treated as Personal |
+| P4 | Work link in a Personal PC | Refused before any connection is opened |
+| P5 | Bound PC: second pairing, same kind with another profileId, edited `config.json` | Refused |
+| P6 | A program without the right key takes the hub's port | The PC sends neither token nor `hello` |
+| P7 | A valid session sends a record with another owner, or another profileId | Whole batch dropped, session ended |
+| P8 | `skreetos.db` or `replica.db` from the other profile put in place | Not opened for sync; says why |
+| P9 | One browser paired with both instances | Neither instance ever receives the other's token; both stay signed in |
+| P10 | A phone token on the sync port, and a PC token on the phone's port | Both refused |
+| P11 | Stop one instance; a program of the other Linux user tries to listen on its phone and sync ports | It can't. The phone sends its token nowhere |
+| P12 | Binding in `skreetos.db` and `config.json` differ, or `config.json` is missing or reset | Sync doesn't start, and says why |
+| P13 | Stop the process after pairing step 6, before you confirm | No record is sent; next start, the PC is unpaired |
+
+### 12.2 What leaves a computer
+
+| # | Test | Expected |
+|---|---|---|
+| S1 | Compare the fields of every sync type with the lists in section 4 | A field that isn't listed fails the test |
+| S2 | Fill every setting, hook token, account field and excluded table with marker words, then sync | No marker in traffic, replica or logs |
+| S3 | Made-up keys in titles, prompts, messages, tool lines and approvals, several in one text, and one across the 20,000 limit | Only masked forms leave |
+| S4 | `SecretFilter` throws | The text is withheld, the rest syncs |
+| S6 | A made-up key at each place text is cut (hook, approval, tool line, title), and at the end of growing text | Never sent unmasked, also not its first part |
+| S7 | A command sent anyway after a key warning, with the owner online and offline | Online: delivered, never written to an outbox, the hub's database or its log. Offline: refused |
+| S5 | Git remotes with a user name, token or odd form | Only host and path, or nothing |
+
+### 12.3 Records, chats and commands
+
+| # | Test | Expected |
+|---|---|---|
+| R1 | Thousands of random changes with random disconnects, repeats and restarts | The copy equals the owner's filtered records; `rev` never goes back |
+| R2 | Stop the process at each step of a write, a batch and a snapshot | No half-applied state; the next session completes it |
+| R3 | Restore an older backup, then make more changes than it had missed | A snapshot, not a wrong continuation |
+| R4 | Schedules, task keys and worktrees in a replica | Nothing starts, no prompt is routed, nothing is cleaned |
+| R5 | Two computers create tasks for one repository, offline | Different keys and branches |
+| R6 | Reload a chat, compact it, and disconnect while its last message grows | No missing, repeated, cut or mixed messages |
+| R7 | Two PCs in one profile; one is away while the other sends a snapshot | The first ends with the same copy as the hub |
+| R8 | Change and delete records while a snapshot is being sent | The copy ends equal to the owner's |
+| R9 | Insert and delete a row before it's sent; rows made by the previous build while paired | Each is sent, or deleted, exactly once |
+| R10 | Write in a chat with the hub away, close the pane, restart SkreetOs, then reconnect | The hub gets the whole chat once |
+| R11 | Projects `app` and `apple` on one computer; then *Replace hub* and re-pair two PCs in the other order | Every new task gets a key; no key or branch is used twice, also against remote branches |
+| C1 | Deliver each command three times, also after a restart | It runs once; the same answer each time |
+| C2 | Stop the process between "started" and the result, and while a message is still queued | Unknown, no second run; the queued one runs once later |
+| C9 | A message queued behind a turn, then *Stop*, a failed turn, or a lost connection past its lifetime | Not sent, and never delivered again; the owner's result is what the phone shows |
+| C3 | Each command with the owner offline: just before and just after its lifetime, and cancelled | As in the table in 7.6 |
+| C4 | `task.move` after the task changed on the PC | Refused with the reason |
+| C5 | Approval answered on PC and phone together, late, and after the turn ended | One answer counts; the other says it has ended |
+| C6 | A command with a path, permission mode or unknown field | Refused |
+| C7 | Attachment cut short, changed, or over the limit | Not passed to the agent; removed from the hub |
+| C8 | A first sync of a large history while an approval is waiting | The approval reaches the phone within the target in 7.5 |
+
+### 12.4 Existing behaviour
+
+| # | Test | Expected |
+|---|---|---|
+| W1 | Full Windows and Linux test runs, unpaired | All pass, and no new port or connection |
+| W2 | Migrate a copy of a version 4 database, then open it with the previous build | All rows intact; the old build works |
+| W3 | Hub unreachable, very slow, or answering nonsense | The window stays responsive; agents, tasks and the direct phone access work |
+| W4 | New hub with the previous protocol, and the other way round | Works, or says what to update |
+
+### 12.5 On the real machines
+
+Automated tests can't show these. Use a throwaway project and write down the result of each:
+
+1. Two Linux users on the Steam Machine: neither can list or read the other's home or database, or use `sudo` without a
+   password.
+2. Pair the Home PC, then try a Work link on it. Pair the Work PC, then try a Personal link on it.
+3. From the Work PC, the Personal ports can't be reached (**D9**).
+4. Watch a chat on the Home PC from the phone, over mobile data. Compare with the targets in 7.5.
+5. Answer an approval from the phone. Stop an agent from the phone.
+6. Put the PC to sleep while it's idle, send a message from the phone, wake the PC. The message runs once. Do it again with
+   the PC asleep in the middle of a turn, and note what the CLI does.
+7. Restart the Steam Machine without signing in. Both instances return, and both PCs reconnect by themselves.
+8. Unplug the Steam Machine for an hour of work on the PC. Afterwards everything is there once.
+9. Remove a PC on the hub while it's connected. It's cut off at once.
+10. Switch the phone between the profiles ten times. The header is always right, and nothing from the other appears.
+
+## 13. Open decisions
+
+Each has a recommendation, and the document above assumes it.
+
+| # | Question | Recommendation |
+|---|---|---|
+| **D1** | You message a PC that's off. Should it run when the PC wakes? | Yes, for up to 24 hours, shown as waiting and cancellable. The other choice is to refuse at once: no surprises, but you have to remember to send it again |
+| **D2** | May Work chats and tasks be stored on your own Steam Machine at all? Your employer may have rules about this | Find out before pairing the Work PC. If not, build Personal first. Work can stay unpaired, with direct phone access if that's allowed |
+| **D3** | Should a task be able to move from a PC to the Steam Machine, so it runs while the PC is off? | Not in the first version. Later: a *Continue on Steam Machine* button that makes a linked new task from a pushed branch |
+| **D4** | Which chats are copied, and for how long? | Chats in SkreetOs only, newest 500 messages, 30 days after last use, deleted from the hub when the PC is removed. Terminal and IDE chats would add a lot of history you never opened here |
+| **D5** | Should some settings follow you within a profile, such as appearance, "About me" facts and agent definitions? | Not in the first version. Later, one at a time, owned by the hub, with a warning if both sides changed |
+| **D6** | May the phone view a PC task's diff through the hub? It's code, and code moves through git only | No in the first version. It still works for the hub's own tasks, and directly to the PC. If yes later: passed through live, never stored |
+| **D7** | Are number blocks fine, so tasks made on the Steam Machine start at 5001? | Yes. The other choice is a different prefix, which changes how keys look and needs changes in prompt routing |
+| **D8** | The hub's own private key has to be in a file on the Steam Machine. Is that acceptable under "keys never appear in files"? | Yes: this design reads that rule as being about CLI sign-ins and your API keys. This key only proves which hub it is, and it stays in a 0600 file. If not, you'd have to unlock a keyring after each restart |
+| **D9** | Should Tailscale rules keep the Work PC away from everything except the Work instance, including your Home PC? | Yes. You'd set this up in Tailscale yourself. First check that Tailscale is allowed on the Work PC |
+| **D10** | Should a PC ever be able to change profile? | No. Use a separate Windows account |
+
+Two technical points need a trial, not a decision: two host names on one Steam Machine ([5.1](#51-the-phone)), and a pinned
+certificate with the app's small Kestrel setup (`UseKestrelCore`).
+
+## 14. Order of work
+
+Each step works and can be tested by itself:
+
+1. **Foundation.** Profile and device identity in place, uids, `sync_changes`, the sync types, the filter, and per-prefix
+   task numbers. No network. Tests S1, S3–S6, R9, R11 (first half) and W2.
+2. **Pairing and refusal.** Sync port, sockets, hub key, binding, all of section 9. No real records yet; the tests send
+   made-up ones. Tests P2–P8, P10–P13 and W4.
+3. **Records to the hub, read-only,** with snapshots and reconnecting. Tests P1, S2, R1–R5, R7, R8, R11 and W3.
+4. **Chat text and live state** on the phone, and `/api/v2`. Tests R6, R10 and C8. The phone's two-profile access needs P9
+   and P11 first.
+5. **Commands,** approvals and attachments. Tests C1–C7, C9 and S7.
+6. **Hub records in Windows.** Then the whole plan again, and 12.5 on the real machines.
+
+P1 and the W tests run again at every later step. Pair the Work PC only after P1–P13 pass and **D2** is settled.

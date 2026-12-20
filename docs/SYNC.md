@@ -2,7 +2,7 @@
 
 **Status: design only. Nothing here is built.** It describes how a Windows PC, the always-on Linux hub (the Steam
 Machine) and the phone share one profile's tasks and chats. A later wave implements it. Choices that belong to you are
-marked **D1** to **D10** and collected in [section 13](#13-open-decisions).
+marked **D1** to **D10** and collected in [section 13](#13-open-decisions), which also records the ones you've settled.
 
 "Must" marks a rule the implementation and its tests have to enforce. Numbers such as timeouts are starting values.
 
@@ -155,7 +155,8 @@ Each layer must hold without the others:
 1. **Operating system.** Each instance has its own Linux user, home (0700), systemd service, database, port, key and
    backup. There's no shared data folder. Neither user may have passwordless `sudo` or be able to read the other's home,
    because agents run as that user.
-2. **Network.** Two ports for two instances. Tailscale access rules let the Work PC reach only the Work instance (**D9**).
+2. **Network.** Two ports for two instances, each with its own guards. SkreetOs doesn't need Tailscale access rules for
+   this (**D9**).
 3. **Hub key.** The PC remembers its instance's public key and won't talk to any other
    ([8](#8-pairing-a-pc-to-one-profile)).
 4. **Token.** Each instance knows only its own devices. The other instance's token means nothing to it.
@@ -481,8 +482,8 @@ Wrong codes follow `RemoteAuth`: five tries, then a new link is needed.
   connection, 5 times in 5 minutes, the hub pauses that device and asks you to pair one of them again.
 
 The two instances share nothing, so neither can notice that a PC was also paired with the other. The guarantee comes from
-the PC's own profile and binding, plus the need for a link from each instance. A modified app could ignore the first two;
-the Tailscale rules in **D9** would still stop it.
+the PC's own profile and binding, plus the need for a link from each instance. A modified app could ignore the first two,
+but it would still need a pairing link made on the Steam Machine by the other profile's Linux user.
 
 ### 8.4 Removing a PC
 
@@ -650,7 +651,7 @@ Automated tests can't show these. Use a throwaway project and write down the res
 1. Two Linux users on the Steam Machine: neither can list or read the other's home or database, or use `sudo` without a
    password.
 2. Pair the Home PC, then try a Work link on it. Pair the Work PC, then try a Personal link on it.
-3. From the Work PC, the Personal ports can't be reached (**D9**).
+3. From the Work PC, try the Personal instance's address. Without a Personal pairing it gets nothing but a refusal.
 4. Watch a chat on the Home PC from the phone, over mobile data. Compare with the targets in 7.5.
 5. Answer an approval from the phone. Stop an agent from the phone.
 6. Put the PC to sleep while it's idle, send a message from the phone, wake the PC. The message runs once. Do it again with
@@ -662,19 +663,19 @@ Automated tests can't show these. Use a throwaway project and write down the res
 
 ## 13. Open decisions
 
-Each has a recommendation, and the document above assumes it.
+Settled ones show your answer. The others have a recommendation, and the document above assumes it.
 
 | # | Question | Recommendation |
 |---|---|---|
-| **D1** | You message a PC that's off. Should it run when the PC wakes? | Yes, for up to 24 hours, shown as waiting and cancellable. The other choice is to refuse at once: no surprises, but you have to remember to send it again |
-| **D2** | May Work chats and tasks be stored on your own Steam Machine at all? Your employer may have rules about this | Find out before pairing the Work PC. If not, build Personal first. Work can stay unpaired, with direct phone access if that's allowed |
+| **D1** | You message a PC that's off. Should it run when the PC wakes? | **Settled: yes.** It waits up to 24 hours, shown as waiting and cancellable |
+| **D2** | May Work chats and tasks be stored on your own Steam Machine at all? | **Settled: yes.** Your employer is fine with pairing the Work PC to the Steam Machine |
 | **D3** | Should a task be able to move from a PC to the Steam Machine, so it runs while the PC is off? | Not in the first version. Later: a *Continue on Steam Machine* button that makes a linked new task from a pushed branch |
 | **D4** | Which chats are copied, and for how long? | Chats in SkreetOs only, newest 500 messages, 30 days after last use, deleted from the hub when the PC is removed. Terminal and IDE chats would add a lot of history you never opened here |
 | **D5** | Should some settings follow you within a profile, such as appearance, "About me" facts and agent definitions? | Not in the first version. Later, one at a time, owned by the hub, with a warning if both sides changed |
 | **D6** | May the phone view a PC task's diff through the hub? It's code, and code moves through git only | No in the first version. It still works for the hub's own tasks, and directly to the PC. If yes later: passed through live, never stored |
 | **D7** | Are number blocks fine, so tasks made on the Steam Machine start at 5001? | Yes. The other choice is a different prefix, which changes how keys look and needs changes in prompt routing |
-| **D8** | The hub's own private key has to be in a file on the Steam Machine. Is that acceptable under "keys never appear in files"? | Yes: this design reads that rule as being about CLI sign-ins and your API keys. This key only proves which hub it is, and it stays in a 0600 file. If not, you'd have to unlock a keyring after each restart |
-| **D9** | Should Tailscale rules keep the Work PC away from everything except the Work instance, including your Home PC? | Yes. You'd set this up in Tailscale yourself. First check that Tailscale is allowed on the Work PC |
+| **D8** | Where does the hub keep its own private key? | **Settled: a file only that profile's Linux user can read (0600).** That's what keeps the hub working by itself after a restart; a keyring would need unlocking each time. The rule "keys never appear in files" covers CLI sign-ins and your API keys, and this key only proves which hub it is |
+| **D9** | Should Tailscale rules keep the Work PC away from everything except the Work instance? | **Settled: not required.** For ease, SkreetOs relies on its own protections (separate ports and sockets, pinned key, tokens, profile checks), which hold without extra Tailscale setup. You can still add such rules later as extra protection; nothing in SkreetOs depends on them |
 | **D10** | Should a PC ever be able to change profile? | No. Use a separate Windows account |
 
 Two technical points need a trial, not a decision: two host names on one Steam Machine ([5.1](#51-the-phone)), and a pinned
@@ -694,4 +695,4 @@ Each step works and can be tested by itself:
 5. **Commands,** approvals and attachments. Tests C1–C7, C9 and S7.
 6. **Hub records in Windows.** Then the whole plan again, and 12.5 on the real machines.
 
-P1 and the W tests run again at every later step. Pair the Work PC only after P1–P13 pass and **D2** is settled.
+P1 and the W tests run again at every later step. Pair the Work PC only after P1–P13 pass.

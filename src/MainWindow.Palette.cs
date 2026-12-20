@@ -107,6 +107,9 @@ namespace SkreetOs
                 Add(true, "Approve " + pane.PaneName + "'s request", "Approve this request", "approve allow permission yes", () => pane.AnswerOldestApproval(ApprovalChoice.AllowOnce));
                 Add(true, "Decline " + pane.PaneName + "'s request", "Reject this request", "deny refuse permission no", () => pane.AnswerOldestApproval(ApprovalChoice.Deny));
             }
+            var needing = PanesNeedingYou();   // MainWindow.StatusBar.cs
+            Add(true, "Next agent that needs you", (needing.Count == 0 ? "No chat pane needs you right now" : $"{Plural(needing.Count, "chat pane")} · {needing[0].Title}") + " (Ctrl+Shift+J)",
+                "jump go to next agent pane needs you attention waiting permission approval error review", JumpToNextAgent);
             // Terminals (MainWindow.Terminals.cs)
             Add(true, TerminalShown ? "Hide terminal" : "Show terminal", "The terminal drawer under the chat panes (Ctrl+`)", "toggle terminal shell console powershell cmd drawer", ToggleTerminal);
             Add(true, "New terminal", $"In {DefaultTerminalFolder()} (Ctrl+Shift+`)", "open terminal shell console powershell pwsh cmd tab", () => OpenTerminal());
@@ -130,7 +133,7 @@ namespace SkreetOs
                 () => { CloseDrawer(); ShowContextPage(null); });
             // Appearance (MainWindow.Appearance.cs)
             Add(Tabs.SelectedItem != AppearanceTab, "Appearance", "Light or dark, background, highlight and status colors",
-                "go to tab settings theme light dark mode colors colour highlight accent background glass density",
+                "go to tab settings theme light dark mode colors colour highlight accent background glass density terminal font line height cursor",
                 () => { CloseDrawer(); ShowAppearancePage(); });
             var factKey = ContextKeyFor(panes.Contains(paletteFocusPane) ? paletteFocusPane : null);
             Add(true, "Add a fact…", factKey == "user" ? "About me: added to every chat" : "For this pane's project: " + paletteFocusPane?.CurrentFolder,

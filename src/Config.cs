@@ -74,7 +74,23 @@ namespace SkreetOs
         public double Height { get; set; } = 280;            // its height in pixels
         public string Shell { get; set; }                    // command line new terminals start; null = Shells.Default()
         public double FontSize { get; set; } = 13;
+        public string FontFamily { get; set; }               // an installed fixed-width font; null = Cascadia Mono, else Consolas
+        public double LineHeight { get; set; } = 1.0;        // times the font's own line height, 1.0–2.0
+        public string Cursor { get; set; } = "Block";        // Block, Underline or Bar, until a program asks for its own shape
+        public bool CursorBlink { get; set; } = true;        // false = never blinks
         public List<string> Folders { get; set; } = new();   // the open terminals' folders, reopened next launch
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public double LineHeightValue => double.IsFinite(LineHeight) ? Math.Clamp(LineHeight, 1.0, 2.0) : 1.0;
+        [System.Text.Json.Serialization.JsonIgnore]
+        public CursorShape CursorValue => Enum.TryParse<CursorShape>(Cursor ?? "", true, out var c) && Enum.IsDefined(c) ? c : CursorShape.Block;
+
+        // The font, line height and cursor back to their defaults (Appearance → Reset to defaults).
+        public void ResetLook()
+        {
+            var d = new TerminalSettings();
+            FontFamily = d.FontFamily; LineHeight = d.LineHeight; Cursor = d.Cursor; CursorBlink = d.CursorBlink;
+        }
     }
 
     public class AlertSettings
@@ -140,10 +156,11 @@ namespace SkreetOs
     // Settings → Appearance (Themes.cs). Strings so config.json stays readable; Normalized() fixes anything invalid.
     public class AppearanceSettings
     {
-        public const string DefaultCustomBase = "#121214";
+        public const string DefaultCustomBase = "#121214", DefaultCustomHighlight = "#8B7CF6";
         public string Mode { get; set; } = "Dark";               // System, Light or Dark (AppearanceMode)
         public string Background { get; set; } = "neutral";      // a Themes.Backgrounds id
-        public string Highlight { get; set; } = "purple";        // a Themes.Highlights id
+        public string Highlight { get; set; } = "purple";        // a Themes.Highlights id, or "custom" (CustomHighlight)
+        public string CustomHighlight { get; set; } = DefaultCustomHighlight;   // the Custom highlight's colour
         public string AccentStyle { get; set; } = "Vibrant";     // status tone colours: Muted, Pastel, NoColor or Vibrant
         public double GlassOpacity { get; set; } = 0.55;         // Liquid Glass surface opacity, 0.2–1.0
         public bool ReduceTransparency { get; set; }             // Liquid Glass falls back to opaque Neutral
@@ -168,7 +185,8 @@ namespace SkreetOs
             n.Background = (Background ?? "").Trim().ToLowerInvariant();
             if (!System.Linq.Enumerable.Any(Themes.BackgroundList, b => b.Id == n.Background)) n.Background = "neutral";
             n.Highlight = (Highlight ?? "").Trim().ToLowerInvariant();
-            if (!System.Linq.Enumerable.Any(Themes.HighlightList, h => h.Id == n.Highlight)) n.Highlight = "purple";
+            if (n.Highlight != Themes.CustomHighlightId && !System.Linq.Enumerable.Any(Themes.HighlightList, h => h.Id == n.Highlight)) n.Highlight = "purple";
+            n.CustomHighlight = Themes.TryParse(CustomHighlight, out var hl) ? $"#{hl.R:X2}{hl.G:X2}{hl.B:X2}" : DefaultCustomHighlight;
             n.GlassOpacity = double.IsFinite(GlassOpacity) ? Math.Clamp(GlassOpacity, 0.2, 1.0) : 0.55;
             n.CornerScale = double.IsFinite(CornerScale) ? Math.Clamp(CornerScale, 0.5, 1.5) : 1.0;
             n.CustomBase = Themes.TryParse(CustomBase, out var c) ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : DefaultCustomBase;

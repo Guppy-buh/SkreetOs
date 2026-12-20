@@ -97,6 +97,8 @@ public sealed class Themes : INotifyPropertyChanged
         new HighlightColor("multicolor", "Multicolor", null),
     };
 
+    public const string CustomHighlightId = "custom";   // AppearanceSettings.CustomHighlight instead of one from the list
+
     // Built on first use, so the tables below are initialised first.
     static IReadOnlyList<BackgroundTheme> backgrounds;
     public static IReadOnlyList<BackgroundTheme> BackgroundList => backgrounds ??= BuildBackgrounds();
@@ -456,7 +458,9 @@ public sealed class Themes : INotifyPropertyChanged
         else p = dark ? bg.Dark : bg.Light;
 
         var hl = HighlightById(highlightId);
-        if (hl != null && hl.Hex != null)
+        // Your own colour is used as it is, unless it would all but vanish against the cards (black on dark, white on light).
+        if (highlightId == CustomHighlightId) p = WithAccent(p, EnsureContrast(s.CustomHighlight, SolidCard(p), 1.4, dark));
+        else if (hl != null && hl.Hex != null)
         {
             var accent = dark ? hl.Hex : hl.LightHex ?? hl.Hex;
             if (!string.Equals(accent, p.Accent, StringComparison.OrdinalIgnoreCase)) p = WithAccent(p, accent);

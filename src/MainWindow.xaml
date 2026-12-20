@@ -473,7 +473,11 @@
             <TabItem Header="Review" x:Name="ReviewTab">
                 <DockPanel Margin="4,0,4,0">
                     <StackPanel DockPanel.Dock="Top" Margin="2,0,0,10">
-                        <TextBlock Text="Review" FontSize="20" FontWeight="SemiBold"/>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Open plan" Padding="10,4" VerticalAlignment="Center" Click="ReviewOpenPlan_Click"
+                                    ToolTip="Show the plan file (such as PLAN.md) of the selected task's project, or of the chat pane you used last"/>
+                            <TextBlock Text="Review" FontSize="20" FontWeight="SemiBold"/>
+                        </DockPanel>
                         <TextBlock x:Name="ReviewScope" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                         <!-- cleanup: every worktree is archived before it's removed (WorktreeArchive.cs) -->
                         <WrapPanel Margin="0,6,0,0">
@@ -524,7 +528,7 @@
                             </DockPanel>
                         </Border>
                         <!-- the selected file's diff -->
-                        <Border Grid.Column="2" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                        <Border x:Name="ReviewDiffCard" Grid.Column="2" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1"
                                 CornerRadius="{DynamicResource RadiusCard}" Margin="5,0,0,0">
                             <DockPanel>
                                 <TextBlock x:Name="ReviewFileName" DockPanel.Dock="Top" Margin="12,10,12,8" FontFamily="Cascadia Mono, Consolas"
@@ -556,6 +560,23 @@
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
                                 </ListBox>
+                            </DockPanel>
+                        </Border>
+                        <!-- the project's plan file, in place of the diff while it's open (MainWindow.ReviewPlan.cs) -->
+                        <Border x:Name="ReviewPlanCard" Grid.Column="2" Visibility="Collapsed" Background="{StaticResource Card}"
+                                BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="{DynamicResource RadiusCard}" Margin="5,0,0,0">
+                            <DockPanel>
+                                <DockPanel DockPanel.Dock="Top" Margin="12,6,6,4">
+                                    <Button DockPanel.Dock="Right" Content="Close plan" Style="{StaticResource Quiet}" Padding="8,2" Click="ReviewClosePlan_Click"/>
+                                    <TextBlock x:Name="ReviewPlanName" FontFamily="Cascadia Mono, Consolas" FontSize="12" Foreground="{StaticResource Muted}"
+                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                                <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource Line}"/>
+                                <local:MarkdownView x:Name="ReviewPlanText" xmlns:local="clr-namespace:SkreetOs"
+                                                    IsReadOnly="True" IsDocumentEnabled="True" IsUndoEnabled="False"
+                                                    VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                                    BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text}"
+                                                    Padding="12,10" FontSize="14" FontFamily="Segoe UI" AutomationProperties.Name="Project plan"/>
                             </DockPanel>
                         </Border>
                     </Grid>
@@ -1926,8 +1947,13 @@
                             <StackPanel Orientation="Horizontal">
                                 <StackPanel x:Name="ApSwatches" Orientation="Horizontal" KeyboardNavigation.TabNavigation="Once"
                                             KeyboardNavigation.DirectionalNavigation="Cycle" AutomationProperties.Name="Highlight color"/>
+                                <TextBox x:Name="ApHighlightHex" Width="104" Margin="4,0,0,0" FontFamily="Cascadia Mono, Consolas" VerticalAlignment="Center" MaxLength="7"
+                                         KeyDown="ApHighlightHex_KeyDown" LostFocus="ApHighlightHex_LostFocus" TextChanged="ApHighlightHex_TextChanged"
+                                         ToolTip="Your own highlight color, such as #FF8800" AutomationProperties.Name="Custom highlight color, hex"/>
                                 <TextBlock x:Name="ApHighlightName" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource Muted}"/>
                             </StackPanel>
+                            <TextBlock x:Name="ApHighlightError" Foreground="{DynamicResource Danger}" FontSize="12" Margin="0,4,0,0" Visibility="Collapsed"
+                                       Text="Use a hex color like #FF8800."/>
 
                             <!-- Live preview of the highlight colour -->
                             <Border Margin="0,16,0,0" Padding="12,10" CornerRadius="12" HorizontalAlignment="Left"
@@ -1971,6 +1997,44 @@
                                 </UniformGrid>
                             </Border>
                             <WrapPanel x:Name="ApLegend" Margin="0,12,0,0"/>
+
+                            <!-- Terminal (MainWindow.Terminals.cs) -->
+                            <TextBlock Text="Terminal" Style="{StaticResource ApHeader}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="220"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Font" Style="{StaticResource ApLabel}" VerticalAlignment="Center" Margin="0,0,16,16"/>
+                                <ComboBox x:Name="ApTermFont" Grid.Column="1" Width="260" HorizontalAlignment="Left" Margin="0,0,0,16"
+                                          SelectionChanged="ApTermFont_Changed" AutomationProperties.Name="Terminal font"
+                                          ToolTip="Installed fixed-width fonts. Ctrl+wheel in a terminal changes the size."/>
+                                <TextBlock Grid.Row="1" Text="Line height" Style="{StaticResource ApLabel}" VerticalAlignment="Center" Margin="0,0,16,16"/>
+                                <ComboBox x:Name="ApTermLine" Grid.Row="1" Grid.Column="1" Width="260" HorizontalAlignment="Left" Margin="0,0,0,16"
+                                          SelectionChanged="ApTermLine_Changed" AutomationProperties.Name="Terminal line height"/>
+                                <TextBlock Grid.Row="2" Text="Cursor" Style="{StaticResource ApLabel}" VerticalAlignment="Center" Margin="0,0,16,16"/>
+                                <Border Grid.Row="2" Grid.Column="1" Style="{StaticResource ApTrack}" Width="260" Margin="0,0,0,16"
+                                        ToolTip="Programs such as vim can still pick their own shape while they run.">
+                                    <UniformGrid Rows="1" KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Cycle"
+                                                 AutomationProperties.Name="Terminal cursor">
+                                        <RadioButton x:Name="ApTermBlock" Style="{StaticResource ApSegment}" GroupName="ApTermCursor" Tag="Block"
+                                                     Checked="ApTermCursor_Checked" Content="Block" AutomationProperties.Name="Block"/>
+                                        <RadioButton x:Name="ApTermUnderline" Style="{StaticResource ApSegment}" GroupName="ApTermCursor" Tag="Underline"
+                                                     Checked="ApTermCursor_Checked" Content="Underline" AutomationProperties.Name="Underline"/>
+                                        <RadioButton x:Name="ApTermBar" Style="{StaticResource ApSegment}" GroupName="ApTermCursor" Tag="Bar"
+                                                     Checked="ApTermCursor_Checked" Content="Bar" AutomationProperties.Name="Bar"/>
+                                    </UniformGrid>
+                                </Border>
+                                <TextBlock Grid.Row="3" Text="Blinking cursor" Style="{StaticResource ApLabel}" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="ApTermBlink" Grid.Row="3" Grid.Column="1" Style="{StaticResource ApSwitch}" HorizontalAlignment="Left"
+                                          Click="ApTermBlink_Click" AutomationProperties.Name="Blinking cursor"/>
+                            </Grid>
 
                             <!-- More options, always shown -->
                             <TextBlock Text="Options" Style="{StaticResource ApHeader}"/>

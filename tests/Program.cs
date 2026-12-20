@@ -301,6 +301,7 @@ Console.WriteLine("Task queue checks passed.");
 
 TurnProbeTests.Run(temp.Path); Console.WriteLine("Turn probe checks passed.");
 ThemeTests.Run(); Console.WriteLine("Theme checks passed.");
+UiExtrasTests.Run(temp.Path); Console.WriteLine("Interface extras checks passed.");
 VoiceTests.Run(); Console.WriteLine("Voice checks passed.");
 ConPtyTests.Run(temp.Path); Console.WriteLine("ConPTY checks passed.");
 TerminalTests.Run(); Console.WriteLine("Terminal emulator checks passed.");

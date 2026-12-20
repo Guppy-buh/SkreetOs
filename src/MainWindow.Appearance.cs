@@ -125,13 +125,18 @@ namespace SkreetOs
         void ApReduceTransparency_Click(object sender, RoutedEventArgs e) =>
             ApplyAppearance(s => s.ReduceTransparency = ApReduceTransparency.IsChecked == true);
 
-        void ApReset_Click(object sender, RoutedEventArgs e) => ApplyAppearance(s =>
+        void ApReset_Click(object sender, RoutedEventArgs e)
         {
-            var d = new AppearanceSettings();
-            s.Mode = d.Mode; s.Background = d.Background; s.Highlight = d.Highlight; s.AccentStyle = d.AccentStyle;
-            s.GlassOpacity = d.GlassOpacity; s.ReduceTransparency = d.ReduceTransparency; s.CustomBase = d.CustomBase;
-            s.CornerScale = d.CornerScale; s.Density = d.Density;
-        });
+            TermCfg.ResetLook();
+            ApplyTerminalLook();
+            ApplyAppearance(s =>
+            {
+                var d = new AppearanceSettings();
+                s.Mode = d.Mode; s.Background = d.Background; s.Highlight = d.Highlight; s.AccentStyle = d.AccentStyle;
+                s.GlassOpacity = d.GlassOpacity; s.ReduceTransparency = d.ReduceTransparency; s.CustomBase = d.CustomBase;
+                s.CornerScale = d.CornerScale; s.Density = d.Density; s.CustomHighlight = d.CustomHighlight;
+            });
+        }
 
         // Custom background colour: applied on Enter, on leaving the box, or from a quick swatch. Picking a colour
         // also selects the Custom background, since that's the only place it shows.
@@ -170,6 +175,46 @@ namespace SkreetOs
             bool same = string.Equals(cur.CustomBase, text, StringComparison.OrdinalIgnoreCase);
             if (same && (!selectCustom || cur.Background == "custom")) return;
             ApplyAppearance(s => { s.CustomBase = text; s.Background = "custom"; });
+        }
+
+        // Custom highlight colour: applied on Enter or on leaving the box, which also selects the Custom swatch.
+        void ApHighlightHex_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (appearanceSyncing) return;
+            bool ok = ParseHex(ApHighlightHex.Text) != null;
+            ApHighlightError.Visibility = ok || ApHighlightHex.Text.Trim().Length < 7 ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        void ApHighlightHex_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Enter) return;
+            CommitHighlightHex(selectCustom: true);
+            e.Handled = true;
+        }
+
+        void ApHighlightHex_LostFocus(object sender, RoutedEventArgs e) => CommitHighlightHex();
+
+        // selectCustom: as in CommitCustomHex, Enter selects Custom even when the colour is unchanged.
+        void CommitHighlightHex(bool selectCustom = false)
+        {
+            if (appearanceSyncing) return;
+            var hex = ParseHex(ApHighlightHex.Text);
+            if (hex == null)
+            {
+                if (ApHighlightHex.Text.Trim().Length > 0) ApHighlightError.Visibility = Visibility.Visible;
+                return;
+            }
+            ApHighlightError.Visibility = Visibility.Collapsed;
+            var cur = Themes.Current.Settings;
+            if (cur.CustomHighlight == hex && (!selectCustom || cur.Highlight == Themes.CustomHighlightId)) return;
+            ApplyAppearance(s => { s.CustomHighlight = hex; s.Highlight = Themes.CustomHighlightId; });
+        }
+
+        // "#RRGGBB" in upper case from what was typed (the # is optional), or null when it isn't a six-digit hex colour.
+        internal static string ParseHex(string text)
+        {
+            text = NormalizeHex(text);
+            return HexColor.IsMatch(text) ? text.ToUpperInvariant() : null;
         }
 
         static string NormalizeHex(string text)
@@ -253,7 +298,7 @@ namespace SkreetOs
 
 
                 // Redraw the previews only when something they show changed (not for corners, density or a save).
-                var key = string.Join("|", t.IsDark, s.Background, s.Highlight, s.AccentStyle, s.CustomBase, s.GlassOpacity, s.ReduceTransparency);
+                var key = string.Join("|", t.IsDark, s.Background, s.Highlight, s.AccentStyle, s.CustomBase, s.CustomHighlight, s.GlassOpacity, s.ReduceTransparency);
                 bool redraw = key != previewKey;
                 previewKey = key;
                 BuildThemeCards(t, s, redraw);
@@ -278,6 +323,10 @@ namespace SkreetOs
 
                 ApCornerSlider.Value = Math.Clamp(s.CornerScale, ApCornerSlider.Minimum, ApCornerSlider.Maximum);
                 ApCornerValue.Text = Math.Round(ApCornerSlider.Value * 100) + "%";
+
+                if (!ApHighlightHex.IsKeyboardFocused) ApHighlightHex.Text = s.CustomHighlight;
+                ApHighlightError.Visibility = Visibility.Collapsed;
+                SyncTerminalLook();   // MainWindow.Terminals.cs
             }
             finally { appearanceSyncing = false; }
         }
@@ -441,12 +490,13 @@ namespace SkreetOs
 
         void BuildHighlightSwatches(Themes t, AppearanceSettings s)
         {
-            var ids = t.Highlights.Select(h => h.Id).ToList();
+            var all = t.Highlights.Append(new HighlightColor(Themes.CustomHighlightId, "Custom", s.CustomHighlight)).ToList();
+            var ids = all.Select(h => h.Id).ToList();
             if (!ids.SequenceEqual(highlightSwatches.Keys))
             {
                 highlightSwatches.Clear();
                 ApSwatches.Children.Clear();
-                foreach (var h in t.Highlights)
+                foreach (var h in all)
                 {
                     var hl = h;
                     var sw = new RadioButton
@@ -464,13 +514,13 @@ namespace SkreetOs
                     ApSwatches.Children.Add(sw);
                 }
             }
-            foreach (var h in t.Highlights)
+            foreach (var h in all)
             {
                 var sw = highlightSwatches[h.Id];
                 sw.Background = h.Hex == null ? RainbowBrush() : BrushFrom(t.IsDark ? h.Hex : h.LightHex ?? h.Hex);
                 sw.IsChecked = h.Id == s.Highlight;
             }
-            ApHighlightName.Text = t.Highlights.FirstOrDefault(h => h.Id == s.Highlight)?.Name ?? "";
+            ApHighlightName.Text = all.FirstOrDefault(h => h.Id == s.Highlight)?.Name ?? "";
         }
 
         // WPF has no conic gradient, so the wheel is drawn pixel by pixel: hue around the circle, softening toward a

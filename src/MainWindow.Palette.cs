@@ -138,6 +138,8 @@ namespace SkreetOs
             Add(Tabs.SelectedItem != AppearanceTab, "Appearance", "Light or dark, background, highlight and status colors",
                 "go to tab settings theme light dark mode colors colour highlight accent background glass density terminal font line height cursor",
                 () => { CloseDrawer(); ShowAppearancePage(); });
+            Add(true, App.Config.Cat.Enabled ? "Hide the cat" : "Show the cat", "Its colors are under Settings → Appearance", "pixel cat pet kitty companion toggle",
+                () => ChangeCat(c => c.Enabled = !c.Enabled));
             var factKey = ContextKeyFor(panes.Contains(paletteFocusPane) ? paletteFocusPane : null);
             Add(true, "Add a fact…", factKey == "user" ? "About me: added to every chat" : "For this pane's project: " + paletteFocusPane?.CurrentFolder,
                 "context fact remember memory note preference rule save", () => { CloseDrawer(); ShowContextPage(factKey); });

@@ -97,6 +97,13 @@ It offers **Allow once**, **Allow for this chat**, **Deny** and **Deny and stop*
 - **Review changes** on a task with its own worktree shows its changed files, their +/− counts and a coloured diff. It's read-only: merging and discarding stay on the PC.
 - Off by default and reachable only over your own [Tailscale](https://tailscale.com) network. See [iPhone access](#iphone-access) for the setup.
 
+### The cat
+- A small pixel cat wanders around the window. It mostly sits, grooms and naps, and sometimes walks along the chat bar, visits a chart, a status pill or a button, or chases the mouse. It can walk off one edge and come back later, and it turns up on whichever page you open.
+- It never presses, moves or changes anything. When it swipes at a button, what wobbles or falls is a drawn copy.
+- Click the cat to pet it. That click doesn't reach whatever is under the cat, and if that was a control the cat then moves off it. It also moves if the mouse rests on it.
+- **Settings → Appearance → Cat:** turn it off, pick a ready-made coat or your own pattern and hex colors, and choose how active it is (calm, normal or playful). Ctrl+K has **Hide the cat** too.
+- It stops while the window is minimized or in the tray. If **Animation effects** are off in Windows, it just sits.
+
 ### Everything else
 - **Settings → Connections → Sign-in status** shows whether Claude Code and Codex are signed in, using their own status commands (`claude auth status`, `codex login status`). Gemini CLI has no such command, so it shows **Unknown** when installed. SkreetOs reads only the yes or no, never your account details or keys.
 - System tray app that can start when you sign in (turn this off under **Settings → Connections**).
@@ -159,6 +166,7 @@ On first launch, SkreetOs finds agent sessions in the default folders (see [Wher
 | `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1` (or `Build SkreetOs.cmd`) | Full build into the app. |
 | `dotnet build SkreetOs.slnx` | Plain solution build (Visual Studio / Rider work too). |
 | `dotnet run --project tests` | Runs the console test suite. |
+| `dotnet run --project tests -- --cat --live <folder>` | Checks the cat in a real window off-screen and saves pictures in the folder. |
 
 **Updating while SkreetOs is running:** with SkreetOs closed, `build.ps1` publishes straight into `App\`. While it's running, the build is staged in `App\.update\` and **Restart to apply changes** appears in the bottom-left corner. Nothing restarts until you click it. Then SkreetOs copies the new build in after it closes and starts again (log: `%TEMP%\skreetos-update.log`). **Restart SkreetOs** in the tray, or `App\SkreetOs.exe --restart`, does the same thing.
 
@@ -178,6 +186,7 @@ SkreetOs/
 │  ├─ Store*.cs         SQLite storage (runs, hook events, projects, tasks)
 │  ├─ HookGuard.cs      Verifies and installs the hook executable
 │  ├─ StatusPipe.cs     Named-pipe server that receives hook events
+│  ├─ Cat/              The pixel cat: CatSprite (art and colors), CatBrain (what it does), CatLayer (the overlay)
 │  ├─ Remote/           iPhone access: the web server, pairing, network rules and task diffs
 │  ├─ Web/              The phone web app (plain HTML, CSS and JavaScript, built into the exe)
 │  └─ Terminal/         ConPTY, VT parser and terminal view

@@ -340,6 +340,7 @@ namespace SkreetOs
                     slot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(shown, GridUnitType.Star) });
                     var bar = new Border { Background = accent, CornerRadius = new CornerRadius(3, 3, 0, 0), MaxWidth = 26, Margin = new Thickness(3, 0, 3, 0) };
                     Grid.SetRow(bar, slot.RowDefinitions.Count - 1);
+                    CatSpots.SetKind(bar, CatSpotKind.Chart);   // the cat may sit on it (Cat\CatLayer.cs)
                     slot.Children.Add(bar);
                     slot.MouseEnter += (_, _) => bar.Background = accentHover;
                     slot.MouseLeave += (_, _) => bar.Background = accent;

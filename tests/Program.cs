@@ -7,6 +7,15 @@ if (args.Contains("--themes"))
     return;
 }
 
+if (args.Contains("--cat"))
+{
+    CatTests.Run();
+    Console.WriteLine("Cat checks passed.");
+    // --live <folder>: the real window, off-screen, with pictures saved in the folder (CatLive.cs)
+    if (Array.IndexOf(args, "--live") is int at && at >= 0 && at + 1 < args.Length) CatLive.Run(args[at + 1]);
+    return;
+}
+
 if (args.Contains("--agent-limit"))
 {
     AgentLimitTests.Run();
@@ -312,6 +321,7 @@ TurnProbeTests.Run(temp.Path); Console.WriteLine("Turn probe checks passed.");
 ThemeTests.Run(); Console.WriteLine("Theme checks passed.");
 UiExtrasTests.Run(temp.Path); Console.WriteLine("Interface extras checks passed.");
 VoiceTests.Run(); Console.WriteLine("Voice checks passed.");
+CatTests.Run(); Console.WriteLine("Cat checks passed.");
 ConPtyTests.Run(temp.Path); Console.WriteLine("ConPTY checks passed.");
 TerminalTests.Run(); Console.WriteLine("Terminal emulator checks passed.");
 TerminalViewTests.Run(); Console.WriteLine("Terminal view checks passed.");

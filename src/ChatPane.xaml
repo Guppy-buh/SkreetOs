@@ -2,6 +2,7 @@
              SizeChanged="PaneSizeChanged"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:SkreetOs"
              Foreground="{StaticResource Text}">
     <UserControl.Resources>
         <!-- Small borderless icon button used in the header and the input toolbar. -->
@@ -49,7 +50,7 @@
                                 ToolTip="Close this pane" AutomationProperties.Name="Close pane"/>
                     </StackPanel>
                     <!-- status pill: soft tone fill, tone-coloured text, e.g. "Working · 12s" -->
-                    <Border x:Name="Pill" CornerRadius="{StaticResource RadiusPill}" Padding="8,2,8,3" Margin="0,0,8,0" VerticalAlignment="Center"
+                    <Border x:Name="Pill" local:CatSpots.Kind="Character" CornerRadius="{StaticResource RadiusPill}" Padding="8,2,8,3" Margin="0,0,8,0" VerticalAlignment="Center"
                             Background="{StaticResource ToneIdleSoft}">
                         <TextBlock x:Name="PillLabel" Text="Idle" FontSize="11" Foreground="{StaticResource ToneIdle}"/>
                     </Border>
@@ -87,7 +88,7 @@
             </Border>
 
             <!-- input card -->
-            <Border DockPanel.Dock="Bottom" Margin="4,2,4,4" Padding="4,2,4,2" CornerRadius="8"
+            <Border DockPanel.Dock="Bottom" local:CatSpots.Kind="ChatBar" Margin="4,2,4,4" Padding="4,2,4,2" CornerRadius="8"
                     Background="{StaticResource Bubble}" BorderBrush="{StaticResource Line}" BorderThickness="1">
                 <DockPanel>
                     <!-- attached files and extra folders -->
@@ -128,7 +129,7 @@
                         <Button x:Name="InterruptBtn" DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE8EB;" Click="Interrupt_Click"
                                 Visibility="Collapsed" AutomationProperties.Name="Interrupt"
                                 ToolTip="Interrupt: stop this turn and send the draft before queued prompts (Ctrl+Enter). Work already done is retained."/>
-                        <Button x:Name="SendBtn" DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE724;" Click="Send_Click"
+                        <Button x:Name="SendBtn" local:CatSpots.Kind="Button" DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE724;" Click="Send_Click"
                                 Foreground="{StaticResource Accent}" ToolTip="Send (Enter)" AutomationProperties.Name="Send"/>
                         <Button x:Name="ModelBtn" DockPanel.Dock="Right" Style="{StaticResource Picker}" Click="Model_Click"
                                 ToolTip="Framework, model and effort" AutomationProperties.Name="Model">

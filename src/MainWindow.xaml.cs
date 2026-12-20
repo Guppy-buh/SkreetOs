@@ -52,6 +52,7 @@ namespace SkreetOs
             InitOrchestrator();   // MainWindow.Orchestrator.cs: approvals, the orchestrator, NEEDS YOU
             InitPalette();
             InitAutomations();
+            InitCat();   // MainWindow.Cat.cs
             RenderAutomations();
             // The tab shown when SkreetOs opens. To start on Overview instead, use OverviewTab here
             // (and move its block above the Chat block in MainWindow.xaml to put it first in the tab row).

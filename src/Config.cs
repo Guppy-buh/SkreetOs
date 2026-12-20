@@ -196,6 +196,40 @@ namespace SkreetOs
         }
     }
 
+    // The pixel cat (Cat\, Settings → Appearance → Cat). Strings like AppearanceSettings; Normalized() fixes anything invalid.
+    public class CatSettings
+    {
+        public static readonly string[] Patterns = { "solid", "tabby", "tuxedo", "calico", "socks", "points" };
+        public static readonly string[] Activities = { "calm", "normal", "playful" };
+        public bool Enabled { get; set; } = true;
+        public string Activity { get; set; } = "normal";
+        public string Pattern { get; set; } = "tabby";
+        public string Base { get; set; } = "#F2A65A";
+        public string Markings { get; set; } = "#C9702B";
+        public string Eyes { get; set; } = "#7BD88F";
+        public string Nose { get; set; } = "#F29CA3";   // nose and inner ears
+
+        public CatSettings Clone() => (CatSettings)MemberwiseClone();
+
+        public CatSettings Normalized()
+        {
+            static string Pick(string[] known, string value, string fallback)
+            {
+                value = (value ?? "").Trim().ToLowerInvariant();
+                return Array.IndexOf(known, value) >= 0 ? value : fallback;
+            }
+            var n = Clone();
+            var d = new CatSettings();
+            n.Activity = Pick(Activities, Activity, d.Activity);
+            n.Pattern = Pick(Patterns, Pattern, d.Pattern);
+            n.Base = MainWindow.ParseHex(Base) ?? d.Base;
+            n.Markings = MainWindow.ParseHex(Markings) ?? d.Markings;
+            n.Eyes = MainWindow.ParseHex(Eyes) ?? d.Eyes;
+            n.Nose = MainWindow.ParseHex(Nose) ?? d.Nose;
+            return n;
+        }
+    }
+
     public class AppConfig
     {
         public string Theme { get; set; } = "SkreetOs";
@@ -236,9 +270,10 @@ namespace SkreetOs
         public RemoteSettings Remote { get; set; } = new RemoteSettings();
         // Appearance (Themes.cs): mode, background, highlight, glass, corners, density. Null in older files: Load fills it.
         public AppearanceSettings Appearance { get; set; }
+        public CatSettings Cat { get; set; } = new CatSettings();   // the pixel cat (Cat\CatLayer.cs)
 
         public static readonly string Dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".skreetos");
-        public static readonly string FilePath = System.IO.Path.Combine(Dir, "config.json");
+        public static string FilePath { get; internal set; } = System.IO.Path.Combine(Dir, "config.json");   // tests use their own
         static readonly JsonSerializerOptions Opts = new JsonSerializerOptions { WriteIndented = true };
 
         public SourceConfig For(string id)
@@ -282,6 +317,7 @@ namespace SkreetOs
             c.Appearance ??= new AppearanceSettings { Density = c.CompactRows ? "Compact" : "Comfortable" };
             c.MaxAgents = AgentLimit.Normalize(c.MaxAgents);
             c.Voice ??= new VoiceSettings();
+            c.Cat = (c.Cat ?? new CatSettings()).Normalized();
             c.Helpers ??= new HelperSettings();
             c.Helpers.Normalize();
             c.Worktrees ??= new WorktreeSettings();

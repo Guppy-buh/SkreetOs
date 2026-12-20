@@ -3,7 +3,13 @@ obj/
 .vs/
 *.user
 # the built app and a staged update (build.ps1 recreates them)
-App/
+/App/
 
 # local Claude Code settings
 .claude/settings.local.json
+
+# the Linux build (run-linux.sh) and the flash drive folder (scripts/make-portable)
+linux/dist/
+linux/dist.new/
+linux/dist.old/
+dist-portable/

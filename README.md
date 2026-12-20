@@ -14,6 +14,7 @@ Built with WPF on .NET 10.
 - [Requirements](#requirements)
 - [Getting started](#getting-started)
 - [iPhone access](#iphone-access)
+- [Linux and Steam Machine](#linux-and-steam-machine)
 - [Building](#building)
 - [Project layout](#project-layout)
 - [How it works](#how-it-works)
@@ -161,6 +162,10 @@ On first launch, SkreetOs finds agent sessions in the default folders (see [Wher
 
 ---
 
+## Linux and Steam Machine
+
+SkreetOs also runs on Linux, in your browser instead of a window of its own: tasks, agents, live approvals, worktrees and the orchestrator. `scripts\make-portable.ps1` makes a folder with the editable source to copy to a flash drive. [docs/LINUX.md](docs/LINUX.md) has the steps and what's missing there.
+
 ## Building
 
 | Command | What it does |
@@ -195,6 +200,9 @@ SkreetOs/
 │  └─ Terminal/         ConPTY, VT parser and terminal view
 ├─ hook/                SkreetOs.Hook.exe, the Claude Code hook that reports pane status
 ├─ tests/               Discovery.csproj, the console test runner
+├─ linux/               SkreetOs for Linux: app, hook and tests (docs/LINUX.md)
+├─ scripts/             make-portable: the folder for a flash drive
+├─ setup-linux.sh       Sets SkreetOs up on Linux; run-linux.sh builds and starts it there
 ├─ get-voices.ps1       Downloads the voices once (run by build.ps1)
 ├─ build.ps1            Build / stage-update script
 ├─ Build SkreetOs.cmd   Shortcut for build.ps1

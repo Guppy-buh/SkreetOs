@@ -1,0 +1,81 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SkreetOs for Linux (docs/LINUX.md). WPF only exists on Windows, so this is the same engine (the files below, shared
+       with src/SkreetOs.csproj) behind the web interface in src/Web, opened in a browser window on this computer.
+       It targets plain net10.0, so it also builds and runs on Windows, which is how its tests run there. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>skreetos</AssemblyName>
+    <RootNamespace>SkreetOs</RootNamespace>
+    <Product>SkreetOs</Product>
+    <Version>1.0.0</Version>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);SKREETOS_WEB</DefineConstants>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Named here so every build writes the same packages.lock.json, whichever system it runs on. -->
+    <RuntimeIdentifiers>linux-x64</RuntimeIdentifiers>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <!-- run-linux.sh passes the hook's SHA-256: SkreetOs only runs a hook copy with this hash (src/HookGuard.cs). -->
+  <ItemGroup Condition="'$(HookSha256)' != ''">
+    <AssemblyMetadata Include="HookSha256" Value="$(HookSha256)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- SQLite itself, so it doesn't matter which version the system has (Runtime.cs). Windows uses its own. -->
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
+    <InternalsVisibleTo Include="SkreetOs.Linux.Tests" />
+    <EmbeddedResource Include="../../src/Web/**" LogicalName="web/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- The engine. Files with a few WPF lines leave them out here (#if !SKREETOS_WEB). -->
+  <ItemGroup>
+    <Compile Include="../../src/Remote/*.cs" LinkBase="Engine/Remote" />
+    <Compile Include="../../src/AgentLimit.cs" LinkBase="Engine" />
+    <Compile Include="../../src/AgentProfiles.cs" LinkBase="Engine" />
+    <Compile Include="../../src/ApprovalReview.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Approvals.cs" LinkBase="Engine" />
+    <Compile Include="../../src/AttentionTypes.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Chat.cs" LinkBase="Engine" />
+    <Compile Include="../../src/CliLauncher.cs" LinkBase="Engine" />
+    <Compile Include="../../src/CodexPlugins.cs" LinkBase="Engine" />
+    <Compile Include="../../src/CodexServer.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Config.cs" LinkBase="Engine" />
+    <Compile Include="../../src/ContextCapture.cs" LinkBase="Engine" />
+    <Compile Include="../../src/ContextChecks.cs" LinkBase="Engine" />
+    <Compile Include="../../src/ContextStore.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Domain.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Git.cs" LinkBase="Engine" />
+    <Compile Include="../../src/HelperModels.cs" LinkBase="Engine" />
+    <Compile Include="../../src/HookGuard.cs" LinkBase="Engine" />
+    <Compile Include="../../src/InstalledPlugins.cs" LinkBase="Engine" />
+    <Compile Include="../../src/ModelPlugins.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Models.cs" LinkBase="Engine" />
+    <Compile Include="../../src/NewTaskDrafts.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Orchestrator.cs" LinkBase="Engine" />
+    <Compile Include="../../src/PlanFile.cs" LinkBase="Engine" />
+    <Compile Include="../../src/PlanUsage.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Platform.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Providers.cs" LinkBase="Engine" />
+    <Compile Include="../../src/SecretWarning.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Sources.cs" LinkBase="Engine" />
+    <Compile Include="../../src/StatusPipe.cs" LinkBase="Engine" />
+    <Compile Include="../../src/StatusTone.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Store.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Store.Attention.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Store.Tasks.cs" LinkBase="Engine" />
+    <Compile Include="../../src/TaskLaunchQueue.cs" LinkBase="Engine" />
+    <Compile Include="../../src/TaskRules.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Terminal/TerminalTypes.cs" LinkBase="Engine" />
+    <Compile Include="../../src/ToolInfo.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Util.cs" LinkBase="Engine" />
+    <Compile Include="../../src/WorktreeArchive.cs" LinkBase="Engine" />
+    <Compile Include="../../src/WorktreeRestore.cs" LinkBase="Engine" />
+  </ItemGroup>
+
+</Project>

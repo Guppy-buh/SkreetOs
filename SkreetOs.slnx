@@ -2,4 +2,7 @@
   <Project Path="src/SkreetOs.csproj" />
   <Project Path="hook/SkreetOs.Hook.csproj" />
   <Project Path="tests/Discovery.csproj" />
+  <Project Path="linux/app/SkreetOs.Linux.csproj" />
+  <Project Path="linux/hook/SkreetOs.Hook.Linux.csproj" />
+  <Project Path="linux/tests/SkreetOs.Linux.Tests.csproj" />
 </Solution>

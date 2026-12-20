@@ -7,6 +7,9 @@ Native Windows app (WPF, .NET 10) for watching and driving AI agent chats. See R
 - `src/` – the app (`SkreetOs.csproj`)
 - `hook/` – `SkreetOs.Hook.exe`, the Claude Code hook that reports pane status to the app over a named pipe
 - `tests/` – `Discovery.csproj`, a console test runner (`dotnet run --project tests`)
+- `linux/` – SkreetOs for Linux (docs/LINUX.md): the engine files from `src/` behind the web interface, its hook and its tests
+  (`dotnet run --project linux/tests`). An engine file it needs must be listed in `linux/app/SkreetOs.Linux.csproj` and stay free of WPF.
+- `scripts/` – `make-portable.ps1` / `.sh` make the flash drive folder `dist-portable/SkreetOs`
 - `App/` – the installed, self-contained app that is actually running. Build output only; never edit by hand.
 - `SkreetOs.slnx` – open this in Visual Studio / Rider, or `dotnet build SkreetOs.slnx`
 

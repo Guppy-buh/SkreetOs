@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Checks for SkreetOs for Linux: `dotnet run` with this project (or `bash run-linux.sh`, option test). Runs on Windows
+       too; the checks that need Linux itself (file modes, links, nvm folders) say there that they were skipped. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SkreetOs.Linux.Tests</AssemblyName>
+    <RootNamespace>SkreetOs</RootNamespace>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../app/SkreetOs.Linux.csproj" />
+    <!-- The real hook, copied beside the tests so they can run it. -->
+    <ProjectReference Include="../hook/SkreetOs.Hook.Linux.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <Target Name="CopyHook" AfterTargets="Build">
+    <Copy SourceFiles="../hook/bin/$(Configuration)/$(TargetFramework)/SkreetOs.Hook.dll;../hook/bin/$(Configuration)/$(TargetFramework)/SkreetOs.Hook.runtimeconfig.json"
+          DestinationFolder="$(TargetDir)" />
+  </Target>
+
+</Project>

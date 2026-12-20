@@ -1,0 +1,2 @@
+# Shell scripts run on Linux, where a CRLF line ending breaks them (even when this repo is checked out on Windows).
+*.sh text eol=lf

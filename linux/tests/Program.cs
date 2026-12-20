@@ -1,0 +1,403 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using SkreetOs;
+
+// Everything goes in a throwaway folder, set before anything else in SkreetOs is used. No real agent CLI is started.
+var temp = Path.Combine(Path.GetTempPath(), "skreetos-linux-tests-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(temp);
+Platform.UseFolder(Path.Combine(temp, "data"));
+int skipped = 0;
+
+try
+{
+    Paths();
+    Group("Path");
+    if (OperatingSystem.IsWindows()) Skip("CLI lookup, nvm and npm links"); else { Clis(); Group("CLI lookup"); }
+    if (OperatingSystem.IsWindows()) Skip("Hook copy: file modes and links"); else { Hooks(); Group("Hook copy"); }
+    Database();
+    Group("Database");
+    Loop();
+    Group("Main loop");
+    await Copies();
+    Group("Running copy");
+    await Agents();
+    Group("Agent");
+    await Permission();
+    Group("Live approval");
+    await Web();
+    Group("Web app");
+    Console.WriteLine(skipped == 0 ? "All passed." : $"All passed; {skipped} group(s) need Linux and were skipped.");
+    return 0;
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine("FAILED: " + ex);
+    return 1;
+}
+finally
+{
+    SkreetStore.Shared?.Dispose();
+    HookGuard.Release();
+    try
+    {
+        foreach (var f in Directory.EnumerateFiles(temp, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);   // git's are read-only
+        Directory.Delete(temp, true);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+}
+
+static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
+static void Group(string name) => Console.WriteLine(name + " checks passed.");
+void Skip(string name) { skipped++; Console.WriteLine("SKIPPED (needs Linux): " + name); }
+
+static async Task Until(Func<bool> done, string what)
+{
+    for (var sw = Stopwatch.StartNew(); !done(); await Task.Delay(20))
+        if (sw.Elapsed > TimeSpan.FromSeconds(20)) throw new Exception("Timed out: " + what);
+}
+
+string Folder(string name) => Directory.CreateDirectory(Path.Combine(temp, name)).FullName;
+
+void Paths()
+{
+    bool windows = OperatingSystem.IsWindows();
+    Check(AppConfig.FilePath == Path.Combine(temp, "data", "config.json") && SkreetStore.DefaultPath == Path.Combine(temp, "data", "skreetos.db"), "--data holds the settings and the database");
+    Check(Platform.Native("a/b") == (windows ? @"a\b" : "a/b") && Platform.Native(null) == null, "Native path");
+    Check(Platform.TrimEnd("/home/me/") == "/home/me" && Platform.TrimEnd("/") == "/" && Platform.TrimEnd("") == "", "Trailing separators; the root stays");
+    Check(Path.IsPathFullyQualified(Platform.Home) && Path.IsPathFullyQualified(Platform.LocalData), "Special folders are never empty");
+    var root = Folder("paths");
+    Check(Git.IsSameOrUnder(Path.Combine(root, "wt", "A-1", "x"), Path.Combine(root, "wt", "A-1")), "Inside");
+    Check(!Git.IsSameOrUnder(Path.Combine(root, "wt", "A-10"), Path.Combine(root, "wt", "A-1")), "A-10 isn't inside A-1");
+    Check(Git.IsSameOrUnder(Path.Combine(root, "APP", "x"), Path.Combine(root, "app")) == windows, "Case matters on Linux only");
+    Check((ContextStore.ProjectPath(Path.Combine(root, "App")).Split('-')[^1] == ContextStore.ProjectPath(Path.Combine(root, "app")).Split('-')[^1]) == windows, "Saved facts: App and app are two folders on Linux");
+    if (windows) return;
+    Check(Platform.Native(@"a\b") == @"a\b" && Platform.TrimEnd(@"a\") == @"a\", @"\ is an ordinary character");
+    Check(Path.IsPathRooted(StatusPipe.PipeName), "The hook's socket has a full path");
+    foreach (var command in new[] { "cp x ~/.local/share/skreetos/hook/0123456789ABCDEF/SkreetOs.Hook", "rm -r $XDG_DATA_HOME/skreetos/hook", "mv evil linux/dist/SkreetOs.Hook" })
+        Check(Approvals.Classify("Bash", command, root, out _) == ApprovalRisk.High, "Touches the permission hook: " + command);
+    Check(Approvals.Classify("Edit", Path.Combine(root, "a.txt"), root, out _) != ApprovalRisk.High, "An edit in the project");
+    Check(Approvals.Classify("Edit", Path.Combine(HookGuard.Root, "0123456789ABCDEF", "x"), root, out _) == ApprovalRisk.High, "An edit in the hook's folder");
+}
+
+// The folders npm, nvm and Claude's installer use, made up in the temp folder.
+void Clis()
+{
+    if (OperatingSystem.IsWindows()) return;
+    const UnixFileMode run = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+    var home = Folder("home");
+    string Program(string path, string text = "#!/bin/sh\n", bool executable = true)
+    {
+        var full = Path.Combine(home, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full));
+        File.WriteAllText(full, text);
+        File.SetUnixFileMode(full, executable ? run : UnixFileMode.UserRead);
+        return full;
+    }
+    var claude = Program(".local/bin/claude");
+    foreach (var v in new[] { "v9.11.2", "v22.4.0", "v18.1.0" }) Program($".nvm/versions/node/{v}/bin/node");
+    var node = Path.Combine(home, ".nvm/versions/node/v22.4.0/bin/node");
+    var script = Program(".nvm/versions/node/v22.4.0/lib/node_modules/@openai/codex/bin/codex.js", "#!/usr/bin/env node\n");
+    var codex = Path.Combine(home, ".nvm/versions/node/v22.4.0/bin/codex");
+    File.CreateSymbolicLink(codex, "../lib/node_modules/@openai/codex/bin/codex.js");   // what npm makes
+    Program(".npm-global/bin/notrunnable", executable: false);
+
+    var mine = CliLauncher.UserBins(home).Where(d => d.StartsWith(home, StringComparison.Ordinal)).ToList();
+    Check(CliLauncher.FindIn("claude", mine) == claude, "Claude in ~/.local/bin");
+    Check(CliLauncher.FindIn("node", mine) == node, "nvm's newest Node (22, not 9)");
+    Check(CliLauncher.FindIn("codex", mine) == codex, "Codex through nvm");
+    Check(CliLauncher.FindIn("notrunnable", mine) == null, "A file that may not be run isn't a command");
+    Check(CliLauncher.UnixCommand(codex) == (node, script), "npm's link: its own node and the script");
+    Check(CliLauncher.UnixCommand(claude) == (claude, null), "A native program runs itself");
+    Check(CliLauncher.UserBins(Path.Combine(home, "nobody")).Any(), "No nvm: no error");
+
+    var old = Environment.GetEnvironmentVariable("PATH");
+    try
+    {
+        Environment.SetEnvironmentVariable("PATH", Path.GetDirectoryName(codex) + ":" + old);
+        Check(CliLauncher.Find("codex") == codex, "PATH comes first");
+        var psi = new ProcessStartInfo(codex) { UseShellExecute = false, ArgumentList = { "a b", "$(id)" } };
+        CliLauncher.Prepare(psi);
+        Check(psi.FileName == node && psi.ArgumentList.SequenceEqual(new[] { script, "a b", "$(id)" }), "Prepared without a shell, arguments untouched");
+    }
+    finally { Environment.SetEnvironmentVariable("PATH", old); }
+
+    // What a program started this way really gets.
+    var echo = new ProcessStartInfo(Program("bin/echoes", "#!/bin/sh\nprintf '%s|' \"$@\"\n")) { UseShellExecute = false, RedirectStandardOutput = true, ArgumentList = { "a b", "$HOME", "it's \"x\"", "line\nbreak" } };
+    CliLauncher.Prepare(echo);
+    using var p = Process.Start(echo);
+    Check(p.StandardOutput.ReadToEnd() == "a b|$HOME|it's \"x\"|line\nbreak|", "Arguments arrive as they are");
+}
+
+void Hooks()
+{
+    if (OperatingSystem.IsWindows()) return;
+    var dir = Path.Combine(Folder("hookguard"), "copy");
+    var source = Path.Combine(temp, "hookguard", HookGuard.FileName);
+    File.WriteAllText(source, "the hook");
+    var hash = HookGuard.Hash(source);
+    var (path, problem) = HookGuard.Prepare(source, hash, dir);
+    Check(path == Path.Combine(dir, "SkreetOs.Hook") && problem == null, "Copied: " + problem);
+    Check(File.GetUnixFileMode(path) == (UnixFileMode.UserRead | UnixFileMode.UserExecute), "The copy can be run, and not written");
+    Check(File.GetUnixFileMode(dir) == (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute), "Its folder is yours only");
+
+    // Swapped between turns: the open handle still shows the good file, the path doesn't.
+    File.Delete(path);
+    File.WriteAllText(path, "evil");
+    (path, problem) = HookGuard.Prepare(source, hash, dir);
+    Check(path != null && problem != null && HookGuard.Hash(path) == hash, "A swapped copy is replaced");
+    File.Delete(path);
+    File.CreateSymbolicLink(path, source);
+    (path, _) = HookGuard.Prepare(source, hash, dir);
+    Check(path != null && new FileInfo(path).LinkTarget == null, "A link is replaced by a copy");
+    File.WriteAllText(source, "evil");
+    File.Delete(path);
+    Check(HookGuard.Prepare(source, hash, dir).Path == null, "A changed source is refused");
+}
+
+void Database()
+{
+    SkreetStore.Open();
+    Check(SkreetStore.Shared != null, "SQLite opens");
+    var store = SkreetStore.Shared;
+    var (id, key) = store.CreateTask(store.ProjectFor(Folder("db")), "Übung 🎉", "medium");
+    Check(store.GetTask(id) is { } t && t.Title == "Übung 🎉" && t.Key == key, "A task is stored and read back");
+}
+
+// Runs its loop on a thread of its own until disposed.
+static MainLoop StartLoop(CancellationToken stop)
+{
+    var loop = new MainLoop();
+    new Thread(() => loop.Run(stop)) { IsBackground = true }.Start();
+    return loop;
+}
+
+void Loop()
+{
+    using var stop = new CancellationTokenSource();
+    var loop = StartLoop(stop.Token);
+    int thread = loop.Do(() => Environment.CurrentManagedThreadId).Result;
+    var after = loop.Do(async () => { await Task.Delay(10); return Environment.CurrentManagedThreadId; }).Result;
+    Check(thread == after && thread != Environment.CurrentManagedThreadId, "Work carries on on the loop's thread after an await");
+    try { loop.Do(() => int.Parse("x")).GetAwaiter().GetResult(); Check(false, "Errors reach the caller"); } catch (FormatException) { }
+    Check(loop.Do(() => 5).Result == 5, "And the loop goes on");
+    stop.Cancel();
+}
+
+async Task Copies()
+{
+    Check(RunningCopy.Ask("open") == null, "Nothing runs yet");
+    using var stop = new CancellationTokenSource();
+    var listening = RunningCopy.Listen(c => Task.FromResult("got " + c), stop.Token);
+    for (int i = 0; i < 3; i++)
+    {
+        string answer = null;
+        for (int tries = 0; answer == null && tries < 20; tries++) answer = await Task.Run(() => RunningCopy.Ask("open" + i));
+        Check(answer == "got open" + i, "The running copy answers: " + answer);
+    }
+    stop.Cancel();
+    await listening.WaitAsync(TimeSpan.FromSeconds(10));
+}
+
+// A pretend CLI: each turn waits until the test lets it finish.
+async Task Agents()
+{
+    using var stop = new CancellationTokenSource();
+    var loop = StartLoop(stop.Token);
+    var turns = new BlockingCollection<(string Prompt, TaskCompletionSource<int> End)>();
+    var services = new AgentServices
+    {
+        Loop = loop, Helpers = false, Availability = tool => tool == "gemini" ? "Gemini was not found." : null,
+        Run = (chat, prompt, o, onMessage, _, _, _, _, _) =>
+        {
+            var end = new TaskCompletionSource<int>();
+            chat.SessionId = "session-1";
+            onMessage(new ChatMessage { Role = "assistant", Text = "re: " + prompt });
+            turns.Add((prompt, end));
+            return end.Task;
+        }
+    };
+    (string Prompt, TaskCompletionSource<int> End) Next() => turns.TryTake(out var t, 10_000) ? t : throw new Exception("No turn started");
+
+    var agent = await loop.Do(() => new Agent(services, "codex") { Number = 1, Name = "A", Tool = "codex", Folder = Folder("agent") });
+    int finished = 0;
+    agent.TurnFinished += _ => finished++;
+    Check(await loop.Do(() => agent.Send("  ")) == "Write a message first.", "Empty message");
+    Check(await loop.Do(() => agent.Send("one")) == null && await loop.Do(() => agent.Send("two")) == null, "Sent and queued");
+    var first = Next();
+    Check(first.Prompt == "one" && await loop.Do(() => agent.Busy && agent.Queued == 1 && agent.Tone == AgentTone.Working), "Working, one waiting");
+    first.End.SetResult(0);
+    var second = Next();
+    Check(second.Prompt == "two", "The queued message goes out next");
+    second.End.SetResult(0);
+    await Until(() => loop.Do(() => !agent.Busy).Result, "the turn to end");
+    Check(await loop.Do(() => finished == 1 && !agent.Failed && agent.Tone == AgentTone.Review && agent.Chat.Messages.Count == 4), "Done, unread, the whole chat kept");
+
+    await loop.Do(() => agent.Send("three"));
+    await loop.Do(() => agent.Send("four"));
+    var third = Next();
+    await loop.Do(() => { agent.Stop(); return 0; });
+    Check(await loop.Do(() => agent.Send("five")) != null, "Not while it's stopping");
+    third.End.SetResult(-1);
+    await Until(() => loop.Do(() => !agent.Busy).Result, "the stopped turn to end");
+    Check(await loop.Do(() => agent.Stopped && !agent.Failed && agent.Queued == 0 && agent.Chat.Messages[^1].Text.Contains("four")), "Stopped; the message that never went out is shown");
+
+    await loop.Do(() => agent.Send("six"));
+    Next().End.SetResult(3);
+    await Until(() => loop.Do(() => !agent.Busy).Result, "the failed turn to end");
+    Check(await loop.Do(() => agent.Failed && agent.Tone == AgentTone.Error), "A CLI that fails shows as an error");
+    Check(await loop.Do(() => new Agent(services, "gemini") { Name = "G", Folder = temp }.Send("hi")) == "Gemini was not found.", "A missing CLI says so");
+    Check(await loop.Do(() => new Agent(services, "codex") { Name = "X", Folder = Path.Combine(temp, "gone") }.Send("hi")) != null, "A missing folder says so");
+    stop.Cancel();
+}
+
+// The real hook program asks over the real pipe (a Unix socket on Linux), and gets your answer.
+async Task Permission()
+{
+    var hook = Path.Combine(AppContext.BaseDirectory, "SkreetOs.Hook.dll");
+    Check(File.Exists(hook), "The hook beside the tests: " + hook);
+    StatusPipe.Start();
+    var heard = new ConcurrentQueue<HookEvent>();
+    var token = StatusPipe.NewToken(heard.Enqueue);
+
+    async Task<string> Run(string name, object input, Action<ApprovalRequest> answer)
+    {
+        void Asked(ApprovalRequest r) { if (r.Token == token) answer(r); }
+        Approvals.Requested += Asked;
+        try
+        {
+            var psi = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+            {
+                ArgumentList = { hook, name }, RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true
+            };
+            psi.Environment[StatusPipe.PipeVariable] = StatusPipe.PipeName;
+            psi.Environment[StatusPipe.TokenVariable] = token;
+            using var p = Process.Start(psi);
+            await p.StandardInput.WriteAsync(JsonSerializer.Serialize(input));
+            p.StandardInput.Close();
+            var said = p.StandardOutput.ReadToEndAsync();
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try { await p.WaitForExitAsync(limit.Token); }
+            catch (OperationCanceledException) { p.Kill(true); throw new Exception("The hook didn't finish: " + name); }
+            Check(p.ExitCode == 0, "The hook always exits 0");
+            return await said;
+        }
+        finally { Approvals.Requested -= Asked; }
+    }
+
+    var ask = new { hook_event_name = "PermissionRequest", tool_name = "Bash", cwd = temp, tool_input = new { command = "npm test" } };
+    ApprovalRequest seen = null;
+    var said = await Run("PermissionRequest", ask, r => { seen = r; Approvals.Resolve(r.Id, ApprovalChoice.AllowOnce); });
+    Check(seen?.Tool == "Bash" && seen.Detail.Contains("npm test") && said.Contains("\"behavior\":\"allow\""), "Allowed: " + said);
+    said = await Run("PermissionRequest", ask, r => Approvals.Resolve(r.Id, ApprovalChoice.Deny));
+    Check(said.Contains("\"behavior\":\"deny\""), "Denied: " + said);
+    said = await Run("PreToolUse", new { hook_event_name = "PreToolUse", tool_name = "Read", tool_input = new { file_path = "/home/me/notes.txt" } }, _ => { });
+    await Until(() => heard.Any(e => e.Event == "PreToolUse"), "the status report");
+    Check(said == "" && heard.Last(e => e.Event == "PreToolUse").Detail == "notes.txt", "A status report prints nothing");
+    StatusPipe.Release(token);
+}
+
+// The whole app over HTTP: pair, make a task in a new folder and in a worktree, talk to its agent, stop it, restart.
+async Task Web()
+{
+    using var stop = new CancellationTokenSource();
+    var loop = StartLoop(stop.Token);
+    App.Config = new AppConfig();
+    var turns = new BlockingCollection<(string Prompt, string Folder, TaskCompletionSource<int> End)>();
+    var services = new AgentServices
+    {
+        Loop = loop, Helpers = false, Availability = tool => tool == "claude" ? null : "Not installed.",
+        Run = (chat, prompt, o, onMessage, _, _, _, wasStopped, _) =>
+        {
+            var end = new TaskCompletionSource<int>();
+            chat.SessionId = "0f0e0d0c-0000-4000-8000-000000000001";
+            onMessage(new ChatMessage { Role = "assistant", Text = "Done it" });
+            turns.Add((prompt, o.Folder, end));
+            return end.Task;
+        }
+    };
+    (string Prompt, string Folder, TaskCompletionSource<int> End) Next() => turns.TryTake(out var t, 30_000) ? t : throw new Exception("No turn started");
+    var host = await loop.Do(() => new WebHost(services));
+    var auth = new RemoteAuth();
+    var server = new RemoteServer(host, auth, Folder("uploads"));
+    await server.StartAsync(new[] { IPAddress.Loopback }, 0, "local");
+    var site = "http://127.0.0.1:" + server.Port;
+    using var http = new HttpClient { BaseAddress = new Uri(site), Timeout = TimeSpan.FromSeconds(60) };   // keeps the pairing cookie
+
+    async Task<JsonElement> Ask(string path, object body = null, int expect = 200)
+    {
+        using var r = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post, "/api/" + path);
+        if (body != null) { r.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"); r.Headers.Add("Origin", site); }
+        using var a = await http.SendAsync(r);
+        var text = await a.Content.ReadAsStringAsync();
+        Check((int)a.StatusCode == expect, $"{path}: expected {expect}, got {(int)a.StatusCode} {text}");
+        return text == "" ? default : JsonDocument.Parse(text).RootElement.Clone();
+    }
+    Task<JsonElement> State() => Ask("state");
+    static JsonElement Task0(JsonElement s, string title) => s.GetProperty("tasks").EnumerateArray().Single(t => t.GetProperty("title").GetString() == title);
+
+    try
+    {
+        await Ask("state", expect: 401);
+        await Ask("pair", new { code = auth.NewCode(), name = "Test" });
+        var state = await State();
+        Check(state.GetProperty("options").GetProperty("anyFolder").GetBoolean() && state.GetProperty("options").GetProperty("provider").GetString() == "claude", "A folder can be typed, Claude is there");
+
+        var folder = Folder("project");
+        await Ask("tasks", new { prompt = "x", folder = Path.Combine(temp, "nope"), launch = false }, 409);
+        Check(!Directory.Exists(Path.Combine(temp, "nope")), "A folder that isn't there isn't made");
+        await loop.Do(() => host.LocalOnly = false);
+        await Ask("tasks", new { prompt = "x", folder, launch = false }, 409);   // others can connect: known folders only
+        await loop.Do(() => host.LocalOnly = true);
+
+        await Ask("tasks", new { title = "First", prompt = "Do it", folder, launch = true, provider = "claude" });
+        var turn = Next();
+        Check(turn.Folder == folder && turn.Prompt.Contains("Do it"), "The agent starts in the folder: " + turn.Folder);
+        state = await State();
+        var agent = state.GetProperty("agents").EnumerateArray().Single().GetProperty("id").GetString();
+        Check(Task0(state, "First").GetProperty("status").GetString() == "InProgress", "Its task is in progress");
+        await Ask("agents/" + agent + "/messages", new { text = "And this" });
+        turn.End.SetResult(0);
+        turn = Next();
+        Check(turn.Prompt == "And this", "A message sent meanwhile follows");
+        turn.End.SetResult(0);
+        await Until(() => loop.Do(() => host.Agents.All(a => !a.Busy)).Result, "the agent to finish");
+        state = await State();
+        Check(Task0(state, "First").GetProperty("status").GetString() == "Qa", "A clean finish goes to QA");
+        Check((await Ask("agents/" + agent + "/messages")).EnumerateArray().Count() == 4, "The chat can be read");
+        var first = Task0(state, "First").GetProperty("id").GetInt64();
+
+        // Stop, then closing SkreetOs and starting it again.
+        await Ask($"tasks/{first}/launch", new { prompt = "Again" });
+        turn = Next();
+        await Ask("agents/" + (await State()).GetProperty("agents").EnumerateArray().Last().GetProperty("id").GetString() + "/stop", new { });
+        turn.End.SetResult(-1);
+        await Until(() => loop.Do(() => host.Agents.All(a => !a.Busy)).Result, "the agent to stop");
+        Check(Task0(await State(), "First").GetProperty("status").GetString() == "InProgress", "A stopped agent's task isn't done");
+        App.Config = AppConfig.Load();
+        var again = await loop.Do(() => new WebHost(services));
+        Check(await loop.Do(() => again.Agents.Count > 0 && again.Agents.All(a => a.Name == host.Agents[0].Name && a.Chat.SessionId != null)), "Agents come back after a restart");
+
+        if (!Git.Available) { Console.WriteLine("  (worktree part skipped: git isn't installed)"); return; }
+        var repo = Folder("repo");
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "one\n");
+        foreach (var line in new[] { "init -q -b main", "add .", "-c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false commit -q -m first" })
+        {
+            using var p = Process.Start(new ProcessStartInfo(Git.Exe, line) { WorkingDirectory = repo, UseShellExecute = false, CreateNoWindow = true });
+            p.WaitForExit();
+            Check(p.ExitCode == 0, "git " + line);
+        }
+        await Ask("tasks", new { title = "Tree", prompt = "Change it", folder = repo, launch = true, worktree = true });
+        turn = Next();
+        Check(turn.Folder != repo && Git.IsSameOrUnder(turn.Folder, Platform.DataDir) && File.Exists(Path.Combine(turn.Folder, "a.txt")), "Works in its own worktree: " + turn.Folder);
+        File.WriteAllText(Path.Combine(turn.Folder, "a.txt"), "two\n");
+        turn.End.SetResult(0);
+        await Until(() => loop.Do(() => host.Agents.All(a => !a.Busy)).Result, "the worktree's agent to finish");
+        var changes = await Ask($"tasks/{Task0(await State(), "Tree").GetProperty("id").GetInt64()}/changes");
+        Check(changes.GetRawText().Contains("a.txt"), "Its changes are listed");
+        Check(File.ReadAllText(Path.Combine(repo, "a.txt")).Trim() == "one", "Your own checkout isn't touched");
+    }
+    finally { await server.StopAsync(); stop.Cancel(); }
+}

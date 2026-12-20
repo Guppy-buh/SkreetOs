@@ -14,6 +14,11 @@ int skipped = 0;
 
 try
 {
+    Check(SkreetOs.Program.HubPort("personal", "skreetos-personal", "/home/skreetos-personal") == 8377 &&
+          SkreetOs.Program.HubPort("work", "skreetos-work", "/home/skreetos-work") == 8378 &&
+          SkreetOs.Program.HubPort("work", "skreetos-personal", "/home/skreetos-personal") == 0 &&
+          SkreetOs.Program.HubPort("work", "skreetos-work", "/home/skreetos-personal") == 0 &&
+          SkreetOs.Program.HubPort("other", "skreetos-other", "/home/skreetos-other") == 0, "Hub account binding");
     Paths();
     Group("Path");
     await ProfileTests.Run(temp);
@@ -329,10 +334,11 @@ async Task Web()
     var site = "http://127.0.0.1:" + server.Port;
     using var http = new HttpClient { BaseAddress = new Uri(site), Timeout = TimeSpan.FromSeconds(60) };   // keeps the pairing cookie
 
-    async Task<JsonElement> Ask(string path, object body = null, int expect = 200)
+    async Task<JsonElement> Ask(string path, object body = null, int expect = 200, string origin = null)
     {
-        using var r = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post, "/api/" + path);
-        if (body != null) { r.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"); r.Headers.Add("Origin", site); }
+        origin ??= site;
+        using var r = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post, origin + "/api/" + path);
+        if (body != null) { r.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"); r.Headers.Add("Origin", origin); }
         using var a = await http.SendAsync(r);
         var text = await a.Content.ReadAsStringAsync();
         Check((int)a.StatusCode == expect, $"{path}: expected {expect}, got {(int)a.StatusCode} {text}");
@@ -345,6 +351,27 @@ async Task Web()
     {
         await Ask("state", expect: 401);
         await Ask("pair", new { code = auth.NewCode(), name = "Test" });
+        // One browser, three independent sign-ins on the same host. Ports alone don't scope cookies.
+        var personalAuth = new RemoteAuth();
+        var workAuth = new RemoteAuth();
+        var personal = new RemoteServer(host, personalAuth, Folder("personal"), "personal");
+        var work = new RemoteServer(host, workAuth, Folder("work"), "work");
+        try
+        {
+            await personal.StartAsync(new[] { IPAddress.Loopback }, 0, "local");
+            await work.StartAsync(new[] { IPAddress.Loopback }, 0, "local");
+            string p = "http://127.0.0.1:" + personal.Port, w = "http://127.0.0.1:" + work.Port;
+            await Ask("state", expect: 401, origin: p);
+            await Ask("pair", new { code = personalAuth.NewCode(), name = "Phone" }, origin: p);
+            await Ask("state", expect: 401, origin: w);
+            await Ask("pair", new { code = workAuth.NewCode(), name = "Phone" }, origin: w);
+            await Ask("state", origin: p);
+            await Ask("state", origin: w);
+            await Ask("unpair", new {}, origin: w);
+            await Ask("state", expect: 401, origin: w);
+            await Ask("state", origin: p);
+        }
+        finally { await work.StopAsync(); await personal.StopAsync(); }
         var state = await State();
         Check(state.GetProperty("options").GetProperty("anyFolder").GetBoolean() && state.GetProperty("options").GetProperty("provider").GetString() == "claude", "A folder can be typed, Claude is there");
 

@@ -26,6 +26,148 @@ git merge skreetos/APP-001
 git worktree remove ~/.local/share/skreetos/worktrees/...     # git worktree list shows the path
 ```
 
+## Always-on Steam Machine hub (SKR-023)
+
+Use this **instead of steps 1–6** for a dual-profile hub. The desktop instructions below are for
+a single interactive user. No PC sync or automatic account transfer is enabled by these services.
+Keep Home on Personal and the work PC on Work. Only pair the phone during this test.
+
+### Prepare the machine
+
+1. In the Windows SKR-023 worktree, after commit, run
+   `git bundle create "$HOME\skr023.bundle" skr-023-hub`. This contains the branch and its Git history.
+   Keep it private. Transfer only that bundle to the Steam Machine desktop user's home as
+   `~/skr023.bundle`. Never copy a PC home, app data, CLI folders or credentials.
+2. In Desktop Mode open Konsole. You need Git, sudo access, systemd, internet and Tailscale
+   signed in on the machine and phone. Enable MagicDNS and allow the phone to reach TCP 8377
+   and 8378 on the hub through the tailnet. Keep other devices restricted by tailnet policy.
+   Don't expose the ports via Funnel, reverse proxy or router forwarding. Run these checks.
+
+```bash
+git --version
+systemctl is-enabled tailscaled
+systemctl is-active tailscaled
+tailscale ip -4
+ss -ltn '( sport = :8377 or sport = :8378 )'
+git clone -b skr-023-hub ~/skr023.bundle ~/skr023-source
+cd ~/skr023-source
+git log -1 --oneline
+```
+
+Expect enabled, active, a tailnet address, no listeners and the expected commit. Resolve any
+conflicts before continuing. Don't disable SteamOS read-only protection. If local user creation
+or writing /etc/systemd/system is blocked, record the exact failing command and error (redact
+private details) and stop. Don't run the app as root.
+
+### Create two fresh users and build
+
+Run once in Bash (type `bash` first if your shell is different). This refuses existing users and homes to avoid adopting anyone's data.
+If interrupted, check which users were created before resuming. The two builds need space for
+two SDKs. Each account has its own source, executable, projects and CLI installations.
+
+```bash
+(
+  set -eu
+  for u in skreetos-personal skreetos-work; do
+    if getent passwd "$u" >/dev/null || sudo test -e "/home/$u" || sudo test -L "/home/$u"; then
+      echo "Refusing existing account or home: $u"; exit 1
+    fi
+  done
+  for u in skreetos-personal skreetos-work; do
+    sudo useradd -m -U -s /bin/bash -d "/home/$u" "$u"
+    sudo chmod 700 "/home/$u"
+    sudo install -o "$u" -g "$u" -m 600 ~/skr023.bundle "/home/$u/skr023.bundle"
+    sudo -u "$u" env -i HOME="/home/$u" USER="$u" PATH=/usr/local/bin:/usr/bin:/bin bash -ec '
+      umask 077
+      cd "$HOME"
+      git clone -b skr-023-hub skr023.bundle SkreetOs
+      cd SkreetOs
+      bash setup-linux.sh --yes
+      bash run-linux.sh --test
+    '
+  done
+)
+```
+
+Expect both builds and both test suites to pass. No CLI installed yet is fine. Ignore the desktop
+launcher instructions for these dedicated accounts. Test that neither can browse the other home.
+Both commands should print **Permission denied**.
+
+```bash
+sudo -u skreetos-personal ls /home/skreetos-work
+sudo -u skreetos-work ls /home/skreetos-personal
+```
+
+For live agent tests run `sudo -iu skreetos-personal`, verify `whoami` and `echo "$HOME"`,
+then install a CLI from step 5 and use its own interactive sign-in for Personal. Run
+`bash ~/SkreetOs/run-linux.sh --check` and `exit`. Repeat with `sudo -iu skreetos-work`
+and only the Work account. Never paste keys into commands or copy login state. Stop if
+unsure which account is active. Clone projects separately with Git under each user's ~/projects.
+The default phone task folder is that user's projects directory.
+
+### Enable and pair
+
+From the original desktop account run the following. Review the unit first. Use a fresh
+installation with no existing skreetos@.service. System services run independently of desktop
+sessions. Each has a private /run directory for pairing and hook sockets. Service output is
+discarded to keep private content out of the journal.
+
+```bash
+cd ~/skr023-source
+cat linux/skreetos@.service
+sudo install -m 0644 linux/skreetos@.service /etc/systemd/system/skreetos@.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now skreetos@personal.service skreetos@work.service
+systemctl is-enabled skreetos@{personal,work}.service
+systemctl is-active skreetos@{personal,work}.service
+systemctl show skreetos@{personal,work}.service -p User -p MainPID -p NRestarts
+ss -ltn '( sport = :8377 or sport = :8378 )'
+```
+
+Expect both enabled and active, different users and PIDs, stable restart counts and only
+loopback and tailnet listeners. Wait up to 30 seconds for Tailscale. If pairing fails,
+check the above again and verify /run/skreetos-personal and /run/skreetos-work are mode 700.
+
+```bash
+pair_hub() {
+  case "${1:-}" in personal|work) ;; *) echo "Choose personal or work"; return 2 ;; esac
+  local u="skreetos-$1"
+  sudo -u "$u" env -i HOME="/home/$u" XDG_RUNTIME_DIR="/run/$u" PATH=/usr/bin:/bin \
+    "/home/$u/SkreetOs/linux/dist/skreetos" --hub "$1" --pair
+}
+pair_hub personal
+```
+
+1. On the phone with Wi-Fi off and Tailscale on, open the displayed Personal address
+   (tailnet IPv4, port 8377). Enter the one-time code there only. Bookmark it as Personal.
+   Create an unlaunched task named Personal-only. Never save or share codes.
+2. Run `pair_hub work`. Use the same browser in a second tab. Prefer the machine's full
+   MagicDNS name on port 8378 so the browser sends separate host-only cookies. If the CLI
+   could only find an IP, the profile-specific cookie names still prevent overwrites.
+   Verify a code is required before entering the Work code. Bookmark as Work. Expect no
+   Personal task. Create Work-only, reload both tabs and check each sees only its own task.
+3. If the two hosts are distinct and your browser supports per-host deletion, clear only
+   the Work hostname's site data in browser settings. Reload both. Work must require pairing
+   and Personal must remain signed in. Pair Work again. Otherwise skip deletion. With CLIs configured, launch a harmless task per profile
+   asking for just the output of whoami and pwd. Expect the corresponding user and project
+   directory. Verify chats, history and settings stay separate. Stop testing if anything crosses.
+4. Close Konsole and return to Gaming Mode. Reload both tabs and send a follow-up in each.
+   When no jobs are active, reboot the machine normally. Before opening Desktop Mode, reload
+   both bookmarks. Verify the saved tasks and sign-ins survived. A reboot interrupts active jobs.
+   Repeat after a SteamOS update and recheck users and unit enablement if unavailable.
+5. Disconnect phone Tailscale with Wi-Fi still off. Refresh each page and verify live data is
+   unreachable. Reconnect and confirm both recover. Leave the machine powered and awake,
+   including in Gaming Mode. A sleeping machine cannot serve the phone.
+
+Hub config, database and uploads live under each user's `~/.local/share/skreetos-hub`.
+The unit restarts a failed process after 15 seconds. Desktop app data stays separate.
+For setup permission errors, run `stat -c '%A %U %n' . setup-linux.sh linux` and
+`findmnt -T linux -no OPTIONS` in the failing checkout. Direct execution of a Windows
+portable copy can fail before Bash starts because the executable bit is lost. Use
+`bash setup-linux.sh`. If Bash itself starts, check the failing path and the new execution
+probe. A noexec mount can block the built executable even when the script is readable.
+Use a fresh user-owned Git checkout on an executable home filesystem.
+
 ## 1. Make the folder on Windows
 
 In the SkreetOs folder:

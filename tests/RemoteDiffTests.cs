@@ -132,6 +132,21 @@ internal static class RemoteDiffTests
             Check(Git.Diff(wt.Path, wt.BaseCommit, new ChangedFile("linked/secret.txt", "?", 1, 0, false)).Contains("link"), "The PC's diff doesn't follow links either");
             if (symlink) Check(linked.Changes.Any(c => c.Path == "link.txt"), "A symlink is listed, not read");
 
+            // Looking never writes the index (an agent may be committing), and a file that was only touched isn't a change.
+            var index = Git.Run(wt.Path, "rev-parse", "--path-format=absolute", "--git-path", "index").Out.Trim();
+            File.SetLastWriteTimeUtc(Path.Combine(wt.Path, "untouched.txt"), new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            var before = File.ReadAllBytes(index);
+            Check(!RemoteDiffs.List(task).Changes.Any(c => c.Path == "untouched.txt") && RemoteDiffs.Diff(task, all["src/edit.cs"].Id).Lines.Count > 0, "Only touched");
+            Check(File.ReadAllBytes(index).AsSpan().SequenceEqual(before), "Reading changes leaves the index alone");
+
+            // The worktree's own folder swapped for a link to another checkout.
+            var swapped = Path.Combine(temp, "swapped");
+            using (var p = Process.Start(new ProcessStartInfo("cmd.exe") { ArgumentList = { "/c", "mklink", "/J", swapped, wt.Path }, CreateNoWindow = true, RedirectStandardOutput = true }))
+                p.WaitForExit();
+            var through = RemoteDiffs.List(new TaskItem { Id = 4, Worktree = swapped, BaseCommit = wt.BaseCommit });
+            Directory.Delete(swapped);   // the link only
+            Check(through.Files == 0 && through.Problem.Contains("link"), "A worktree that's a link isn't read");
+
             // Worktrees that can't be read say so instead of "no changes".
             TaskItem Other(string worktree, string commit) => new() { Id = 3, Worktree = worktree, BaseCommit = commit };
             Check(RemoteDiffs.List(Other(null, null)) == null && RemoteDiffs.Diff(Other(null, null), all["src/edit.cs"].Id) == null && RemoteDiffs.List(null) == null, "No worktree");

@@ -54,6 +54,7 @@ namespace SkreetOs
             };
             psi.Environment["GIT_TERMINAL_PROMPT"] = "0";   // never wait for a password prompt nobody can see
             psi.Environment["GIT_EDITOR"] = "true";
+            psi.Environment["GIT_OPTIONAL_LOCKS"] = "0";   // git status never takes the index lock from an agent working there
             foreach (var a in new[] { "-c", "core.quotepath=off", "-c", "color.ui=false" }.Concat(args)) psi.ArgumentList.Add(a);
             try
             {
@@ -115,6 +116,10 @@ namespace SkreetOs
             return (Norm(path), branch, baseBranch, head);
         }
 
+        // git diff otherwise rewrites the index of touched files, and an agent's git add or commit at that moment fails. Files
+        // only touched are then in --name-status, but not in --numstat, which decides what Changes lists.
+        static readonly string[] NoIndexWrite = { "-c", "diff.autoRefreshIndex=false" };
+
         // What changed in a worktree since baseCommit: commits made there, uncommitted edits and new files.
         // renames: a renamed file is one entry (R), not a deleted and an added one. Git only sees a rename once the new
         // file is added or committed. strict: throws when git fails, instead of leaving out what it couldn't read.
@@ -123,7 +128,7 @@ namespace SkreetOs
             // -z: names as they are, each ended by a NUL.
             string[] Read(params string[] args)
             {
-                var r = Run(worktree, args);
+                var r = Run(worktree, NoIndexWrite.Concat(args).ToArray());
                 if (strict && !r.Ok) throw new InvalidOperationException("git " + args[0] + " failed: " + r.Message);
                 return r.Ok ? r.Out.Split('\0', StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>();
             }
@@ -210,7 +215,7 @@ namespace SkreetOs
                 catch (Exception ex) { return "Couldn't read the file: " + ex.Message; }
             }
             // Literal names: "[id].ts" is a file, not a pattern. And git's own diff, not a tool from someone's settings.
-            var args = new List<string> { "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", f.OldPath != null ? "-M" : "--no-renames", "-U3", baseCommit, "--" };
+            var args = new List<string>(NoIndexWrite) { "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", f.OldPath != null ? "-M" : "--no-renames", "-U3", baseCommit, "--" };
             if (f.OldPath != null) args.Add(f.OldPath);
             args.Add(f.Path);
             var r = Run(worktree, args.ToArray());

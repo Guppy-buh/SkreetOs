@@ -16,6 +16,7 @@ namespace SkreetOs
         public const int MaxFiles = 500, MaxLines = 3000, MaxLineLength = 1000, MaxText = 400_000;
         public const long MaxFileBytes = 4 * 1024 * 1024;   // a bigger file isn't diffed at all
         static readonly SemaphoreSlim reading = new(2, 2);   // however often phones ask, only this many at once
+        static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(20);   // then the phone is told to try again, so waiting requests don't pile up
 
         // Null: the task has no worktree.
         public static RemoteChanges List(TaskItem task)
@@ -44,7 +45,7 @@ namespace SkreetOs
             if (file.Kind != "?" && (Size(full) > MaxFileBytes || BaseSize(task, file) > MaxFileBytes)) return Only("This file is too large to show here. Review it on the PC.");
 
             string diff;
-            reading.Wait();
+            if (!reading.Wait(MaxWait)) return Only("SkreetOs is busy reading other changes. Try again in a moment.");
             try { diff = Git.Diff(task.Worktree, task.BaseCommit, file); }
             finally { reading.Release(); }
             if (diff != "" && !diff.StartsWith("diff ", StringComparison.Ordinal) && !diff.StartsWith("new file ", StringComparison.Ordinal))
@@ -73,8 +74,10 @@ namespace SkreetOs
             // Without its .git file, git would look for a repository in the folders above instead.
             if (!Directory.Exists(task.Worktree)) problem = "The task's worktree folder is gone.";
             else if (task.BaseCommit == null || !Path.Exists(Path.Combine(task.Worktree, ".git"))) problem = "The task's folder isn't a git worktree any more.";
+            // Swapped for a link, it could show another folder's private files.
+            else if (new DirectoryInfo(task.Worktree).LinkTarget != null) problem = "The task's worktree folder is a link to another folder, so its changes aren't shown.";
             if (problem != null) return new();
-            reading.Wait();
+            if (!reading.Wait(MaxWait)) { problem = "SkreetOs is busy reading other changes. Try again in a moment."; return new(); }
             try
             {
                 // A file in a merge conflict is listed twice: the last one has its counts.

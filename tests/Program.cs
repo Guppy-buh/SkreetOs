@@ -21,6 +21,13 @@ if (args.Contains("--voice"))
     return;
 }
 
+if (args.Contains("--remote"))
+{
+    await RemoteTests.Run();
+    Console.WriteLine("iPhone access checks passed.");
+    return;
+}
+
 if (args.Contains("--chat-scroll"))
 {
     ChatScrollTests.Run();
@@ -524,6 +531,8 @@ Check(HelperModels.ClaudeError("claude", "{\"is_error\":true,\"result\":\"Claude
     }
 }
 Console.WriteLine("Hook and helper checks passed.");
+await RemoteTests.Run();
+Console.WriteLine("iPhone access checks passed.");
 if (args.Contains("--live-helper"))
     Console.WriteLine("Live helper: " + (await HelperModels.StatusPhrase("Please fix the tab order on the settings page and add a test", "claude") ?? "(no answer) " + HelperModels.LastError));
 

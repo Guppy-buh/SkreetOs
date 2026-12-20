@@ -1,0 +1,328 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+
+namespace SkreetOs
+{
+    // The phone web app's server (Settings → Connections → iPhone access; off by default). Kestrel inside SkreetOs:
+    // the page from src\Web, a small JSON API over IRemoteHost, and /api/events, a server-sent event stream.
+    // Every request passes, in order:
+    //   · the caller's address (never a public one), no Tailscale Funnel, and a Host name this PC goes by
+    //   · for /api: not from another site, and a change (POST) needs a matching Origin and a JSON body
+    //   · for everything but /api/session and /api/pair: a paired device's cookie (RemoteAuth.cs)
+    // There is no request log, so codes, tokens and chats aren't written anywhere.
+    public sealed class RemoteServer
+    {
+        public const int MaxBody = 128 * 1024, MaxText = 20000, MaxStreams = 16;
+        const string FunnelHeader = "Tailscale-Funnel-Request";
+        static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+        static readonly Lazy<Dictionary<string, (byte[] Body, string Type, string ETag)>> Assets = new(LoadAssets);
+
+        readonly IRemoteHost host;
+        readonly RemoteAuth auth;
+        readonly SemaphoreSlim reading = new(1, 1);
+        WebApplication app;
+        CancellationTokenSource stopping;
+        string mode = "tailscale";
+        int streams;
+
+        Dictionary<string, string> sections;   // the last state read, one JSON text per part
+        long sectionsAt, sectionsVersion = -1, version;
+        TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TailscaleInfo Tailscale { get; set; } = TailscaleInfo.None;   // for the Host check
+        public TimeSpan Tick { get; init; } = TimeSpan.FromSeconds(1);       // how often open streams look for changes
+        public bool Running => app != null;
+        public int Port { get; private set; }
+
+        public RemoteServer(IRemoteHost host, RemoteAuth auth) { this.host = host; this.auth = auth; }
+
+        // on: the addresses to listen on, null = every interface. Throws IOException when the port is taken.
+        public async Task StartAsync(IReadOnlyList<IPAddress> on, int port, string mode)
+        {
+            await StopAsync();
+            this.mode = mode;
+            // Empty builder: no appsettings.json, environment variables or logging from wherever SkreetOs was started.
+            var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+            builder.WebHost.UseKestrelCore().ConfigureKestrel(k =>
+            {
+                k.AddServerHeader = false;
+                k.Limits.MaxRequestBodySize = MaxBody;
+                k.Limits.MaxConcurrentConnections = 100;
+                if (on == null) k.ListenAnyIP(port);
+                else foreach (var a in on) k.Listen(a, port);
+            });
+            var next = builder.Build();
+            ((IApplicationBuilder)next).Run(Handle);
+            stopping = new CancellationTokenSource();
+            try { await next.StartAsync(); }
+            catch { await next.DisposeAsync(); throw; }
+            app = next;
+            Port = new Uri(next.Urls.First().Replace("[::]", "localhost")).Port;
+        }
+
+        public async Task StopAsync()
+        {
+            if (app == null) return;
+            var old = app;
+            app = null;
+            stopping.Cancel();   // ends the open streams, which would otherwise hold up the stop
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try { await old.StopAsync(limit.Token); } catch (OperationCanceledException) { }
+            await old.DisposeAsync();
+        }
+
+        // ---------------- one request ----------------
+        async Task Handle(HttpContext c)
+        {
+            var h = c.Response.Headers;
+            h["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+                                           "manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+            h["X-Content-Type-Options"] = "nosniff";
+            h["X-Frame-Options"] = "DENY";
+            h["Referrer-Policy"] = "no-referrer";
+            h["Cross-Origin-Resource-Policy"] = "same-origin";
+            try
+            {
+                if (!RemoteNetwork.CallerAllowed(c.Connection.RemoteIpAddress, mode) || c.Request.Headers.ContainsKey(FunnelHeader) ||
+                    !RemoteNetwork.HostAllowed(c.Request.Host.Host, Tailscale, Environment.MachineName))
+                    await Error(c, 403, "SkreetOs doesn't accept connections from here.");
+                else if (c.Request.Path.StartsWithSegments("/api")) await Api(c);
+                else await Asset(c);
+            }
+            catch (OperationCanceledException) { }
+            catch (BadHttpRequestException ex) when (!c.Response.HasStarted) { await Error(c, ex.StatusCode, "That request is too large or malformed."); }
+            catch (JsonException) when (!c.Response.HasStarted) { await Error(c, 400, "That request isn't valid JSON."); }
+            catch (IOException) { }   // the phone went away
+            catch (Exception) when (!c.Response.HasStarted) { await Error(c, 500, "SkreetOs couldn't do that."); }
+        }
+
+        static async Task Asset(HttpContext c)
+        {
+            var path = c.Request.Path.Value is "/" or "" ? "/index.html" : c.Request.Path.Value;
+            bool get = HttpMethods.IsGet(c.Request.Method);
+            if (!get && !HttpMethods.IsHead(c.Request.Method)) { await Error(c, 405, "Not allowed."); return; }
+            if (!Assets.Value.TryGetValue(path, out var a)) { await Error(c, 404, "Not found."); return; }
+            c.Response.Headers.CacheControl = "no-cache";   // checked each time, so an update shows at once
+            c.Response.Headers.ETag = a.ETag;
+            if (c.Request.Headers.IfNoneMatch == a.ETag) { c.Response.StatusCode = 304; return; }
+            c.Response.ContentType = a.Type;
+            c.Response.ContentLength = a.Body.Length;
+            if (get) await c.Response.Body.WriteAsync(a.Body, c.RequestAborted);
+        }
+
+        async Task Api(HttpContext c)
+        {
+            c.Response.Headers.CacheControl = "no-store";
+            var site = c.Request.Headers["Sec-Fetch-Site"].ToString();
+            if (site is not ("" or "same-origin" or "none")) { await Error(c, 403, "Cross-site request refused."); return; }
+            bool post = HttpMethods.IsPost(c.Request.Method);
+            if (!post && !HttpMethods.IsGet(c.Request.Method)) { await Error(c, 405, "Not allowed."); return; }
+            if (post && !SameOrigin(c)) { await Error(c, 403, "Cross-site request refused."); return; }
+            if (post && c.Request.ContentType?.Split(';')[0].Trim() != "application/json") { await Error(c, 415, "Send JSON."); return; }
+
+            // "/api/tasks/12/move" → route "POST tasks * move", id "12"
+            var path = c.Request.Path.Value.Split('/', StringSplitOptions.RemoveEmptyEntries).Skip(1).ToArray();
+            var route = (post ? "POST " : "GET ") + string.Join(" ", path.Select((p, i) => i == 1 ? "*" : p));
+            var token = c.Request.Cookies[CookieName(c)];
+            var device = auth.Check(token);
+
+            if (route == "GET session")
+            {
+                if (device != null) SetCookie(c, token);   // keeps a phone in use signed in
+                await Send(c, 200, new { paired = device != null });
+                return;
+            }
+            if (device == null && route != "POST pair") { await Error(c, 401, "Pair this phone first."); return; }
+            JsonElement body = default;
+            if (post)
+            {
+                using var doc = await JsonDocument.ParseAsync(c.Request.Body, default, c.RequestAborted);
+                body = doc.RootElement.Clone();
+                if (body.ValueKind != JsonValueKind.Object) { await Error(c, 400, "Send a JSON object."); return; }
+            }
+            if (route == "POST pair")
+            {
+                if (auth.Pair(Util.Str(body, "code"), Util.Str(body, "name")) is not string fresh)
+                { await Error(c, 403, "That code is wrong or has expired. Make a new one in SkreetOs under Settings → Connections."); return; }
+                SetCookie(c, fresh);
+                await Send(c, 200, new { paired = true });
+                return;
+            }
+
+            var id = path.Length > 1 ? Uri.UnescapeDataString(path[1]) : null;
+            long number = long.TryParse(id, out var n) ? n : -1;
+            string text = Util.Str(body, "text")?.Trim(), prompt = Util.Str(body, "prompt")?.Trim();
+            if (text?.Length > MaxText || prompt?.Length > MaxText) { await Error(c, 400, $"Keep it under {MaxText:N0} characters."); return; }
+            if (route is "POST orchestrator" or "POST agents * messages" && string.IsNullOrEmpty(text)) { await Error(c, 400, "Write a message first."); return; }
+            if (route == "POST tasks" && string.IsNullOrEmpty(prompt)) { await Error(c, 400, "Write what the task is about."); return; }
+
+            switch (route)
+            {
+                case "GET events": await Events(c, device); break;
+                case "GET state":
+                    c.Response.ContentType = "application/json; charset=utf-8";
+                    await c.Response.WriteAsync("{" + string.Join(",", (await Sections()).Select(s => $"\"{s.Key}\":{s.Value}")) + "}", c.RequestAborted);
+                    break;
+                case "GET tasks *": await Found(c, await host.TaskDetail(number)); break;
+                case "GET agents * messages": await Found(c, await host.AgentMessages(id)); break;
+                case "POST unpair":
+                    auth.Remove(device);
+                    c.Response.Cookies.Delete(CookieName(c), Cookie(c));
+                    await Send(c, 200, new { paired = false });
+                    break;
+                case "POST tasks":
+                    await Done(c, await host.CreateTask(new RemoteNewTask(Util.Str(body, "title"), prompt, Util.Str(body, "folder"), Util.Str(body, "priority"),
+                                                                          Util.Str(body, "provider"), Util.Bool(body, "launch"), Util.Bool(body, "worktree"))));
+                    break;
+                case "POST tasks * move": await Done(c, await host.MoveTask(number, Util.Str(body, "to"))); break;
+                case "POST tasks * launch": await Done(c, await host.LaunchTask(number, Util.Str(body, "provider"), prompt)); break;
+                case "POST agents * messages": await Done(c, await host.SendToAgent(id, text)); break;
+                case "POST agents * stop": await Done(c, await host.StopAgent(id)); break;
+                case "POST orchestrator": await Done(c, await host.SendToOrchestrator(text)); break;
+                case "POST needs * done": await Done(c, await host.ResolveNeed(number)); break;
+                case "POST approvals *":
+                    ApprovalChoice? choice = Util.Str(body, "choice") switch
+                    {
+                        "allow" => ApprovalChoice.AllowOnce, "deny" => ApprovalChoice.Deny, "stop" => ApprovalChoice.DenyAndStop, _ => null
+                    };
+                    if (choice == null) await Error(c, 400, "Choose allow, deny or stop.");
+                    else await Done(c, await host.AnswerApproval(id, choice.Value));
+                    break;
+                default: await Error(c, 404, "Not found."); break;
+            }
+        }
+
+        // ---------------- live updates ----------------
+        // One named event per part of the state (tasks, agents, needs…): all of them on connecting, then only what changed.
+        // A ping every 15 s lets the phone notice a dead connection and reconnect (src\Web\app.js).
+        async Task Events(HttpContext c, string device)
+        {
+            if (Interlocked.Increment(ref streams) > MaxStreams)
+            {
+                Interlocked.Decrement(ref streams);
+                await Error(c, 503, "Too many open connections.");
+                return;
+            }
+            try
+            {
+                using var ended = CancellationTokenSource.CreateLinkedTokenSource(c.RequestAborted, stopping.Token);
+                c.Response.ContentType = "text/event-stream; charset=utf-8";
+                var sent = new Dictionary<string, string>();
+                var lastWrite = Environment.TickCount64;
+                await c.Response.WriteAsync("retry: 2000\n\n", ended.Token);
+                while (auth.IsPaired(device))
+                {
+                    var wake = Volatile.Read(ref changed).Task;   // taken before reading, so a change meanwhile isn't missed
+                    var text = new StringBuilder();
+                    foreach (var (name, json) in await Sections())
+                        if (!sent.TryGetValue(name, out var had) || had != json)
+                        {
+                            sent[name] = json;
+                            text.Append("event: ").Append(name).Append("\ndata: ").Append(json).Append("\n\n");
+                        }
+                    if (text.Length == 0 && Environment.TickCount64 - lastWrite > 15000) text.Append("event: ping\ndata: {}\n\n");
+                    if (text.Length > 0)
+                    {
+                        await c.Response.WriteAsync(text.ToString(), ended.Token);
+                        await c.Response.Body.FlushAsync(ended.Token);
+                        lastWrite = Environment.TickCount64;
+                    }
+                    await Task.WhenAny(wake, Task.Delay(Tick, ended.Token));
+                    ended.Token.ThrowIfCancellationRequested();
+                }
+            }
+            finally { Interlocked.Decrement(ref streams); }
+        }
+
+        // The state as JSON, read from the host at most once per tick however many phones are connected.
+        async Task<Dictionary<string, string>> Sections()
+        {
+            await reading.WaitAsync();
+            try
+            {
+                var v = Volatile.Read(ref version);
+                if (sections != null && sectionsVersion == v && Environment.TickCount64 - sectionsAt < Tick.TotalMilliseconds * 0.9) return sections;
+                var s = await host.State();
+                string J(object o) => JsonSerializer.Serialize(o, Json);
+                sections = new Dictionary<string, string>
+                {
+                    ["tasks"] = J(s.Tasks), ["agents"] = J(s.Agents), ["needs"] = J(s.Needs), ["approvals"] = J(s.Approvals),
+                    ["orchestrator"] = J(s.Orchestrator), ["options"] = J(s.Options)
+                };
+                sectionsAt = Environment.TickCount64;
+                sectionsVersion = v;
+                return sections;
+            }
+            finally { reading.Release(); }
+        }
+
+        // Something was just done: open streams look now instead of on their next tick.
+        void Wake()
+        {
+            Interlocked.Increment(ref version);
+            Interlocked.Exchange(ref changed, new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+        }
+
+        // ---------------- helpers ----------------
+        static bool SameOrigin(HttpContext c) =>
+            Uri.TryCreate(c.Request.Headers.Origin.ToString(), UriKind.Absolute, out var o) && o.Scheme is "http" or "https" &&
+            string.Equals(o.Authority, c.Request.Host.Value, StringComparison.OrdinalIgnoreCase);
+
+        // `tailscale serve` ends HTTPS and connects from this PC; nobody else's word is taken for it.
+        static bool IsHttps(HttpContext c) =>
+            c.Request.IsHttps || c.Connection.RemoteIpAddress is IPAddress a && IPAddress.IsLoopback(a) && c.Request.Headers["X-Forwarded-Proto"] == "https";
+
+        // Two names: a browser won't let an http page replace a Secure cookie of the same name.
+        static string CookieName(HttpContext c) => IsHttps(c) ? "__Host-skreetos" : "skreetos";
+        static CookieOptions Cookie(HttpContext c) =>
+            new() { HttpOnly = true, Secure = IsHttps(c), SameSite = SameSiteMode.Strict, Path = "/", MaxAge = RemoteAuth.IdleLife };
+        static void SetCookie(HttpContext c, string token) => c.Response.Cookies.Append(CookieName(c), token, Cookie(c));
+
+        static Task Send(HttpContext c, int status, object o)
+        {
+            c.Response.StatusCode = status;
+            c.Response.ContentType = "application/json; charset=utf-8";
+            return c.Response.WriteAsync(JsonSerializer.Serialize(o, Json), c.RequestAborted);
+        }
+        static Task Error(HttpContext c, int status, string error) => Send(c, status, new { error });
+        static Task Found(HttpContext c, object o) => o == null ? Error(c, 404, "That isn't open in SkreetOs any more.") : Send(c, 200, o);
+        Task Done(HttpContext c, RemoteResult r)
+        {
+            Wake();
+            return r.Ok ? Send(c, 200, new { message = r.Message }) : Error(c, 409, r.Message);
+        }
+
+        // src\Web, embedded as "web/<file>". The service worker gets a hash of all of them as its cache's version.
+        static Dictionary<string, (byte[], string, string)> LoadAssets()
+        {
+            var asm = typeof(RemoteServer).Assembly;
+            var files = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
+            foreach (var name in asm.GetManifestResourceNames().Where(n => n.StartsWith("web/", StringComparison.Ordinal)))
+            {
+                using var s = asm.GetManifestResourceStream(name);
+                using var ms = new MemoryStream();
+                s.CopyTo(ms);
+                files["/" + name.Substring(4)] = ms.ToArray();
+            }
+            static string Hash(byte[] b) => Convert.ToHexString(SHA256.HashData(b)).Substring(0, 16);
+            var build = Hash(files.Values.SelectMany(SHA256.HashData).ToArray());
+            if (files.TryGetValue("/sw.js", out var sw)) files["/sw.js"] = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(sw).Replace("__BUILD__", build));
+            return files.ToDictionary(f => f.Key, f => (f.Value, Path.GetExtension(f.Key) switch
+            {
+                ".html" => "text/html; charset=utf-8", ".js" => "text/javascript; charset=utf-8", ".css" => "text/css; charset=utf-8",
+                ".webmanifest" => "application/manifest+json", ".png" => "image/png", _ => "application/octet-stream"
+            }, "\"" + Hash(f.Value) + "\""));
+        }
+    }
+}

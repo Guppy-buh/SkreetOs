@@ -250,11 +250,17 @@ namespace SkreetOs
 
         void OrchSend_Click(object sender, RoutedEventArgs e) => SendToOrchestrator();
 
-        async void SendToOrchestrator()
+        void SendToOrchestrator()
         {
             var text = OrchInput.Text.Trim();
             if (text.Length == 0 || orch == null || orch.Busy) return;
             OrchInput.Text = "";
+            AskOrchestrator(text);
+        }
+
+        // Also used by the phone web app (MainWindow.Remote.cs).
+        async void AskOrchestrator(string text)
+        {
             try
             {
                 await orch.SendAsync(text);

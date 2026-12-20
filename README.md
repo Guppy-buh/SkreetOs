@@ -2,7 +2,7 @@
 
 A native Windows app for watching and driving AI coding agents in one window.
 
-SkreetOs shows your **Claude Code**, **Codex**, **Gemini CLI** and **OpenCode** sessions, subagents, agent definitions and skills side by side. You can chat with several agents at once, give tasks to agents working in their own git worktrees, approve their actions live, and review and merge their changes. Everything runs locally: no server, no network port.
+SkreetOs shows your **Claude Code**, **Codex**, **Gemini CLI** and **OpenCode** sessions, subagents, agent definitions and skills side by side. You can chat with several agents at once, give tasks to agents working in their own git worktrees, approve their actions live, and review and merge their changes. Everything runs locally. There is no server and no open network port unless you turn on [iPhone access](#iphone-access).
 
 Built with WPF on .NET 10.
 
@@ -13,6 +13,7 @@ Built with WPF on .NET 10.
 - [Features](#features)
 - [Requirements](#requirements)
 - [Getting started](#getting-started)
+- [iPhone access](#iphone-access)
 - [Building](#building)
 - [Project layout](#project-layout)
 - [How it works](#how-it-works)
@@ -80,6 +81,10 @@ It offers **Allow once**, **Allow for this chat**, **Deny** and **Deny and stop*
 - **Settings → Plugins** checks the Gmail, Google Drive and Dropbox connections in Codex. **Use in chat** adds one to your draft.
 - **Settings → ECC** runs [ECC](https://www.npmjs.com/package/ecc-universal)'s tools.
 
+### iPhone access
+- A web app for your phone: the task queue, agents and their chats, **Needs you**, live approvals and the orchestrator. You can create, start and move tasks, message or stop agents, and answer approvals. It updates live and reconnects by itself.
+- Off by default and reachable only over your own [Tailscale](https://tailscale.com) network. See [iPhone access](#iphone-access) for the setup.
+
 ### Everything else
 - System tray app that can start when you sign in (turn this off under **Settings → Connections**).
 - Refreshes every 5 seconds while the window is open.
@@ -111,6 +116,26 @@ On first launch, SkreetOs finds agent sessions in the default folders (see [Wher
 
 ---
 
+## iPhone access
+
+1. Install [Tailscale](https://tailscale.com/download) on this PC and on the iPhone, and sign in to the same account on both.
+2. In SkreetOs, open **Settings → Connections → iPhone access** and tick **Let paired phones connect to SkreetOs**. The address to open appears below it. If Windows Firewall asks, allow SkreetOs.
+3. Recommended, for HTTPS: run `tailscale serve --bg 8377` once in a terminal, then click **Check again**. The address changes to `https://<pc>.<tailnet>.ts.net`. Tailscale may first ask you to turn on HTTPS certificates for your tailnet.
+4. On the iPhone, open the address in Safari, then tap **Share → Add to Home Screen**.
+5. Open SkreetOs from the Home Screen. On the PC click **Pair a phone** and type the code it shows. (Scanning the QR code pairs the browser instead, which is enough if you don't want the Home Screen app. The two may each need a code.)
+
+**HTTP or HTTPS:** Tailscale encrypts the connection either way. iOS wants HTTPS for the parts of an installed web app that use a service worker, such as opening without a connection, and for push. Over plain HTTP everything else works.
+
+**Reachable from:** *My Tailscale network* (default) listens on this PC's Tailscale addresses and on `127.0.0.1`. *This PC only* listens on `127.0.0.1`, which is enough for `tailscale serve`. *Tailscale and my local network (Wi-Fi)* listens on every interface, so your home network can connect too, without encryption. Callers from public addresses are refused in every mode. Don't forward the port on your router or use Tailscale Funnel.
+
+**Good to know**
+- SkreetOs must be running (the tray is enough) and the PC awake.
+- Only agents open in a chat pane are listed. A message goes to that pane with its own model and permission mode.
+- There are no push notifications yet: the app shows what needs you while it's open.
+- It's a web app. A native iOS app would need an Apple Developer account.
+
+---
+
 ## Building
 
 | Command | What it does |
@@ -137,6 +162,8 @@ SkreetOs/
 │  ├─ Store*.cs         SQLite storage (runs, hook events, projects, tasks)
 │  ├─ HookGuard.cs      Verifies and installs the hook executable
 │  ├─ StatusPipe.cs     Named-pipe server that receives hook events
+│  ├─ Remote/           iPhone access: the web server, pairing and network rules
+│  ├─ Web/              The phone web app (plain HTML, CSS and JavaScript, built into the exe)
 │  └─ Terminal/         ConPTY, VT parser and terminal view
 ├─ hook/                SkreetOs.Hook.exe, the Claude Code hook that reports pane status
 ├─ tests/               Discovery.csproj, the console test runner
@@ -175,7 +202,7 @@ SkreetOs/
 
 | What | Where |
 |---|---|
-| Settings | `%USERPROFILE%\.skreetos\config.json` |
+| Settings, and paired phones (a hash of each phone's token) | `%USERPROFILE%\.skreetos\config.json` |
 | History, tasks, projects | `%USERPROFILE%\.skreetos\skreetos.db` |
 | Facts | `%USERPROFILE%\.skreetos\context\` |
 | Task worktrees | `%USERPROFILE%\.skreetos\worktrees\` |
@@ -187,7 +214,11 @@ SkreetOs/
 
 ## Security notes
 
-- **No network listener.** Hook events travel over a named pipe that only your Windows account can open.
+- **No network listener by default.** Hook events travel over a named pipe that only your Windows account can open.
+- **iPhone access** (off until you turn it on). Tailscale is the network layer: it decides which devices can reach the port, and encrypts the traffic. On top of that, SkreetOs wants a paired device for everything:
+  - A pairing code works once, for 10 minutes, and ends after five wrong tries. It's traded for a random 256-bit token in a cookie that scripts can't read. SkreetOs keeps only its SHA-256 hash and compares it in constant time. **Remove** cuts a phone off at once, and a phone unused for 90 days has to pair again.
+  - Requests from public addresses, Tailscale Funnel, other websites (Origin check) and unknown host names (DNS rebinding) are refused. There is no request log, so codes, tokens and chats aren't written anywhere.
+  - A paired phone can do what you can: start agents and approve commands. Pair only your own, and remove one you lose.
 - **Hook integrity.** Claude never runs the hook from `App\`, because an agent working inside this repo could swap it. `build.ps1` builds the hook's SHA-256 into SkreetOs, and SkreetOs runs a verified, locked copy from `%LOCALAPPDATA%\SkreetOs\hook\`. If that copy doesn't match, SkreetOs replaces it from a matching build, or runs the turn without hooks and says so in the pane (`src\HookGuard.cs`).
 - **Fact screening.** Facts that look like secrets or prompt injection are held back, so a line another program writes into a facts file can't take over later chats.
 - **Approvals.** Agents ask before doing anything outside their permission mode, and you see the exact command, file or URL first.
@@ -202,4 +233,4 @@ SkreetOs/
 
 ---
 
-Third-party: [Markdig](https://github.com/xoofx/markdig) (BSD-2-Clause, see `src/Markdig.LICENSE.txt`), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0, includes the GPL-3.0 eSpeak NG) and the [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) voice model (Apache-2.0).
+Third-party: [Markdig](https://github.com/xoofx/markdig) (BSD-2-Clause, see `src/Markdig.LICENSE.txt`), [QRCoder](https://github.com/codebude/QRCoder) (MIT), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0, includes the GPL-3.0 eSpeak NG) and the [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) voice model (Apache-2.0).

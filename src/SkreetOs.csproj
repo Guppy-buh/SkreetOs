@@ -27,6 +27,10 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Discovery" />
     <PackageReference Include="Markdig" Version="1.6.0" />
+    <!-- The phone web app (Remote\RemoteServer.cs): Kestrel, the pairing QR code and the pages in Web\. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+    <EmbeddedResource Include="Web\**" LogicalName="web/%(Filename)%(Extension)" />
     <!-- Runs the voices in NeuralVoices.cs. Stay on 1.x: 2.0 silently skips words its dictionary doesn't have ("xaml"). -->
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="1.13.8" />
     <!-- Its native libraries for other systems (300 MB) stay out of the build. -->

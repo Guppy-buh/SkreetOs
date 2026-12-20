@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SkreetOs</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0E0E10" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F5F5F7" media="(prefers-color-scheme: light)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SkreetOs">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <button id="back" class="quiet" aria-label="Back" hidden>‹</button>
+    <h1 id="title">SkreetOs</h1>
+    <button id="action" class="quiet" hidden></button>
+  </header>
+  <p id="offline" role="status" hidden>Reconnecting to SkreetOs…</p>
+  <main id="main" tabindex="-1"></main>
+  <form id="composer" hidden>
+    <textarea id="text" rows="1" maxlength="20000"></textarea>
+    <button id="send" aria-label="Send">↑</button>
+  </form>
+  <nav id="tabs" hidden>
+    <a href="#tasks">Tasks</a>
+    <a href="#agents">Agents</a>
+    <a href="#needs">Needs you <span id="badge" hidden></span></a>
+    <a href="#chat">Orchestrator</a>
+  </nav>
+</div>
+<p id="toast" role="status" aria-live="polite"></p>
+<noscript>SkreetOs needs JavaScript.</noscript>
+<script src="/app.js"></script>
+</body>
+</html>

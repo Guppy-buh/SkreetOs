@@ -96,6 +96,15 @@ namespace SkreetOs
         public bool SayPaneName { get; set; } = true;    // say the pane's name when a different pane starts talking
     }
 
+    // The phone web app's server (Remote\RemoteServer.cs, MainWindow.Remote.cs). Off until you turn it on.
+    public class RemoteSettings
+    {
+        public bool Enabled { get; set; }
+        public string Listen { get; set; } = "tailscale";   // RemoteNetwork.Modes: tailscale, local or all
+        public int Port { get; set; } = RemoteNetwork.DefaultPort;
+        public List<RemoteDevice> Devices { get; set; } = new();   // paired phones (token hashes only)
+    }
+
     public class HelperSettings
     {
         public bool LiveStatus { get; set; } = true;     // a one-phrase status for each prompt, in the pane's header
@@ -177,6 +186,8 @@ namespace SkreetOs
         public TerminalSettings Terminal { get; set; } = new TerminalSettings();
         // The orchestrator chat (Orchestrator.cs, MainWindow.Orchestrator.cs).
         public OrchestratorSettings Orchestrator { get; set; } = new OrchestratorSettings();
+        // Using SkreetOs from a phone over Tailscale (Remote\RemoteServer.cs).
+        public RemoteSettings Remote { get; set; } = new RemoteSettings();
         // Appearance (Themes.cs): mode, background, highlight, glass, corners, density. Null in older files: Load fills it.
         public AppearanceSettings Appearance { get; set; }
 
@@ -226,6 +237,10 @@ namespace SkreetOs
             c.MaxAgents = AgentLimit.Normalize(c.MaxAgents);
             c.Voice ??= new VoiceSettings();
             c.Worktrees ??= new WorktreeSettings();
+            c.Remote ??= new RemoteSettings();
+            c.Remote.Listen = RemoteNetwork.Mode(c.Remote.Listen);
+            c.Remote.Port = RemoteNetwork.Port(c.Remote.Port);
+            c.Remote.Devices ??= new();
             if (c.Worktrees.ArchiveRetentionDays < 0) c.Worktrees.ArchiveRetentionDays = WorktreeArchive.DefaultRetentionDays;
             return c;
         }

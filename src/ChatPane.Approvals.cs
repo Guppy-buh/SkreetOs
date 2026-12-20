@@ -60,6 +60,17 @@ namespace SkreetOs
             return true;
         }
 
+        // --snapshot only: a demo request's token, as if a turn were running.
+        internal void SnapshotHook(string token) => hookToken = token;
+
+        // Answers one request from the phone (MainWindow.Remote.cs). False when it has already ended.
+        internal bool AnswerApproval(string id, ApprovalChoice choice)
+        {
+            if (!approvalCards.TryGetValue(id, out var entry) || !Approvals.Pending.Any(r => r.Id == id)) return false;
+            Answer(entry.Request, choice);
+            return true;
+        }
+
         // Tools you allowed live during the current turn (cleared when a turn starts or ends).
         readonly HashSet<string> allowedLive = new(StringComparer.OrdinalIgnoreCase);
 

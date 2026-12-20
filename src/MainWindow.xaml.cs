@@ -38,6 +38,7 @@ namespace SkreetOs
             StartupCheck.IsChecked = App.Config.StartWithWindows;
             InitAlertSettings();
             InitVoiceSettings();   // MainWindow.Voice.cs
+            InitRemoteSettings();   // MainWindow.Remote.cs: the phone web app
             AgentSearch.TextChanged += (s, e) => AgentSearchHint.Visibility = AgentSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             BuildEccButtons();

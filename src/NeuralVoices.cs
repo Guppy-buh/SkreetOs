@@ -11,18 +11,23 @@ using SherpaOnnx;
 
 namespace SkreetOs
 {
-    public sealed record NeuralVoice(string Id, string Name, int Speaker);
+    // Gain: how much the voice is raised to a normal speech level (about -14 dBFS), so they all sound equally loud.
+    public sealed record NeuralVoice(string Id, string Name, int Speaker, float Gain);
 
     // SkreetOs's own voices: the Kokoro speech model, run on this PC's processor (sherpa-onnx). Nothing goes online.
     // get-voices.ps1 (run by build.ps1) downloads the model once. It is loaded when first needed (about 600 MB of
     // memory) and unloaded after a few quiet minutes.
     public static class NeuralVoices
     {
-        // Speaker: the voice's number in the model (af_heart, am_michael). The first is the default.
+        // Speaker: the voice's number in the model (af_ and am_: American). The first is the default.
         public static readonly IReadOnlyList<NeuralVoice> All = new[]
         {
-            new NeuralVoice("kokoro:heart", "Heart (female)", 3),
-            new NeuralVoice("kokoro:michael", "Michael (male)", 16),
+            new NeuralVoice("kokoro:heart", "Heart (female)", 3, 3f),
+            new NeuralVoice("kokoro:bella", "Bella (female)", 2, 2.6f),
+            new NeuralVoice("kokoro:sarah", "Sarah (female)", 9, 2.35f),
+            new NeuralVoice("kokoro:michael", "Michael (male)", 16, 3f),
+            new NeuralVoice("kokoro:fenrir", "Fenrir (male)", 14, 2f),
+            new NeuralVoice("kokoro:puck", "Puck (male)", 18, 1.85f),
         };
 
         public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -60,7 +65,7 @@ namespace SkreetOs
                 });
                 try
                 {
-                    foreach (var samples in ready.GetConsumingEnumerable(cancel)) speaker.Play(samples, volume / 100f, cancel);
+                    foreach (var samples in ready.GetConsumingEnumerable(cancel)) speaker.Play(samples, voice.Gain, volume / 100f, cancel);
                 }
                 finally
                 {
@@ -176,12 +181,12 @@ namespace SkreetOs
             if (error != 0) { played.Dispose(); throw new InvalidOperationException($"No audio device is available (error {error})."); }
         }
 
-        public void Play(float[] samples, float volume, CancellationToken cancel)
+        public void Play(float[] samples, float gain, float volume, CancellationToken cancel)
         {
             cancel.ThrowIfCancellationRequested();
             if (samples.Length == 0) return;
             var pcm = new short[samples.Length];
-            for (int i = 0; i < pcm.Length; i++) pcm[i] = (short)(Louder(samples[i]) * volume * short.MaxValue);
+            for (int i = 0; i < pcm.Length; i++) pcm[i] = (short)(Louder(samples[i], gain) * volume * short.MaxValue);
             IntPtr data = Marshal.AllocHGlobal(pcm.Length * 2), header = Marshal.AllocHGlobal(HeaderSize);
             try
             {
@@ -210,12 +215,12 @@ namespace SkreetOs
             finally { Marshal.FreeHGlobal(header); Marshal.FreeHGlobal(data); }
         }
 
-        // The model speaks quietly (about -23 dBFS). Three times the amplitude is a normal speech level (-14), about twice
-        // as loud to the ear. The few peaks above Knee are rounded off below full scale, so they don't crackle.
-        const float Gain = 3f, Knee = 0.7f;
-        internal static float Louder(float sample)
+        // The model speaks quietly (-19 to -24 dBFS, depending on the voice): raise it by the voice's gain. The few peaks
+        // above Knee are rounded off below full scale, so they don't crackle.
+        const float Knee = 0.7f;
+        internal static float Louder(float sample, float gain)
         {
-            float x = sample * Gain, size = Math.Abs(x);
+            float x = sample * gain, size = Math.Abs(x);
             return size <= Knee ? x : Math.Sign(x) * (Knee + (1 - Knee) * MathF.Tanh((size - Knee) / (1 - Knee)));
         }
 

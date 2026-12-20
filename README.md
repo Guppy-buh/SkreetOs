@@ -37,7 +37,7 @@ Built with WPF on .NET 10.
 
 ### Voice
 - SkreetOs reads each new chat pane message aloud, one at a time, and says the pane's name when a different pane starts talking.
-- There are two natural voices: **Heart** (female) and **Michael** (male). They run on your PC, so no text leaves it. `build.ps1` downloads them once (about 330 MB). Your own prompts, code blocks and command output aren't read out.
+- There are six natural American voices: **Heart**, **Bella** and **Sarah** (female), **Michael**, **Fenrir** and **Puck** (male). They run on your PC, so no text leaves it. `build.ps1` downloads them once (about 330 MB). Your own prompts, code blocks and command output aren't read out.
 - The speaker button in a pane's header mutes that pane. Choose the voice, speed and volume, or turn it off, under **Settings → Connections → Voice**. Ctrl+K also has **Turn voice off** and **Stop reading**.
 
 ### Live approvals

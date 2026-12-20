@@ -93,10 +93,10 @@ static class VoiceTests
         Is(string.Concat(NeuralVoices.Split(word)), word, "long text is cut, not lost");
         Is($"{NeuralVoices.Split(string.Concat(Enumerable.Repeat("many words, ", 200))).Max(p => p.Length) <= 300}", "True", "long sentences are cut");
 
-        Is(string.Join(", ", NeuralVoices.All.Select(v => v.Name)), "Heart (female), Michael (male)", "the voices");
+        Is(string.Join(", ", NeuralVoices.All.Select(v => v.Name)), "Heart (female), Bella (female), Sarah (female), Michael (male), Fenrir (male), Puck (male)", "the voices");
         Is(NeuralVoices.Find("kokoro:michael").Name + ", " + NeuralVoices.Find("Microsoft Mark").Name + ", " + NeuralVoices.Find(null).Name,
             "Michael (male), Heart (female), Heart (female)", "a removed voice becomes the default");
-        Is($"{WaveSpeaker.Louder(0.1f):0.00} {WaveSpeaker.Louder(-0.1f):0.00} {WaveSpeaker.Louder(1f) <= 1f} {WaveSpeaker.Louder(0.3f) > WaveSpeaker.Louder(0.25f)}",
+        Is($"{WaveSpeaker.Louder(0.1f, 3):0.00} {WaveSpeaker.Louder(-0.1f, 3):0.00} {WaveSpeaker.Louder(1f, 3) <= 1f} {WaveSpeaker.Louder(0.3f, 3) > WaveSpeaker.Louder(0.25f, 3)}",
             "0.30 -0.30 True True", "louder, never past full scale");
 
         if (!NeuralVoices.Installed) { Console.WriteLine("Voice: The voices aren't downloaded (get-voices.ps1), not checked."); return; }
@@ -105,9 +105,10 @@ static class VoiceTests
             int plain = NeuralVoices.GenerateForTest("Open the file.", v).Length;
             var named = NeuralVoices.GenerateForTest("Open the SkreetOs ChatPane xaml file.", v);
             if (plain < 12000 || named.Max(MathF.Abs) < 0.05f) throw new InvalidOperationException("Voice: " + v.Name + " is silent");
-            var blocks = named.Select(WaveSpeaker.Louder).Chunk(480).Select(b => b.Average(x => (double)x * x)).ToList();
+            var blocks = named.Select(x => WaveSpeaker.Louder(x, v.Gain)).Chunk(480).Select(b => b.Average(x => (double)x * x)).ToList();
             var level = 10 * Math.Log10(blocks.Where(e => e > blocks.Max() / 1000).Average());
-            if (level is < -17 or > -10) throw new InvalidOperationException($"Voice: {v.Name} plays at {level:0.0} dBFS, not a normal speech level");
+            Console.WriteLine($"  voice: {v.Name} {level:0.0} dBFS");
+            if (level is < -16.5 or > -11.5) throw new InvalidOperationException($"Voice: {v.Name} plays at {level:0.0} dBFS, not a normal speech level");
             if (named.Length < plain * 1.5) throw new InvalidOperationException("Voice: " + v.Name + " skips words that aren't in the dictionary");
         }
         Is($"{NeuralVoices.GenerateForTest("\u2026 - !", NeuralVoices.All[0]).Length}", "0", "punctuation alone is silent");

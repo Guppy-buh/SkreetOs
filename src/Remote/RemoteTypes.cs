@@ -47,7 +47,7 @@ namespace SkreetOs
         Task<RemoteResult> CreateTask(RemoteNewTask task);
         Task<RemoteResult> MoveTask(long taskId, string to);
         Task<RemoteResult> LaunchTask(long taskId, string provider, string prompt);
-        Task<RemoteResult> SendToAgent(string agentId, string text);
+        Task<RemoteResult> SendToAgent(string agentId, string text, IReadOnlyList<string> files);   // files: full paths of what the phone uploaded
         Task<RemoteResult> StopAgent(string agentId);
         Task<RemoteResult> SendToOrchestrator(string text);
         Task<RemoteResult> ResolveNeed(long id);

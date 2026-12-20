@@ -372,11 +372,11 @@ namespace SkreetOs
             return moved ? Did($"Moved {t.Key} to {StatusName(state)}") : Couldnt($"{t.Key} can't move to {StatusName(state)} from where it is.");
         });
 
-        Task<RemoteResult> IRemoteHost.SendToAgent(string agentId, string text) => OnUi(() =>
+        Task<RemoteResult> IRemoteHost.SendToAgent(string agentId, string text, IReadOnlyList<string> files) => OnUi(() =>
         {
             if (RemotePane(agentId) is not ChatPane p) return NoAgent;
             bool queued = p.Busy;
-            return p.SendRemote(text) is string problem ? Couldnt(problem) : Did(queued ? "Queued: it goes out after this turn" : "Sent");
+            return p.SendRemote(text, files) is string problem ? Couldnt(problem) : Did(queued ? "Queued: it goes out after this turn" : "Sent");
         });
 
         Task<RemoteResult> IRemoteHost.StopAgent(string agentId) => OnUi(() =>

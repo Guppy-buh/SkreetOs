@@ -6,6 +6,7 @@ const $ = id => document.getElementById(id);
 const main = $('main'), composer = $('composer'), box = $('text');
 const state = { tasks: [], agents: [], needs: [], approvals: [], orchestrator: { messages: [] }, options: { folders: [], providers: [] } };
 const columns = { Backlog: 'Backlog', InProgress: 'In progress', Qa: 'QA', Resolved: 'Resolved', Cancelled: 'Cancelled' };
+const attached = {};          // files added to the unsent message per view, uploading or uploaded
 const drafts = {};            // unsent text per view, so a live update or a tab switch never loses it
 let paired = null, loaded = false, filter = 'Open', view = { parts: [] };
 let chat = null, detail = null;   // the open agent's messages, the open task's prompt
@@ -181,7 +182,11 @@ function approvalCard(p) {
 
 function message(m) {
   if (m.role === 'action') return h('p.msg.action' + (m.text.startsWith('✗') ? '.failed' : ''), null, m.text);
-  if (m.role === 'user') return h('div.msg.user', null, m.text.split('\n').flatMap((l, i) => i ? [h('br'), l] : [l]));
+  if (m.role === 'user') {   // attached files show as names: their folder on the PC means nothing here
+    const [, text, files] = m.text.match(/^([^]*?)\n\nAttached files:\n((?:- .+(?:\n|$))+)$/) || [null, m.text, ''];
+    return h('div.msg.user', null, text.split('\n').flatMap((l, i) => i ? [h('br'), l] : [l]),
+      files.split('\n').filter(Boolean).map(f => h('div.sent', null, '📎 ' + folderName(f.slice(2)))));
+  }
   const who = m.who || (m.role === 'watch' ? 'Watching' : 'Orchestrator');
   return h('div.msg', null, h('div.meta', null, h('span', null, who), h('span', null, time(m.atUtc))), m.text && markdown(m.text),
     m.tools?.length > 0 && h('details.tools', null, h('summary', null, m.tools.length === 1 ? m.tools[0].slice(0, 80) : m.tools.length + ' tool calls'), h('pre.wrap', null, m.tools.join('\n'))));
@@ -355,7 +360,7 @@ const views = {
     const working = a.tone === 'Working' || a.tone === 'NeedsYou';
     return {
       title: a.name, tab: 'agents', back: 'agents', parts: ['agents', 'approvals'], follow: true,
-      composer: { hint: working ? 'Queue a message for after this turn' : 'Message ' + a.name, send: text => act($('send'), `agents/${id}/messages`, { text }) },
+      composer: { hint: working ? 'Queue a message for after this turn' : 'Message ' + a.name, attach: id, send: (text, files) => act($('send'), `agents/${id}/messages`, { text, files }) },
       nodes: [
         h('div.meta', null, h('span.dot.' + a.tone, null, a.state), h('span', null, a.tool), h('span', null, folderName(a.folder)),
           a.taskId && h('a.mono', { href: '#task/' + a.taskId }, a.taskKey || 'Task')),
@@ -456,6 +461,8 @@ function draw() {
     box.placeholder = next.composer.hint;
     box.setAttribute('aria-label', next.composer.hint);
     $('send').disabled = !!next.composer.busy;
+    $('attach').hidden = !next.composer.attach;
+    if (!same) showFiles();
     if (!same) { box.value = drafts[view.draft] || ''; grow(); }
   }
   const to = stick ? main.scrollHeight - main.clientHeight : same ? top : 0;
@@ -553,12 +560,123 @@ box.addEventListener('input', () => { if (view.draft) drafts[view.draft] = box.v
 box.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover: hover)').matches) { e.preventDefault(); composer.requestSubmit(); } });
 composer.addEventListener('submit', async e => {
   e.preventDefault();
-  const text = box.value.trim(), from = view.draft;
-  if (!text || $('send').disabled || !view.composer) return;
-  if (!await view.composer.send(text)) return;   // it stays in the box to try again
+  const text = box.value.trim(), from = view.draft, files = [...attached[from] || []];
+  if (!text && !files.length || $('send').disabled || !view.composer) return;
+  if (files.some(f => f.failed)) { toast("A file didn't upload. Retry or remove it first.", true); return; }
+  if (files.some(f => !f.id)) { toast('Still uploading. Send it when the files are ready.'); return; }
+  if (!await view.composer.send(text, files.map(f => f.id))) return;   // it stays in the box to try again
+  if (files.length) { attached[from] = attached[from].filter(f => !files.includes(f)); showFiles(); }
   if (drafts[from]?.trim() === text) delete drafts[from];
   if (view.draft === from && box.value.trim() === text) { box.value = ''; grow(); }
 });
+
+// ---------------- photos, videos and files ----------------
+// Each file uploads as soon as it's picked, one at a time; the message then names their IDs. A File stays readable, so a
+// failed upload (the phone slept, or changed network) can be tried again.
+const maxFile = 2 * 1024 ** 3, maxFiles = 20;   // as in RemoteUploads.cs
+const uploads = [];
+let uploading = null;
+const size = n => n < 1024 ** 2 ? Math.max(1, Math.round(n / 1024)) + ' KB' : n < 1024 ** 3 ? (n / 1024 ** 2).toFixed(1) + ' MB' : (n / 1024 ** 3).toFixed(1) + ' GB';
+
+function showFiles() {
+  const list = view.composer?.attach && attached[view.draft] || [];
+  $('files').replaceChildren(...list.map(f => f.row));
+  $('files').hidden = !list.length;
+}
+
+function addFiles(files) {
+  const agent = view.composer?.attach, draft = view.draft;
+  if (!agent) return;
+  const list = attached[draft] ||= [];
+  for (const file of files) {
+    if (list.length >= maxFiles) { toast(`Up to ${maxFiles} files fit in one message.`, true); break; }
+    if (file.size > maxFile) { toast(file.name + ' is over 2 GB.', true); continue; }
+    const f = { file, agent, state: h('span.state', null, 'Waiting') };
+    f.retry = button('.quiet', 'Retry', () => queueUpload(f));
+    f.retry.hidden = true;
+    f.row = h('div.file', null, h('span', null, file.name), f.state, f.retry,
+      h('button.quiet', { type: 'button', 'aria-label': 'Remove ' + file.name, onclick: () => removeFile(draft, f) }, '×'));
+    list.push(f);
+    queueUpload(f);
+  }
+  showFiles();
+}
+
+function removeFile(draft, f) {
+  attached[draft] = attached[draft].filter(x => x !== f);
+  f.removed = true;
+  f.xhr?.abort();
+  if (f.id) api(`agents/${f.agent}/discard`, { file: f.id }).catch(() => {});   // otherwise the PC clears it after a day
+  showFiles();
+}
+
+function queueUpload(f) {
+  f.failed = false;
+  f.retry.hidden = true;
+  f.row.classList.remove('failed');
+  f.state.removeAttribute('role');
+  f.state.textContent = 'Waiting';
+  uploads.push(f);
+  nextUpload();
+}
+
+async function nextUpload() {
+  if (uploading || !(uploading = uploads.shift())) return;
+  const f = uploading;
+  try {
+    if (!f.removed) {
+      f.file = await readable(f.file);
+      if (!f.removed) f.id = await upload(f);
+      f.state.textContent = size(f.file.size);
+    }
+  } catch (e) {
+    f.failed = true;
+    f.retry.hidden = false;
+    f.row.classList.add('failed');
+    f.state.textContent = e.message;
+    f.state.setAttribute('role', 'alert');   // read out; the row itself shows it
+  }
+  if (f.removed && f.id) api(`agents/${f.agent}/discard`, { file: f.id }).catch(() => {});
+  uploading = null;
+  nextUpload();
+}
+
+// iPhones usually hand photos over as JPEG, but one picked under Files stays HEIC, which agents can't open. Safari can.
+async function readable(file) {
+  if (!/\.(heic|heif)$/i.test(file.name) && !/^image\/hei[cf]$/.test(file.type)) return file;
+  try {
+    const photo = await createImageBitmap(file), scale = Math.min(1, 4032 / Math.max(photo.width, photo.height));
+    const canvas = h('canvas', { width: Math.round(photo.width * scale), height: Math.round(photo.height * scale) });
+    canvas.getContext('2d').drawImage(photo, 0, 0, canvas.width, canvas.height);
+    photo.close();
+    const jpeg = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.92));
+    return jpeg ? new File([jpeg], file.name.replace(/\.hei[cf]$/i, '') + '.jpg', { type: 'image/jpeg' }) : file;
+  } catch { return file; }   // this browser can't open it either: send it as it is
+}
+
+// XMLHttpRequest, because fetch can't say how far an upload is.
+function upload(f) {
+  return new Promise((done, fail) => {
+    const x = f.xhr = new XMLHttpRequest();
+    x.open('POST', `/api/agents/${f.agent}/files?name=${encodeURIComponent(f.file.name)}`);
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.responseType = 'json';
+    x.upload.onprogress = e => { if (e.lengthComputable) f.state.textContent = Math.floor(e.loaded / e.total * 100) + '%'; };
+    x.onload = () => {
+      if (x.status === 401) signedOut();
+      if (x.status === 200 && x.response?.id) done(x.response.id);
+      else fail(new Error(x.response?.error || 'The upload failed.'));
+    };
+    x.onerror = () => fail(new Error('Interrupted'));
+    x.onabort = () => fail(new Error('Removed'));
+    x.send(f.file);
+  });
+}
+
+$('attach').onclick = () => $('pick').click();
+$('pick').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };   // emptied, so the same file can be picked again
+box.addEventListener('paste', e => { if (view.composer?.attach && e.clipboardData?.files.length) { e.preventDefault(); addFiles([...e.clipboardData.files]); } });
+
 $('back').onclick = () => location.hash = view.back;
 $('action').onclick = () => view.action.run();
 addEventListener('hashchange', draw);

@@ -18,6 +18,7 @@ internal static class RemoteTests
         Pairing();
         Network();
         TailscaleOutput();
+        FileNames();
         await Server();
         await RemoteDiffTests.Run();
     }
@@ -119,12 +120,25 @@ internal static class RemoteTests
         Check(RemoteNetwork.ServeFrom("{}", 8377).Url == null && RemoteNetwork.ServeFrom("oops", 8377).Url == null, "Nothing served");
     }
 
+    // A phone's file name ends up on the disk and in a prompt.
+    static void FileNames()
+    {
+        foreach (var (given, safe) in new[]
+        {
+            ("IMG_0001.jpeg", "IMG_0001.jpeg"), ("..\\..\\evil.exe", "evil.exe"), ("/etc/passwd", "passwd"), ("a:b?.txt", "a_b_.txt"), ("", "file"), (null, "file"), ("..", "file"),
+            ("x.txt\n- C:\\secret", "secret"), ("a\nb\u202Egpj.mov", "abgpj.mov"), ("CON.txt", "_CON.txt"), ("Été 🎉.png", "Été 🎉.png"), ("trail. ", "trail")
+        })
+            Check(RemoteUploads.SafeName(given) == safe, $"File name {given} became {RemoteUploads.SafeName(given)}");
+        Check(RemoteUploads.SafeName(new string('x', 400) + ".mov") == new string('x', 80) + ".mov", "Long names keep their extension");
+    }
+
     // ---------------- over HTTP ----------------
     static async Task Server()
     {
         var host = new FakeHost();
         var auth = new RemoteAuth();
-        var server = new RemoteServer(host, auth) { Tick = TimeSpan.FromMilliseconds(50) };
+        var folder = Path.Combine(Path.GetTempPath(), "SkreetOs-uploads-" + Guid.NewGuid().ToString("N"));
+        var server = new RemoteServer(host, auth, folder) { Tick = TimeSpan.FromMilliseconds(50) };
         await server.StartAsync(new[] { IPAddress.Loopback }, 0, "local");
         int port = server.Port;
         var site = $"http://127.0.0.1:{port}";
@@ -175,8 +189,9 @@ internal static class RemoteTests
 
             // Nothing without pairing.
             foreach (var path in new[] { "state", "events", "tasks/1", "tasks/1/changes", "tasks/1/diff?file=0123456789abcdef", "agents/a-1/messages", "nonsense" }) await Expect(401, "Unpaired GET " + path, "/api/" + path);
-            foreach (var path in new[] { "tasks", "tasks/1/move", "tasks/1/launch", "agents/a-1/messages", "agents/a-1/stop", "orchestrator", "needs/5/done", "approvals/ap1", "unpair" })
-                await Expect(401, "Unpaired POST " + path, "/api/" + path, new { text = "hi" });
+            foreach (var path in new[] { "tasks", "tasks/1/move", "tasks/1/launch", "agents/a-1/messages", "agents/a-1/files", "agents/a-1/discard", "agents/a-1/stop", "orchestrator", "needs/5/done", "approvals/ap1", "unpair" })
+                await Expect(401, "Unpaired POST " + path, "/api/" + path, new { text = "hi" }, r => { if (path.EndsWith("/files")) r.Content = Bytes(new byte[10]); });
+            Check(!Directory.Exists(folder), "An unpaired phone writes nothing");
             Check((await Ask("/api/session")).Body.Contains("false") && host.Calls.Count == 0, "Nothing reached SkreetOs");
             await Expect(403, "Wrong code", "/api/pair", new { code = "AAAA-AAAA", name = "x" });
 
@@ -244,6 +259,70 @@ internal static class RemoteTests
             var want = new[] { "create T|P|C:\\x|high|claude|True|False", "move 1 Qa", "launch 1 codex", "send a-1 hi", "stop a-1", "orchestrator plan", "need 5",
                                "approve ap1 AllowOnce", "approve ap1 DenyAndStop" };
             Check(host.Calls.SequenceEqual(want), "Actions arrive as sent: " + string.Join("; ", host.Calls));
+
+            // Photos, videos and files: uploaded first, then named by ID in a message.
+            host.Calls.Clear();
+            async Task<string> Upload(string name, byte[] bytes, string agent = "a-1")
+            {
+                var a = await Ask($"/api/agents/{agent}/files?name={Uri.EscapeDataString(name)}", new { }, r => r.Content = Bytes(bytes));
+                Check(a.Status == 200 && !a.Body.Contains("\\"), $"Upload {name}: {a.Status} {a.Body}");
+                using var d = JsonDocument.Parse(a.Body);
+                return d.RootElement.GetProperty("id").GetString();
+            }
+            string[] OnDisk() => Directory.Exists(folder) ? Directory.GetFiles(folder, "*", SearchOption.AllDirectories) : Array.Empty<string>();
+            var video = new byte[3 * 1024 * 1024 + 7];   // far over the JSON limit
+            new Random(1).NextBytes(video);
+            var (one, two) = (await Upload("image.jpg", new byte[] { 1, 2, 3 }), await Upload("image.jpg", video));
+            await Expect(200, "Message with files", "/api/agents/a-1/messages", new { text = "look", files = new[] { one, two } });
+            Check(host.Calls.SequenceEqual(new[] { "send a-1 look" }) && host.Files.Select(Path.GetFileName).SequenceEqual(new[] { "image.jpg", "image (2).jpg" }), "Files arrive with the message, in order");
+            Check(File.ReadAllBytes(host.Files[1]).SequenceEqual(video), "The file is intact");
+            await Expect(409, "Files sent twice", "/api/agents/a-1/messages", new { text = "again", files = new[] { one } });
+            await Expect(200, "Only a file", "/api/agents/a-1/messages", new { text = "", files = new[] { await Upload("notes.pdf", new byte[5]) } });
+            Check(host.Files.Count == 1 && host.Files[0].EndsWith("notes.pdf"), "A message can be just a file");
+
+            var mine = await Upload("b.txt", new byte[5]);
+            await Expect(409, "Another agent's file", "/api/agents/b-2/messages", new { text = "x", files = new[] { mine } });
+            await Expect(409, "A path instead of an ID", "/api/agents/a-1/messages", new { text = "x", files = new[] { "C:\\Windows\\win.ini" } });
+            await Expect(400, "Too many files", "/api/agents/a-1/messages", new { text = "x", files = Enumerable.Repeat(mine, RemoteUploads.MaxPerMessage + 1) });
+            var phone = cookie;
+            cookie = (await Ask("/api/pair", new { code = auth.NewCode(), name = "other" })).Raw.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
+            await Expect(409, "Another phone's file", "/api/agents/a-1/messages", new { text = "x", files = new[] { mine } });
+            cookie = phone;
+            host.Refuse = "Busy";
+            await Expect(409, "Refused message", "/api/agents/a-1/messages", new { text = "x", files = new[] { mine } });
+            host.Refuse = null;
+            await Expect(200, "Its files can be sent again", "/api/agents/a-1/messages", new { text = "x", files = new[] { mine } });
+            var gone = await Upload("gone.txt", new byte[5]);
+            int before = OnDisk().Length;
+            await Expect(200, "Discard", "/api/agents/a-1/discard", new { file = gone });
+            await Expect(200, "Discard a sent file", "/api/agents/a-1/discard", new { file = mine });
+            Check(OnDisk().Length == before - 1 && File.Exists(host.Files[0]), "Discarding deletes only what wasn't sent");
+
+            void File5(HttpRequestMessage r) => r.Content = Bytes(new byte[5]);
+            await Expect(404, "File for an unknown agent", "/api/agents/zzz/files?name=a.txt", new { }, File5);
+            await Expect(415, "File as JSON", "/api/agents/a-1/files?name=a.txt", new { });
+            await Expect(403, "File from another site", "/api/agents/a-1/files?name=a.txt", new { }, r => { File5(r); From("http://evil.example")(r); });
+            async Task<string> Raw(long length, int send)   // announces length bytes, sends some and hangs up
+            {
+                using var tcp = new TcpClient();
+                await tcp.ConnectAsync(IPAddress.Loopback, port);
+                var s = tcp.GetStream();
+                await s.WriteAsync(Encoding.ASCII.GetBytes($"POST /api/agents/a-1/files?name=cut.mov HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {site}\r\nCookie: {cookie}\r\n" +
+                    $"Content-Type: application/octet-stream\r\nContent-Length: {length}\r\n\r\n"));
+                if (send > 0) { await s.WriteAsync(new byte[send]); await Task.Delay(300); return null; }
+                return await new StreamReader(s).ReadLineAsync();
+            }
+            Check((await Raw(RemoteUploads.MaxFile + 1, 0)).Contains("413"), "Too large a file is refused before it's sent");
+            before = OnDisk().Length;
+            await Raw(1000, 500);
+            for (int i = 0; i < 50 && OnDisk().Length != before; i++) await Task.Delay(100);
+            Check(OnDisk().Length == before, "A cut-off upload leaves nothing behind");
+
+            // Sent files are cleared after 30 days, at the next upload.
+            File.SetLastWriteTimeUtc(host.Files[0], DateTime.UtcNow.AddDays(-31));
+            await Upload("new.txt", new byte[5]);
+            Check(!File.Exists(host.Files[0]), "Old files are cleared");
+            host.Calls.Clear();
 
             // A message that looks like it holds a key is held back until you say Send anyway, and never comes back unmasked.
             host.Calls.Clear();
@@ -320,15 +399,27 @@ internal static class RemoteTests
             try { await second.StartAsync(new[] { IPAddress.Loopback }, port, "local"); } catch (IOException) { taken = true; }
             Check(taken && !second.Running, "Port in use");
         }
-        finally { await server.StopAsync(); }
+        finally
+        {
+            await server.StopAsync();
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
         Check(!server.Running, "Stopped");
         using var probe = new TcpListener(IPAddress.Loopback, port);   // stopping frees the port
         probe.Start();
         probe.Stop();
     }
 
+    static ByteArrayContent Bytes(byte[] bytes)
+    {
+        var c = new ByteArrayContent(bytes);
+        c.Headers.ContentType = new("application/octet-stream");
+        return c;
+    }
+
     internal sealed class FakeHost : IRemoteHost
     {
+        public IReadOnlyList<string> Files = Array.Empty<string>();   // what the last message came with
         public readonly List<string> Calls = new();
         public string Refuse;
         public volatile string Title = "First task";
@@ -359,7 +450,7 @@ internal static class RemoteTests
         public Task<RemoteResult> CreateTask(RemoteNewTask t) => Did($"create {t.Title}|{t.Prompt}|{t.Folder}|{t.Priority}|{t.Provider}|{t.Launch}|{t.Worktree}");
         public Task<RemoteResult> MoveTask(long id, string to) => Did($"move {id} {to}");
         public Task<RemoteResult> LaunchTask(long id, string provider, string prompt) => Did($"launch {id} {provider}");
-        public Task<RemoteResult> SendToAgent(string id, string text) => Did($"send {id} {text}");
+        public Task<RemoteResult> SendToAgent(string id, string text, IReadOnlyList<string> files) { Files = files; return Did($"send {id} {text}"); }
         public Task<RemoteResult> StopAgent(string id) => Did("stop " + id);
         public Task<RemoteResult> SendToOrchestrator(string text) => Did("orchestrator " + text);
         public Task<RemoteResult> ResolveNeed(long id) => Did("need " + id);

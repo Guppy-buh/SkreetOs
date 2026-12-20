@@ -1057,8 +1057,8 @@ namespace SkreetOs
         }
 
         // A message from the phone (MainWindow.Remote.cs): sent, or queued while a turn runs. What you were writing here,
-        // attached files included, stays as it is. Returns why it couldn't be sent, or null.
-        internal string SendRemote(string text)
+        // attached files included, stays as it is. sent: files that came with it, attached like your own. Returns why it couldn't be sent, or null.
+        internal string SendRemote(string text, IReadOnlyList<string> sent)
         {
             if (stopping) return PaneName + " is stopping. Try again in a moment.";
             if (!Busy && ChatRunner.Availability(Tool) is string problem) return problem;
@@ -1066,7 +1066,8 @@ namespace SkreetOs
             var (draft, caret) = (Input.Text, Input.CaretIndex);
             var files = chips.Where(c => !c.IsFolder).ToList();
             foreach (var f in files) chips.Remove(f);
-            _ = SendAsync(text);   // takes the prompt before its first await, so the draft can go straight back
+            foreach (var f in sent) AddChip(f, false);
+            _ = SendAsync(text);   // takes the prompt and files before its first await, so the draft can go straight back
             foreach (var f in files) chips.Add(f);
             Input.Text = draft; Input.CaretIndex = caret;
             return null;

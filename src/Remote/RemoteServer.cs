@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 
 namespace SkreetOs
 {
@@ -18,23 +19,24 @@ namespace SkreetOs
     // the page from src\Web, a small JSON API over IRemoteHost, and /api/events, a server-sent event stream.
     // Every request passes, in order:
     //   · the caller's address (never a public one), no Tailscale Funnel, and a Host name this PC goes by
-    //   · for /api: not from another site, and a change (POST) needs a matching Origin and a JSON body
+    //   · for /api: not from another site, and a change (POST) needs a matching Origin and a JSON body (a file: its bytes)
     //   · for everything but /api/session and /api/pair: a paired device's cookie (RemoteAuth.cs)
     // There is no request log, so codes, tokens and chats aren't written anywhere.
     public sealed class RemoteServer
     {
-        public const int MaxBody = 128 * 1024, MaxText = 20000, MaxStreams = 16;
+        public const int MaxBody = 128 * 1024, MaxText = 20000, MaxStreams = 16, MaxUploads = 4;
         const string FunnelHeader = "Tailscale-Funnel-Request";
         static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
         static readonly Lazy<Dictionary<string, (byte[] Body, string Type, string ETag)>> Assets = new(LoadAssets);
 
         readonly IRemoteHost host;
         readonly RemoteAuth auth;
+        readonly RemoteUploads uploads;
         readonly SemaphoreSlim reading = new(1, 1);
         WebApplication app;
         CancellationTokenSource stopping;
         string mode = "tailscale";
-        int streams;
+        int streams, uploading;
 
         Dictionary<string, string> sections;   // the last state read, one JSON text per part
         long sectionsAt, sectionsVersion = -1, version;
@@ -45,7 +47,9 @@ namespace SkreetOs
         public bool Running => app != null;
         public int Port { get; private set; }
 
-        public RemoteServer(IRemoteHost host, RemoteAuth auth) { this.host = host; this.auth = auth; }
+        // uploadFolder: where files from phones go, null = the usual place (RemoteUploads.cs).
+        public RemoteServer(IRemoteHost host, RemoteAuth auth, string uploadFolder = null)
+        { this.host = host; this.auth = auth; uploads = new RemoteUploads(uploadFolder); }
 
         // on: the addresses to listen on, null = every interface. Throws IOException when the port is taken.
         public async Task StartAsync(IReadOnlyList<IPAddress> on, int port, string mode)
@@ -129,11 +133,13 @@ namespace SkreetOs
             bool post = HttpMethods.IsPost(c.Request.Method);
             if (!post && !HttpMethods.IsGet(c.Request.Method)) { await Error(c, 405, "Not allowed."); return; }
             if (post && !SameOrigin(c)) { await Error(c, 403, "Cross-site request refused."); return; }
-            if (post && c.Request.ContentType?.Split(';')[0].Trim() != "application/json") { await Error(c, 415, "Send JSON."); return; }
 
             // "/api/tasks/12/move" → route "POST tasks * move", id "12"
             var path = c.Request.Path.Value.Split('/', StringSplitOptions.RemoveEmptyEntries).Skip(1).ToArray();
             var route = (post ? "POST " : "GET ") + string.Join(" ", path.Select((p, i) => i == 1 ? "*" : p));
+            bool upload = route == "POST agents * files";
+            if (post && c.Request.ContentType?.Split(';')[0].Trim() != (upload ? "application/octet-stream" : "application/json"))
+            { await Error(c, 415, upload ? "Send the file's bytes." : "Send JSON."); return; }
             var token = c.Request.Cookies[CookieName(c)];
             var device = auth.Check(token);
 
@@ -144,6 +150,7 @@ namespace SkreetOs
                 return;
             }
             if (device == null && route != "POST pair") { await Error(c, 401, "Pair this phone first."); return; }
+            if (upload) { await Receive(c, device, Uri.UnescapeDataString(path[1])); return; }
             JsonElement body = default;
             if (post)
             {
@@ -164,7 +171,9 @@ namespace SkreetOs
             long number = long.TryParse(id, out var n) ? n : -1;
             string text = Util.Str(body, "text")?.Trim(), prompt = Util.Str(body, "prompt")?.Trim();
             if (text?.Length > MaxText || prompt?.Length > MaxText) { await Error(c, 400, $"Keep it under {MaxText:N0} characters."); return; }
-            if (route is "POST orchestrator" or "POST agents * messages" && string.IsNullOrEmpty(text)) { await Error(c, 400, "Write a message first."); return; }
+            var files = route == "POST agents * messages" ? Strings(body, "files") : new List<string>();   // IDs from "agents * files"
+            if (files.Count > RemoteUploads.MaxPerMessage) { await Error(c, 400, $"Send up to {RemoteUploads.MaxPerMessage} files at a time."); return; }
+            if (route is "POST orchestrator" or "POST agents * messages" && string.IsNullOrEmpty(text) && files.Count == 0) { await Error(c, 400, "Write a message first."); return; }
             if (route == "POST tasks" && string.IsNullOrEmpty(prompt)) { await Error(c, 400, "Write what the task is about."); return; }
             // Looks like a key: the phone asks Edit or Send anyway, and only the second sends it again with sendAnyway.
             // The answer carries the masked form only. A launch without a prompt sends the one the task was saved with.
@@ -203,7 +212,23 @@ namespace SkreetOs
                     break;
                 case "POST tasks * move": await Done(c, await host.MoveTask(number, Util.Str(body, "to"))); break;
                 case "POST tasks * launch": await Done(c, await host.LaunchTask(number, Util.Str(body, "provider"), prompt)); break;
-                case "POST agents * messages": await Done(c, await host.SendToAgent(id, text)); break;
+                case "POST agents * messages":
+                    if (uploads.Take(device, id, files) is not { } taken)
+                    { await Error(c, 409, "An attached file was already sent or isn't on the PC any more. Remove it, or add it again."); break; }
+                    bool sent = false;
+                    try
+                    {
+                        var r = await host.SendToAgent(id, text ?? "", taken.Select(u => u.Path).ToList());
+                        sent = r.Ok;
+                        if (!sent) uploads.Return(taken);   // before the answer, so the phone can try again at once
+                        await Done(c, r);
+                    }
+                    catch when (!sent) { uploads.Return(taken); throw; }
+                    break;
+                case "POST agents * discard":
+                    uploads.Discard(device, id, Util.Str(body, "file"));
+                    await Send(c, 200, new { message = "Removed" });
+                    break;
                 case "POST agents * stop": await Done(c, await host.StopAgent(id)); break;
                 case "POST orchestrator": await Done(c, await host.SendToOrchestrator(text)); break;
                 case "POST needs * done": await Done(c, await host.ResolveNeed(number)); break;
@@ -218,6 +243,37 @@ namespace SkreetOs
                 default: await Error(c, 404, "Not found."); break;
             }
         }
+
+        // ---------------- files from the phone ----------------
+        // POST agents/<id>/files?name=IMG_1.jpeg with the file as the body, streamed to disk. Answers the ID to send it with.
+        async Task Receive(HttpContext c, string device, string agent)
+        {
+            if (c.Request.ContentLength is not long size) { await Error(c, 411, "The file's size is missing."); return; }
+            if (size > RemoteUploads.MaxFile) { await Error(c, 413, "That file is over 2 GB."); return; }
+            if (await host.AgentMessages(agent) == null) { await Error(c, 404, "That agent isn't open in SkreetOs any more."); return; }
+            if (!uploads.HasRoom(size)) { await Error(c, 507, "The PC is too low on disk space for that file."); return; }
+            if (Interlocked.Increment(ref uploading) > MaxUploads)
+            {
+                Interlocked.Decrement(ref uploading);
+                await Error(c, 503, "Other files are still uploading. Try again in a moment.");
+                return;
+            }
+            try
+            {
+                c.Features.Get<IHttpMaxRequestBodySizeFeature>().MaxRequestBodySize = RemoteUploads.MaxFile;   // this request only
+                using var ended = CancellationTokenSource.CreateLinkedTokenSource(c.RequestAborted, stopping.Token);
+                var saved = await uploads.Save(device, agent, c.Request.Query["name"].ToString(), c.Request.Body, size, ended.Token);
+                if (saved == null) await Error(c, 400, "The file didn't arrive complete. Try again.");
+                else await Send(c, 200, new { id = saved.Id, name = Path.GetFileName(saved.Path) });
+            }
+            catch (Exception ex) when (ex is IOException and not BadHttpRequestException or UnauthorizedAccessException && !c.RequestAborted.IsCancellationRequested && !c.Response.HasStarted)
+            { await Error(c, 507, "The PC couldn't save that file."); }
+            finally { Interlocked.Decrement(ref uploading); }
+        }
+
+        static List<string> Strings(JsonElement body, string name) =>
+            body.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array
+                ? list.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToList() : new();
 
         // ---------------- live updates ----------------
         // One named event per part of the state (tasks, agents, needs…): all of them on connecting, then only what changed.

@@ -25,6 +25,9 @@
   <p id="offline" role="status" hidden>Reconnecting to SkreetOs…</p>
   <main id="main" tabindex="-1"></main>
   <form id="composer" hidden>
+    <div id="files" role="group" aria-label="Attached files" hidden></div>
+    <input id="pick" type="file" multiple hidden>
+    <button id="attach" type="button" aria-label="Add photos, videos or files" hidden>+</button>
     <textarea id="text" rows="1" maxlength="20000"></textarea>
     <button id="send" aria-label="Send">↑</button>
   </form>

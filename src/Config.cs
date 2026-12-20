@@ -157,6 +157,7 @@ namespace SkreetOs
         public AlertSettings Alerts { get; set; } = new AlertSettings();
         public VoiceSettings Voice { get; set; } = new VoiceSettings();
         public bool StartWithWindows { get; set; } = true;
+        public bool DailyBackup { get; set; }   // keep one daily copy of skreetos.db (DbBackup.cs, MainWindow.Backup.cs)
         public bool CompactRows { get; set; }   // tables use compact rows (25px) instead of comfortable (31px)
         public string OverviewChartMetric { get; set; } = "sessions";   // Overview activity chart: sessions, messages or tokens
         public bool FirstRunDone { get; set; }

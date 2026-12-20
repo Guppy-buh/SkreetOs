@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+#if !SKREETOS_WEB
 using Microsoft.Win32;
+#endif
 
 namespace SkreetOs
 {
@@ -154,6 +156,7 @@ namespace SkreetOs
         public void Turn(string id, bool on) => Off = on ? Off.Where(x => x != id).ToList() : Off.Append(id).Distinct().ToList();
     }
 
+#if !SKREETOS_WEB
     // Settings → Appearance (Themes.cs). Strings so config.json stays readable; Normalized() fixes anything invalid.
     public class AppearanceSettings
     {
@@ -230,6 +233,8 @@ namespace SkreetOs
         }
     }
 
+#endif
+
     public class AppConfig
     {
         public string Theme { get; set; } = "SkreetOs";
@@ -268,12 +273,14 @@ namespace SkreetOs
         public OrchestratorSettings Orchestrator { get; set; } = new OrchestratorSettings();
         // Using SkreetOs from a phone over Tailscale (Remote\RemoteServer.cs).
         public RemoteSettings Remote { get; set; } = new RemoteSettings();
+#if !SKREETOS_WEB
         // Appearance (Themes.cs): mode, background, highlight, glass, corners, density. Null in older files: Load fills it.
         public AppearanceSettings Appearance { get; set; }
         public CatSettings Cat { get; set; } = new CatSettings();   // the pixel cat (Cat\CatLayer.cs)
+#endif
 
-        public static readonly string Dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".skreetos");
-        public static string FilePath { get; internal set; } = System.IO.Path.Combine(Dir, "config.json");   // tests use their own
+        public static string Dir => Platform.DataDir;
+        public static string FilePath { get; internal set; } = System.IO.Path.Combine(Platform.ConfigDir, "config.json");   // tests use their own
         static readonly JsonSerializerOptions Opts = new JsonSerializerOptions { WriteIndented = true };
 
         public SourceConfig For(string id)
@@ -314,10 +321,14 @@ namespace SkreetOs
         // Older config files have no Appearance yet: start from the defaults, keeping the old compact-rows choice.
         static AppConfig WithDefaults(AppConfig c)
         {
+#if !SKREETOS_WEB
             c.Appearance ??= new AppearanceSettings { Density = c.CompactRows ? "Compact" : "Comfortable" };
+#endif
             c.MaxAgents = AgentLimit.Normalize(c.MaxAgents);
             c.Voice ??= new VoiceSettings();
+#if !SKREETOS_WEB
             c.Cat = (c.Cat ?? new CatSettings()).Normalized();
+#endif
             c.Helpers ??= new HelperSettings();
             c.Helpers.Normalize();
             c.Worktrees ??= new WorktreeSettings();
@@ -337,13 +348,14 @@ namespace SkreetOs
                 foreach (var key in new List<string>(Viewed.Keys))
                     if (Viewed[key] < cutoff) Viewed.Remove(key);
             }
-            Directory.CreateDirectory(Dir);
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(FilePath));
             var tmp = FilePath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(this, Opts));
             File.Move(tmp, FilePath, true);
         }
     }
 
+#if !SKREETOS_WEB
     public static class Autostart
     {
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -366,4 +378,5 @@ namespace SkreetOs
             return key?.GetValue(Name) is string s && s.Contains(Environment.ProcessPath ?? "\u0000", StringComparison.OrdinalIgnoreCase);
         }
     }
+#endif
 }

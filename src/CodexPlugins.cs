@@ -178,13 +178,15 @@ namespace SkreetOs
             // Codex's app server can take a while to start and list its apps.
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             var token = timeout.Token;
-            var info = new ProcessStartInfo(EccTools.FindNode())
+            var info = new ProcessStartInfo
             {
                 WorkingDirectory = Directory.Exists(folder) ? folder : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                ArgumentList = { ChatRunner.CodexScript(), "app-server" }
+                ArgumentList = { "app-server" }
             };
+            CliLauncher.Use(info, "codex", ChatRunner.CodexScript, "The Codex CLI was not found.");
+            if (!OperatingSystem.IsWindows()) CliLauncher.Prepare(info);
             using var process = Process.Start(info);
             process.ErrorDataReceived += (_, _) => { };
             process.BeginErrorReadLine();

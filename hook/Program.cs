@@ -27,7 +27,7 @@ static class Program
     {
         var pipe = Environment.GetEnvironmentVariable("SKREETOS_PIPE");
         var token = Environment.GetEnvironmentVariable("SKREETOS_HOOK_TOKEN");
-        if (string.IsNullOrEmpty(pipe) || string.IsNullOrEmpty(token) || !pipe.StartsWith("skreetos-status-", StringComparison.Ordinal)) return;
+        if (string.IsNullOrEmpty(pipe) || string.IsNullOrEmpty(token) || !Path.GetFileName(pipe).StartsWith("skreetos-status-", StringComparison.Ordinal)) return;
 
         string input;
         using (var stdin = Console.OpenStandardInput())

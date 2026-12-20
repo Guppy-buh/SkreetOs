@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+#if !SKREETOS_WEB
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+#endif
 
 namespace SkreetOs
 {
@@ -53,6 +55,8 @@ namespace SkreetOs
         static readonly Regex KeyNearby = new(@"\b(?:key|token|secret|password|credentials?)\b[^\r\n]{0,30}$", Loose);
         static readonly Regex HashNearby = new(@"\b(?:hash|sha\d*|md5|commit|checksum|digest|fingerprint|etag|revision|rev|public[_\- ]key)\b[^\r\n]{0,40}$", Loose);
         static readonly Regex NotAKeyBefore = new(@"(?:base64,|ssh-(?:rsa|ed25519)\s|ecdsa-\S{1,40}\s|https?://\S{0,2000})$", Loose);
+
+        public const string Advice = "Agents and their providers keep what you send. It's safer to put the key in an environment variable or the tool's own sign-in, and tell the agent its name.";
 
         // The first thing in the text that looks like a key or password, or null.
         public static SecretHit Find(string text)
@@ -123,10 +127,11 @@ namespace SkreetOs
         }
     }
 
+#if !SKREETOS_WEB
     // Asks before a message or task prompt that looks like it holds a key is sent. Edit is the default, for Enter and Esc too.
     static class SecretWarning
     {
-        public const string Advice = "Agents and their providers keep what you send. It's safer to put the key in an environment variable or the tool's own sign-in, and tell the agent its name.";
+        public const string Advice = SecretFilter.Advice;
 
         // True when it may be sent: nothing looks like a key, or you chose Send anyway. Otherwise the box gets the
         // keyboard with the suspicious part selected.
@@ -169,6 +174,8 @@ namespace SkreetOs
             return dialog;
         }
     }
+
+#endif
 
     // What every agent SkreetOs starts is told about secrets, whether or not there are facts to send.
     static class AgentRules

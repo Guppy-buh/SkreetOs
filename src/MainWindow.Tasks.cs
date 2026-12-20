@@ -239,12 +239,7 @@ namespace SkreetOs
             _ => Res("Muted")
         };
 
-        static string StatusName(TaskState s) => s switch
-        {
-            TaskState.InProgress => "In progress",
-            TaskState.Qa => "QA",
-            _ => s.ToString()
-        };
+        static string StatusName(TaskState s) => TaskRules.StatusName(s);
 
         // ---------------- cards ----------------
         Border TaskCard(TaskItem t, bool reorder)
@@ -831,21 +826,8 @@ namespace SkreetOs
             return true;
         }
 
-        // Where a task's agent works: the matching folder inside its worktree (the project may be a subfolder of the
-        // repository), else the project folder itself.
-        static string AgentFolder(TaskItem t)
-        {
-            if (!System.IO.Directory.Exists(t.Worktree ?? "")) return t.ProjectFolder;
-            var root = Git.RepoRoot(t.ProjectFolder);
-            if (root == null) return t.Worktree;
-            var rel = System.IO.Path.GetRelativePath(root, t.ProjectFolder);
-            var inside = rel == "." ? t.Worktree : System.IO.Path.Combine(t.Worktree, rel);
-            return System.IO.Directory.Exists(inside) ? inside : t.Worktree;
-        }
-
-        // The key goes first so a follow-up that names it ("AGE-012: also add tests") finds the task again.
-        static string TaskPrompt(TaskItem t, string prompt) =>
-            $"Task {t.Key} (tracked in SkreetOs's task queue).\n\n{(string.IsNullOrWhiteSpace(prompt) ? t.Title : prompt.Trim())}";
+        static string AgentFolder(TaskItem t) => TaskRules.AgentFolder(t);
+        static string TaskPrompt(TaskItem t, string prompt) => TaskRules.TaskPrompt(t, prompt);
 
         // A pane linked to a task finished a turn: a clean finish puts the task in QA for you to check.
         void TaskTurnFinished(ChatPane p)

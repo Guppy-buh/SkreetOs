@@ -7,6 +7,7 @@ using System.Text;
 namespace SkreetOs
 {
     // A read-write SQLite connection through winsqlite3.dll (ships with Windows 10/11), with bound parameters only.
+    // The Linux app sends that name to its own SQLite library (linux/app/Runtime.cs).
     // One connection, guarded by a lock: callers on any thread share it safely.
     public sealed class SqliteDb : IDisposable
     {
@@ -311,7 +312,8 @@ namespace SkreetOs
             for (int v = Version; v < Migrations.Length; v++)
             {
                 var target = v + 1;
-                var script = Migrations[v];
+                // Linux tells ~/App and ~/app apart, so two projects may differ only in case.
+                var script = OperatingSystem.IsWindows() ? Migrations[v] : Migrations[v].Replace("UNIQUE COLLATE NOCASE", "UNIQUE");
                 Db.InTransaction(() =>
                 {
                     foreach (var stmt in script.Split(';'))
@@ -362,7 +364,7 @@ namespace SkreetOs
 
         public long ProjectFor(string folder)
         {
-            folder = Path.GetFullPath(folder).TrimEnd('\\');
+            folder = Platform.TrimEnd(Path.GetFullPath(folder));
             return Db.InTransaction(() =>
             {
                 if (Db.Scalar("SELECT id FROM projects WHERE folder=?", folder) is long id) return id;

@@ -47,20 +47,7 @@ namespace SkreetOs
 
         static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-        public static string FindNode()
-        {
-            foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
-            {
-                try
-                {
-                    var p = Path.Combine(dir.Trim().Trim('"'), "node.exe");
-                    if (File.Exists(p)) return p;
-                }
-                catch { }
-            }
-            var pf = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
-            return File.Exists(pf) ? pf : null;
-        }
+        public static string FindNode() => CliLauncher.FindNode();
 
         public static string FindNpm()
         {

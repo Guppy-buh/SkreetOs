@@ -16,7 +16,7 @@ namespace SkreetOs
 
     // Receives status reports from Claude Code's hooks while a pane's turn runs (after Kairos IDE's hook observations).
     //   · Local only: a Windows named pipe (\\.\pipe\skreetos-status-<pid>) that only your Windows account can open.
-    //     No network port, no web server.
+    //     No network port, no web server. On Linux it's a Unix socket in $XDG_RUNTIME_DIR (Platform.PipeName).
     //   · Each turn gets a random token; a report without a live token is dropped.
     //   · A message is one JSON line (or the whole stream up to EOF, as older hook builds send it).
     //   · Hooks report and print nothing, except a PermissionRequest: it carries "wait":true, keeps the connection open
@@ -25,7 +25,7 @@ namespace SkreetOs
     public static class StatusPipe
     {
         public const string PipeVariable = "SKREETOS_PIPE", TokenVariable = "SKREETOS_HOOK_TOKEN";
-        public static string PipeName { get; } = "skreetos-status-" + Environment.ProcessId;
+        public static string PipeName { get; } = Platform.PipeName("skreetos-status-" + Environment.ProcessId);
         // The hook as built, in App\. Claude never runs this one: it runs HookGuard's verified copy outside the repo.
         public static string HookExe => HookGuard.Source;
         public static bool Running { get; private set; }

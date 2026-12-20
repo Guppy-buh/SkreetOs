@@ -65,7 +65,7 @@ namespace SkreetOs
 
         static string OnPath(string exe)
         {
-            foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+            foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
             {
                 try { var p = Path.Combine(dir.Trim().Trim('"'), exe); if (File.Exists(p)) return p; } catch { }
             }
@@ -73,9 +73,10 @@ namespace SkreetOs
         }
 
         // Claude Code's CLI: the native claude.exe (~/.local/bin, then PATH), else npm's claude.cmd (PATH, then
-        // %APPDATA%\npm). A .cmd is started through CliLauncher.Prepare, which runs its target directly.
+        // %APPDATA%\npm). A .cmd is started through CliLauncher.Prepare, which runs its target directly. Linux: claude.
         public static string ClaudeExe()
         {
+            if (!OperatingSystem.IsWindows()) return CliLauncher.Find("claude");
             var local = Path.Combine(Home, ".local", "bin", "claude.exe");
             return File.Exists(local) ? local : OnPath("claude.exe") ?? CliLauncher.Find("claude");
         }
@@ -84,6 +85,7 @@ namespace SkreetOs
         // %APPDATA%\npm, else through a codex.cmd shim on PATH (another npm prefix).
         public static string CodexScript()
         {
+            if (!OperatingSystem.IsWindows()) return CliLauncher.UnixCommand(CliLauncher.Find("codex")).Script;   // null when it's a native program
             var p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm", "node_modules", "@openai", "codex", "bin", "codex.js");
             return File.Exists(p) ? p : CliLauncher.NpmScript("codex");
         }

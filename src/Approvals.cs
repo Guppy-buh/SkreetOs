@@ -356,7 +356,7 @@ namespace SkreetOs
         // SkreetOs's own permission hook: the built exe (App\) and the verified copy Claude runs (HookGuard.cs). Changing
         // either is how an agent would answer its own permission requests, so it's always flagged.
         const string HookReason = "changes SkreetOs's permission hook";
-        static readonly Regex HookFiles = Rx(@"SkreetOs\.Hook\.(exe|dll)\b|SkreetOs[\\/]+hook[\\/]+[0-9a-f]{16}\b|(AppData[\\/]+Local|LOCALAPPDATA%?)[\\/]+SkreetOs[\\/]+hook\b");
+        static readonly Regex HookFiles = Rx((OperatingSystem.IsWindows() ? "" : @"SkreetOs\.Hook(?![\w.])|(\.local/+share|XDG_DATA_HOME\}?)/+skreetos/+hook\b|") + @"SkreetOs\.Hook\.(exe|dll)\b|SkreetOs[\\/]+hook[\\/]+[0-9a-f]{16}\b|(AppData[\\/]+Local|LOCALAPPDATA%?)[\\/]+SkreetOs[\\/]+hook\b");
 
         static bool TouchesHook(string path)
         {
@@ -364,7 +364,7 @@ namespace SkreetOs
             try
             {
                 var full = Path.GetFullPath(path);
-                return full.StartsWith(HookGuard.Root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+                return full.StartsWith(Platform.TrimEnd(HookGuard.Root) + Path.DirectorySeparatorChar, Platform.PathComparison);
             }
             catch { return false; }
         }
@@ -381,9 +381,9 @@ namespace SkreetOs
             if (string.IsNullOrEmpty(folder)) return false;
             try
             {
-                var root = Path.GetFullPath(folder).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+                var root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                 var full = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(folder, path));
-                return !full.StartsWith(root, StringComparison.OrdinalIgnoreCase) && !string.Equals(full + Path.DirectorySeparatorChar, root, StringComparison.OrdinalIgnoreCase);
+                return !full.StartsWith(root, Platform.PathComparison) && !string.Equals(full + Path.DirectorySeparatorChar, root, Platform.PathComparison);
             }
             catch { return true; }
         }

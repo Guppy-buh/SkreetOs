@@ -18,9 +18,12 @@ namespace SkreetOs
     // ? new and not yet added to git, R renamed from OldPath (only when renames are asked for).
     public sealed record ChangedFile(string Path, string Kind, int Added, int Removed, bool Binary, string OldPath = null);
 
+    // One line of a diff, for the Review page's diff list. Kind: add · del · hunk · meta · ctx.
+    public sealed record DiffLine(string Text, string Kind);
+
     // Git for the Review page and task worktrees (after Kairos IDE): a task can work in its own worktree on its own
     // branch, so agents never touch your checkout; you review the diff and merge it, or throw it away.
-    // Runs git.exe directly (no shell) with arguments as a list. Blocking: call it off the UI thread.
+    // Runs git directly (no shell) with arguments as a list. Blocking: call it off the UI thread.
     public static class Git
     {
         static string exe;
@@ -28,6 +31,7 @@ namespace SkreetOs
 
         static string FindExe()
         {
+            if (!OperatingSystem.IsWindows()) return CliLauncher.Find("git");
             foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
             {
                 try { var p = System.IO.Path.Combine(dir.Trim().Trim('"'), "git.exe"); if (File.Exists(p)) return p; } catch { }
@@ -45,7 +49,7 @@ namespace SkreetOs
 
         public static GitResult Run(string dir, TimeSpan timeout, params string[] args)
         {
-            if (Exe == null) return new GitResult(-1, "", "Git isn't installed (git.exe was not found on PATH).");
+            if (Exe == null) return new GitResult(-1, "", "Git isn't installed (git was not found on PATH).");
             var psi = new ProcessStartInfo(Exe)
             {
                 WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true,
@@ -75,7 +79,7 @@ namespace SkreetOs
 
         static string Line(GitResult r) => r.Ok ? (r.Out ?? "").Trim() : null;
 
-        static string Norm(string path) => string.IsNullOrEmpty(path) ? null : System.IO.Path.GetFullPath(path.Replace('/', '\\')).TrimEnd('\\');
+        static string Norm(string path) => string.IsNullOrEmpty(path) ? null : Platform.TrimEnd(System.IO.Path.GetFullPath(Platform.Native(path)));
 
         // The repository a folder belongs to, or null.
         public static string RepoRoot(string folder) =>
@@ -89,7 +93,7 @@ namespace SkreetOs
 
         static string Hash(string s)
         {
-            var bytes = SHA1.HashData(Encoding.UTF8.GetBytes(s.ToLowerInvariant()));
+            var bytes = SHA1.HashData(Encoding.UTF8.GetBytes(OperatingSystem.IsWindows() ? s.ToLowerInvariant() : s));
             return Convert.ToHexString(bytes, 0, 4).ToLowerInvariant();
         }
 
@@ -171,7 +175,7 @@ namespace SkreetOs
             try
             {
                 var root = Norm(worktree);
-                var full = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, path.Replace('/', '\\'))).TrimEnd('\\');
+                var full = Platform.TrimEnd(System.IO.Path.GetFullPath(System.IO.Path.Combine(root, Platform.Native(path))));
                 if (!IsSameOrUnder(full, root) || full.Length <= root.Length) return null;
                 for (var at = full; at.Length > root.Length; at = System.IO.Path.GetDirectoryName(at))
                     if ((Directory.Exists(at) ? new DirectoryInfo(at) : (FileSystemInfo)new FileInfo(at)) is { Exists: true, LinkTarget: not null }) return null;
@@ -247,14 +251,14 @@ namespace SkreetOs
             return commit.Ok ? null : "git commit failed: " + commit.Message;
         }
 
-        // True when path is folder itself or anywhere inside it (normalised, case-insensitive, / or \, trailing
-        // separators ignored). C:\wt\GIT-1 is not inside C:\wt\GIT-10.
+        // True when path is folder itself or anywhere inside it (normalised, trailing separators ignored; on Windows
+        // also case-insensitive and / or \). C:\wt\GIT-1 is not inside C:\wt\GIT-10.
         public static bool IsSameOrUnder(string path, string folder)
         {
             string p, f;
             try { p = Norm(path); f = Norm(folder); } catch { return false; }
             if (p == null || f == null) return false;
-            return p.Equals(f, StringComparison.OrdinalIgnoreCase) || p.StartsWith(f + "\\", StringComparison.OrdinalIgnoreCase);
+            return p.Equals(f, Platform.PathComparison) || p.StartsWith(f.EndsWith(System.IO.Path.DirectorySeparatorChar) ? f : f + System.IO.Path.DirectorySeparatorChar, Platform.PathComparison);
         }
 
         // True when every commit on branch is already in into (so deleting branch loses nothing).
@@ -398,7 +402,7 @@ namespace SkreetOs
             var target = Norm(path);
             return Lines(Run(repo, "worktree", "list", "--porcelain"))
                 .Where(l => l.StartsWith("worktree "))
-                .Any(l => string.Equals(Norm(l.Substring("worktree ".Length)), target, StringComparison.OrdinalIgnoreCase));
+                .Any(l => string.Equals(Norm(l.Substring("worktree ".Length)), target, Platform.PathComparison));
         }
     }
 }

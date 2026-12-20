@@ -93,6 +93,7 @@ namespace SkreetOs
 
         static string Cli()
         {
+            if (!OperatingSystem.IsWindows()) return CliLauncher.Find("tailscale");
             var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Tailscale", "tailscale.exe");
             return File.Exists(exe) ? exe : null;
         }

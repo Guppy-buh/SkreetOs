@@ -175,19 +175,21 @@ namespace SkreetOs
                     stdin = input;
                     break;
                 case "codex":
-                    psi = Start(EccTools.FindNode());
+                    psi = Start(null);
+                    CliLauncher.Use(psi, "codex", ChatRunner.CodexScript, "The Codex CLI was not found.");
                     var id = Guid.NewGuid().ToString("N");
                     schemaFile = Path.Combine(Scratch, id + ".schema.json");
                     outFile = Path.Combine(Scratch, id + ".out.json");
                     File.WriteAllText(schemaFile, schema);
-                    foreach (var a in new[] { ChatRunner.CodexScript(), "exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only",
+                    foreach (var a in new[] { "exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only",
                                               "-c", model != null ? "model_reasoning_effort=\"medium\"" : "model_reasoning_effort=\"low\"", "--output-schema", schemaFile, "-o", outFile, "-C", Scratch, "-" })
                         psi.ArgumentList.Add(a);
                     stdin = instructions + "\n\n---\n" + input;
                     break;
                 case "gemini":
-                    psi = Start(EccTools.FindNode());
-                    foreach (var a in new[] { GeminiProvider.Script(), "-m", model != null ? "flash" : "flash-lite", "--approval-mode", "plan", "--output-format", "json" })
+                    psi = Start(null);
+                    CliLauncher.Use(psi, "gemini", GeminiProvider.Script, "The Gemini CLI was not found.");
+                    foreach (var a in new[] { "-m", model != null ? "flash" : "flash-lite", "--approval-mode", "plan", "--output-format", "json" })
                         psi.ArgumentList.Add(a);
                     stdin = instructions + "\nReply with only a JSON object matching this JSON Schema: " + schema + "\n\n---\n" + input;
                     break;

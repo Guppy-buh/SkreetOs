@@ -26,7 +26,8 @@ namespace SkreetOs
                                         string Risk, string RiskReason, bool CanStop, DateTime ExpiresUtc);
     public sealed record RemoteOrchestrator(bool Busy, bool Watching, IReadOnlyList<RemoteMessage> Messages);
     public sealed record RemoteProvider(string Id, string Name);
-    public sealed record RemoteOptions(IReadOnlyList<string> Folders, string Folder, IReadOnlyList<RemoteProvider> Providers, string Provider);
+    public sealed record RemoteOptions(IReadOnlyList<string> Folders, string Folder, IReadOnlyList<RemoteProvider> Providers, string Provider,
+                                       bool AnyFolder = false);   // AnyFolder: a folder may be typed in (the Linux app, whose only window this is)
 
     public sealed record RemoteState(IReadOnlyList<RemoteTask> Tasks, IReadOnlyList<RemoteAgent> Agents, IReadOnlyList<RemoteNeed> Needs,
                                      IReadOnlyList<RemoteApproval> Approvals, RemoteOrchestrator Orchestrator, RemoteOptions Options);
@@ -36,7 +37,7 @@ namespace SkreetOs
     // Message is for the person: what happened, or why it couldn't.
     public sealed record RemoteResult(bool Ok, string Message);
 
-    // MainWindow implements it (MainWindow.Remote.cs); tests use a fake. Called from server threads: the host marshals.
+    // MainWindow implements it (MainWindow.Remote.cs), and so does the Linux app (linux/app/WebHost.cs); tests use a fake. Called from server threads: the host marshals.
     public interface IRemoteHost
     {
         Task<RemoteState> State();

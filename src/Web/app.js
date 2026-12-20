@@ -234,6 +234,7 @@ function changeCard(id, c) {
 
 // ---------------- views ----------------
 // Each returns { title, tab, nodes, parts (the state that redraws it), back?, action?, composer?, follow? }.
+let triedCode = null;   // the pairing code this page has already sent by itself
 const views = {
   tasks() {
     const groups = { Open: t => !closed(t), Backlog: t => t.status === 'Backlog', InProgress: t => t.status === 'InProgress', Qa: t => t.status === 'Qa', Closed: closed };
@@ -323,6 +324,8 @@ const views = {
     d.folder ||= o.folder; d.provider ||= o.provider;
     const keep = k => e => { d[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; };
     const pick = (k, items) => h('select', { onchange: keep(k) }, items.map(([v, text]) => h('option', { value: v, selected: v === d[k] }, text)));
+    const known = h('input', { value: d.folder || '', required: true, spellcheck: false, autocapitalize: 'off', placeholder: '~/projects/app', oninput: keep('folder') });
+    known.setAttribute('list', 'folders');   // the property is read-only
     return {
       title: 'New task', tab: 'tasks', back: 'tasks', parts: [],
       nodes: [h('form', { onsubmit: async e => {
@@ -331,7 +334,10 @@ const views = {
       } },
         h('label', null, 'What should be done?', h('textarea', { rows: 6, maxLength: 20000, required: true, value: d.prompt, oninput: keep('prompt') })),
         h('label', null, 'Title (optional)', h('input', { maxLength: 160, value: d.title, oninput: keep('title') })),
-        h('label', null, 'Project folder', pick('folder', o.folders.map(f => [f, folderName(f) + ' · ' + f]))),
+        // On Linux this page is SkreetOs's own window, so a folder it doesn't know yet can be typed in.
+        o.anyFolder
+          ? h('label', null, 'Project folder', known, h('datalist', { id: 'folders' }, o.folders.map(f => h('option', { value: f }))))
+          : h('label', null, 'Project folder', pick('folder', o.folders.map(f => [f, folderName(f) + ' · ' + f]))),
         h('label', null, 'Priority', pick('priority', [['', 'Automatic'], ['critical', 'Critical'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']])),
         h('label', null, 'Agent', pick('provider', o.providers.map(p => [p.id, p.name]))),
         h('label.check', null, h('input', { type: 'checkbox', checked: d.launch, onchange: keep('launch') }), 'Start the agent now'),
@@ -405,16 +411,22 @@ const views = {
 
   pair(code) {
     const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    const linux = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+    const here = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);   // the computer SkreetOs runs on
     const input = h('input', { value: code || '', autocomplete: 'off', autocapitalize: 'characters', required: true, maxLength: 12, placeholder: 'XXXX-XXXX' });
     const name = h('input', { value: /iPad/.test(navigator.userAgent) ? 'iPad' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : 'Browser', maxLength: 40, required: true });
     const problem = h('p.problem', { role: 'alert' });
+    let form;
+    // SkreetOs on Linux opened this page itself, with the code in the address: nothing to type. Each code is tried once.
+    if (here && code && code !== triedCode) { triedCode = code; setTimeout(() => form.isConnected && form.requestSubmit()); }
     return {
       title: 'Pair with SkreetOs', parts: [],
       nodes: [
-        h('p.lead', null, 'On your PC, open SkreetOs → Settings → Connections → iPhone access and click Pair a phone.'),
-        !installed && h('div.card', null, h('h2', null, 'Want it on your Home Screen?'),
+        h('p.lead', null, linux && here ? 'Start SkreetOs again (bash run-linux.sh) while it runs: it opens this page with a new code filled in.'
+          : 'On your PC, open SkreetOs → Settings → Connections → iPhone access and click Pair a phone. If SkreetOs runs on Linux, run: bash run-linux.sh --pair'),
+        !installed && !here && h('div.card', null, h('h2', null, 'Want it on your Home Screen?'),
           h('p', null, "Add it first: tap Share, then Add to Home Screen. Open SkreetOs from there and type the code in the app. The app may not share this browser's pairing, and a code works once.")),
-        h('form', { onsubmit: async e => {
+        form = h('form', { onsubmit: async e => {
           e.preventDefault();
           const b = e.target.querySelector('button');
           b.disabled = true; problem.textContent = '';

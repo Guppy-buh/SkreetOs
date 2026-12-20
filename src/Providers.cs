@@ -90,6 +90,7 @@ namespace SkreetOs
             (model ?? "").Contains("[1m]", StringComparison.OrdinalIgnoreCase) || used > 200_000 ? 1_000_000 : 200_000;
 
         public override string Availability() =>
+            !OperatingSystem.IsWindows() ? CliLauncher.UnixProblem("claude", "Claude Code's CLI", "curl -fsSL https://claude.ai/install.sh | bash") :
             ChatRunner.ClaudeExe() != null ? null : "Claude Code's CLI (claude.exe or npm's claude.cmd) was not found. Install Claude Code first.";
 
         internal override void Build(ProcessStartInfo psi, TurnPlan t)
@@ -164,7 +165,8 @@ namespace SkreetOs
 
         public override string Availability()
         {
-            if (EccTools.FindNode() == null) return "Node.js was not found, and the Codex CLI needs it.";
+            if (!OperatingSystem.IsWindows()) return CliLauncher.UnixProblem("codex", "the Codex CLI", "npm install -g @openai/codex");
+            if (CliLauncher.FindNode() == null) return "Node.js was not found, and the Codex CLI needs it.";
             return ChatRunner.CodexScript() != null ? null : "The Codex CLI was not found. Install it with: npm install -g @openai/codex";
         }
 
@@ -187,8 +189,7 @@ namespace SkreetOs
                                "If that agent is unavailable, report the problem and stop.\n\n" + t.Prompt;
                 t.Speaker += agent == "Subagent" ? " · Subagent requested" : " · " + agent;
             }
-            psi.FileName = EccTools.FindNode();
-            psi.ArgumentList.Add(ChatRunner.CodexScript() ?? throw new InvalidOperationException("The Codex CLI was not found."));
+            CliLauncher.Use(psi, "codex", ChatRunner.CodexScript, "The Codex CLI was not found.");
             if (!o.Unattended)
             {
                 psi.ArgumentList.Add("app-server");
@@ -290,15 +291,15 @@ namespace SkreetOs
 
         public override string Availability()
         {
-            if (EccTools.FindNode() == null) return "Node.js was not found, and the Gemini CLI needs it.";
+            if (!OperatingSystem.IsWindows()) return CliLauncher.UnixProblem("gemini", "the Gemini CLI", InstallHint);
+            if (CliLauncher.FindNode() == null) return "Node.js was not found, and the Gemini CLI needs it.";
             return Script() != null ? null : "The Gemini CLI was not found. Install it with: " + InstallHint + " and sign in once by running gemini.";
         }
 
         internal override void Build(ProcessStartInfo psi, TurnPlan t)
         {
             var o = t.Options;
-            psi.FileName = EccTools.FindNode();
-            psi.ArgumentList.Add(Script() ?? throw new InvalidOperationException("The Gemini CLI was not found."));
+            CliLauncher.Use(psi, "gemini", Script, "The Gemini CLI was not found.");
             if (t.Model != null) { psi.ArgumentList.Add("-m"); psi.ArgumentList.Add(t.Model); }
             var perm = o.Unattended ? UnattendedPermission : Permissions.Any(p => p.Id == o.Permission) ? o.Permission : "default";
             psi.ArgumentList.Add("--approval-mode"); psi.ArgumentList.Add(perm);

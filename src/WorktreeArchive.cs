@@ -95,11 +95,11 @@ namespace SkreetOs
                     var untracked = Must(Git.Run(worktree, "ls-files", "--others", "--exclude-standard", "-z"), "git ls-files");
                     foreach (var rel in untracked.Out.Split('\0', StringSplitOptions.RemoveEmptyEntries))
                     {
-                        var from = Path.Combine(worktree, rel.Replace('/', '\\'));
+                        var from = Path.Combine(worktree, Platform.Native(rel));
                         // Git lists a repository inside the worktree as one folder ("nested/"). Skipping it would lose it.
                         if (Directory.Exists(from)) throw new IOException($"{rel.TrimEnd('/')} is a git repository of its own, which an archive can't hold. Move it out of the worktree first");
                         if (!File.Exists(from)) continue;   // gone since git listed it
-                        var to = Path.Combine(partial, "untracked", rel.Replace('/', '\\'));
+                        var to = Path.Combine(partial, "untracked", Platform.Native(rel));
                         Directory.CreateDirectory(Path.GetDirectoryName(to));
                         File.Copy(from, to);
                         info.UntrackedFiles++;

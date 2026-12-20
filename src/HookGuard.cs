@@ -20,10 +20,14 @@ namespace SkreetOs
     //     App\'s file still matches; otherwise the turn runs without SkreetOs's hooks (Claude's normal rule: in print
     //     mode, a request that needs permission is refused) and the pane says why.
     // A new build has a new hash and so a new folder: a legitimate rebuild (applied by Restart) re-copies by itself.
+    // Linux (run-linux.sh builds the hook and its hash the same way): keeping the copy open doesn't stop anyone replacing
+    // it, so it's read afresh from its path before every turn instead, and links are refused. That is weaker: a process of
+    // yours could still swap it during a turn. Approvals.cs flags commands that touch the folder as high risk.
     // A development build (no built-in hash, e.g. dotnet build) has nothing to check against and runs without hooks.
     public static class HookGuard
     {
-        public const string FileName = "SkreetOs.Hook.exe";
+        public static readonly string FileName = OperatingSystem.IsWindows() ? "SkreetOs.Hook.exe" : "SkreetOs.Hook";
+        static readonly string Rebuild = OperatingSystem.IsWindows() ? "build.ps1" : "bash run-linux.sh --build";
 
         static readonly object gate = new();
         static FileStream held;          // the verified copy, open with FileShare.Read for SkreetOs's lifetime
@@ -38,7 +42,7 @@ namespace SkreetOs
                 .FirstOrDefault(a => a.Key == "HookSha256" && IsHash(a.Value))?.Value.ToUpperInvariant();
 
         public static string Source => Path.Combine(AppContext.BaseDirectory, FileName);
-        public static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkreetOs", "hook");
+        public static string Root => Path.Combine(Platform.LocalDir, "hook");
 
         // Why the last check refused the hook (null when it passed). Shown in the pane for that turn.
         public static string Problem { get; private set; }
@@ -52,7 +56,7 @@ namespace SkreetOs
                 {
                     if (TestHook != null) { Problem = null; return TestHook; }
                     // No hook here (nothing to warn about), or a development build with nothing to check it against.
-                    Problem = File.Exists(Source) ? "This SkreetOs build has no pinned hook (build it with build.ps1). Hooks are off." : null;
+                    Problem = File.Exists(Source) ? "This SkreetOs build has no pinned hook (build it with " + Rebuild + "). Hooks are off." : null;
                     return null;
                 }
                 var (path, problem) = Prepare(Source, BuiltInHash, Path.Combine(Root, BuiltInHash[..16]));
@@ -71,8 +75,14 @@ namespace SkreetOs
                 string tampered = null;
                 try
                 {
-                    if (held != null && !string.Equals(heldPath, target, StringComparison.OrdinalIgnoreCase)) Release();
+                    // Linux: the open copy may no longer be the file at that path, so never trust it from the last turn.
+                    if (!OperatingSystem.IsWindows() || held != null && !string.Equals(heldPath, target, StringComparison.OrdinalIgnoreCase)) Release();
                     Directory.CreateDirectory(dir);
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                        if (new FileInfo(target).LinkTarget != null) File.Delete(target);
+                    }
                     if (!OnlyHook(dir)) return (null, "SkreetOs's hook folder holds files it can't remove (" + dir + "). Hooks are off for this turn.");
 
                     if (held == null && File.Exists(target)) held = Open(target);
@@ -87,11 +97,12 @@ namespace SkreetOs
                     // (Re)copy, from App\ only if App\'s file is the expected one.
                     if (!File.Exists(source)) return (null, "SkreetOs's hook is missing from its install folder. Hooks are off for this turn.");
                     if (!string.Equals(Hash(source), expected, StringComparison.OrdinalIgnoreCase))
-                        return (null, "SkreetOs's hook in its install folder doesn't match the hook this build expects (changed since it was built?). Hooks are off for this turn: rebuild with build.ps1 and restart.");
+                        return (null, "SkreetOs's hook in its install folder doesn't match the hook this build expects (changed since it was built?). Hooks are off for this turn: rebuild with " + Rebuild + " and restart.");
                     var temp = Path.Combine(dir, FileName + "." + Guid.NewGuid().ToString("N") + ".tmp");
                     try
                     {
                         File.Copy(source, temp);
+                        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserExecute);
                         File.Move(temp, target);
                     }
                     finally { try { File.Delete(temp); } catch { } }
@@ -128,7 +139,7 @@ namespace SkreetOs
         {
             foreach (var entry in Directory.EnumerateFileSystemEntries(dir))
             {
-                if (string.Equals(Path.GetFileName(entry), FileName, StringComparison.OrdinalIgnoreCase) && File.Exists(entry)) continue;
+                if (string.Equals(Path.GetFileName(entry), FileName, Platform.PathComparison) && File.Exists(entry)) continue;
                 try
                 {
                     if (Directory.Exists(entry)) Directory.Delete(entry, true);

@@ -1,8 +1,10 @@
 using System;
 using System.Globalization;
+#if !SKREETOS_WEB
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
+#endif
 
 namespace SkreetOs
 {
@@ -45,8 +47,10 @@ namespace SkreetOs
 
         public static string ResourceKey(AgentTone t, bool soft = false) => "Tone" + t + (soft ? "Soft" : "");
 
+#if !SKREETOS_WEB
         public static Brush Brush(AgentTone t, bool soft = false) =>
             Application.Current?.TryFindResource(ResourceKey(t, soft)) as Brush ?? Brushes.Gray;
+#endif
 
         // A short age: 12s, 4m, 2h, 3d.
         public static string Age(DateTime? sinceUtc)
@@ -68,6 +72,7 @@ namespace SkreetOs
         }
     }
 
+#if !SKREETOS_WEB
     // XAML: Foreground="{Binding Tone, Converter={StaticResource ToneBrush}}" (or ToneSoftBrush for a pill's fill).
     public class ToneBrushConverter : IValueConverter
     {
@@ -79,4 +84,5 @@ namespace SkreetOs
         public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
             throw new NotSupportedException();
     }
+#endif
 }

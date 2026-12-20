@@ -10,25 +10,6 @@ using System.Windows.Threading;
 
 namespace SkreetOs
 {
-    // What the New task sheet asks for. MainWindow.Tasks.cs files the task and launches or schedules its agent.
-    public sealed class NewTaskRequest
-    {
-        public string Prompt { get; init; }
-        public string Folder { get; init; }
-        public string Title { get; init; }          // null = a helper model names it
-        public string Priority { get; init; }       // null = automatic
-        public long? TaskId { get; init; }          // an existing task to add the agent to; null = a new task
-        public bool Launch { get; init; }
-        public string Provider { get; init; }
-        public string Model { get; init; }          // null = the CLI's default
-        public string Effort { get; init; }
-        public string Permission { get; init; }
-        public DateTime? StartUtc { get; init; }    // null = now
-        public string Repeat { get; init; } = "none";
-        public bool Worktree { get; init; }         // give the task its own git worktree (if it hasn't one)
-        public string RestoreArchive { get; init; } // restore this archived worktree instead (WorktreeRestore.cs); null = none
-    }
-
     public partial class NewTaskSheet : UserControl
     {
         public NewTaskSheet()

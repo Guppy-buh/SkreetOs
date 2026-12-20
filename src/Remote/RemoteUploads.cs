@@ -27,7 +27,7 @@ namespace SkreetOs
         readonly Dictionary<string, Upload> unsent = new();
 
         public RemoteUploads(string root = null) =>
-            this.root = root ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkreetOs", "phone");
+            this.root = root ?? Path.Combine(Platform.LocalDir, "phone");
 
         public bool HasRoom(long size)
         {
@@ -84,7 +84,7 @@ namespace SkreetOs
         public static string SafeName(string name)
         {
             name = (name ?? "").Split('/', '\\').Last();
-            var bad = Path.GetInvalidFileNameChars();
+            const string bad = "\"<>|:*?\\/";   // Windows' list, on Linux too (control characters go below)
             var clean = new StringBuilder();
             foreach (var r in name.EnumerateRunes())
                 if (Rune.GetUnicodeCategory(r) is not (UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator

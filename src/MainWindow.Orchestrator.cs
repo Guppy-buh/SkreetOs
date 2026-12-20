@@ -217,17 +217,8 @@ namespace SkreetOs
             !string.IsNullOrWhiteSpace(p) && SkreetOs.Providers.IsChat(p.Trim().ToLowerInvariant()) && ChatRunner.Availability(p.Trim().ToLowerInvariant()) == null
                 ? p.Trim().ToLowerInvariant() : App.Config.Tasks.Provider ?? "claude";
 
-        static string NormalPriority(string p) => Domain.Priorities.Contains(p?.Trim().ToLowerInvariant()) ? p.Trim().ToLowerInvariant() : null;
-
-        static TaskState? ParseState(string s) => s?.Trim().ToLowerInvariant().Replace(" ", "_").Replace("-", "_") switch
-        {
-            "backlog" => TaskState.Backlog,
-            "in_progress" or "inprogress" or "doing" => TaskState.InProgress,
-            "qa" or "review" => TaskState.Qa,
-            "resolved" or "done" => TaskState.Resolved,
-            "cancelled" or "canceled" => TaskState.Cancelled,
-            _ => null
-        };
+        static string NormalPriority(string p) => TaskRules.NormalPriority(p);
+        static TaskState? ParseState(string s) => TaskRules.ParseState(s);
 
         // ---------------- the Orchestrator page ----------------
 

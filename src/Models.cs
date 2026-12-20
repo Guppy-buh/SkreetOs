@@ -196,8 +196,10 @@ namespace SkreetOs
         // share bar (of tokens with a recorded name)
         public double Share { get; set; }
         public string ShareText => Share >= 0.995 ? "100%" : Share < 0.01 && Share > 0 ? "<1%" : $"{Share * 100:0}%";
+#if !SKREETOS_WEB
         public System.Windows.GridLength ShareStar => new System.Windows.GridLength(Share > 0 ? Math.Max(Share, 0.004) : 0, System.Windows.GridUnitType.Star);
         public System.Windows.GridLength RestStar => new System.Windows.GridLength(Math.Max(1 - Share, 0), System.Windows.GridUnitType.Star);
+#endif
         public string Detail => $"{Tools} · {Sessions} session{(Sessions == 1 ? "" : "s")} · {Messages:N0} msgs · {TokensText} tokens · {LastText}";
         public string Tip => $"{Name}\n{Detail}\n{ShareText} of tokens attributed to named groups\nClick to show these sessions";
     }

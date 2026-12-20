@@ -74,12 +74,12 @@ namespace SkreetOs
             catch { return null; }
         }
 
-        // <folder name>-<first 8 hex of SHA-256 of the lower-cased full path>.md. Stable across runs and machines.
+        // <folder name>-<first 8 hex of SHA-256 of the full path, lower-cased on Windows>.md. Stable across runs and machines.
         public static string ProjectPath(string folder)
         {
             var norm = NormalizeFolder(folder);
             if (norm == null) return null;
-            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(norm.ToLowerInvariant()))).Substring(0, 8).ToLowerInvariant();
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(OperatingSystem.IsWindows() ? norm.ToLowerInvariant() : norm))).Substring(0, 8).ToLowerInvariant();
             var name = Path.GetFileName(norm.TrimEnd('\\', '/'));
             if (string.IsNullOrEmpty(name)) name = "drive-" + new string(norm.Where(char.IsLetterOrDigit).ToArray());
             var safe = new StringBuilder();

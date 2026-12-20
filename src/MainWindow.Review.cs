@@ -11,9 +11,6 @@ using System.Windows.Media;
 
 namespace SkreetOs
 {
-    // One line of a diff, for the Review page's diff list. Kind: add · del · hunk · meta · ctx.
-    public sealed record DiffLine(string Text, string Kind);
-
     // Review (after Kairos IDE): tasks that work in their own git worktree are listed with what their agents changed.
     // Pick a file to see its diff. "Commit and merge" commits everything in the worktree and merges its branch into the
     // branch it came from (in your checkout), then removes the worktree and resolves the task. "Discard" throws the

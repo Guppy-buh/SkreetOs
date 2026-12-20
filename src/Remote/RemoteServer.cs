@@ -181,7 +181,7 @@ namespace SkreetOs
             if (route is "POST orchestrator" or "POST agents * messages" or "POST tasks" or "POST tasks * launch" && !Util.Bool(body, "sendAnyway") &&
                 (SecretFilter.Find(text) ?? SecretFilter.Find(prompt) ?? SecretFilter.Find(saved) ?? SecretFilter.Find(Util.Str(body, "title"))) is SecretHit hit)
             {
-                await Send(c, 422, new { error = hit.Message + " It wasn't sent.", secret = new { message = hit.Message, advice = SecretWarning.Advice } });
+                await Send(c, 422, new { error = hit.Message + " It wasn't sent.", secret = new { message = hit.Message, advice = SecretFilter.Advice } });
                 return;
             }
 

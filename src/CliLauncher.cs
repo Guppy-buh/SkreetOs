@@ -13,6 +13,7 @@ namespace SkreetOs
     // Prepare() turns it into something that can:
     //   1. An npm/pnpm/yarn shim is read for its target: a .js runs with node.exe directly; an .exe runs directly.
     //   2. Anything else runs through `cmd.exe /d /s /c "…"`, every argument quoted and its cmd.exe metacharacters escaped.
+    // Linux has no shims: npm links the command's name to its .js file. See "Linux" below.
     public static class CliLauncher
     {
         static string AppData => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -22,11 +23,105 @@ namespace SkreetOs
             file != null && (file.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".bat", StringComparison.OrdinalIgnoreCase));
 
         static IEnumerable<string> PathDirs() =>
-            (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';').Select(d => d.Trim().Trim('"')).Where(d => d != "");
+            (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Select(d => d.Trim().Trim('"')).Where(d => d != "");
 
-        // The CLI called name: name.exe on PATH, then name.cmd / name.bat on PATH, then the npm global folder (%APPDATA%\npm).
+        // ---------------- Linux ----------------
+        // Where installers put commands for one person. An app started from the desktop menu doesn't get the PATH that
+        // ~/.bashrc builds, so nvm's node and npm's global commands have to be looked for here.
+        internal static IEnumerable<string> UserBins(string home)
+        {
+            yield return Path.Combine(home, ".local", "bin");          // Claude Code's own installer
+            yield return Path.Combine(home, ".npm-global", "bin");     // npm config set prefix ~/.npm-global
+            foreach (var bin in NvmBins(Path.Combine(home, ".nvm"))) yield return bin;
+            yield return Path.Combine(home, ".volta", "bin");
+            yield return Path.Combine(home, ".bun", "bin");
+            yield return Path.Combine(home, ".local", "share", "pnpm");
+            yield return Path.Combine(home, ".local", "share", "mise", "shims");
+            yield return "/home/linuxbrew/.linuxbrew/bin";
+            yield return "/usr/local/bin";
+            yield return "/usr/bin";
+        }
+
+        // nvm keeps one bin folder per Node version: newest first (v22 before v9).
+        static IEnumerable<string> NvmBins(string nvm)
+        {
+            try
+            {
+                return new DirectoryInfo(Path.Combine(nvm, "versions", "node")).GetDirectories()
+                    .OrderByDescending(d => Version.TryParse(d.Name.TrimStart('v'), out var v) ? v : new Version(0, 0))
+                    .Select(d => Path.Combine(d.FullName, "bin")).ToList();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Array.Empty<string>(); }
+        }
+
+        // A file that may be run. Windows goes by the extension instead, so there any file counts.
+        internal static bool IsExecutable(string file)
+        {
+            try
+            {
+                return File.Exists(file) && (OperatingSystem.IsWindows() ||
+                    (File.GetUnixFileMode(file) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        }
+
+        internal static string FindIn(string name, IEnumerable<string> dirs) =>
+            dirs.Select(d => Path.Combine(d, name)).FirstOrDefault(IsExecutable);
+
+        // What to start for a command found on Linux: the file itself or, when it's a link to an npm package's .js, that
+        // script and the node to run it with. The node beside the link comes first: nvm keeps the two together.
+        internal static (string Program, string Script) UnixCommand(string file)
+        {
+            if (file == null) return (null, null);
+            var target = file;
+            try { target = File.ResolveLinkTarget(file, returnFinalTarget: true)?.FullName ?? file; } catch (IOException) { }
+            if (!IsScript(target)) return (file, null);
+            var beside = Path.Combine(Path.GetDirectoryName(file) ?? "", "node");
+            return (IsExecutable(beside) ? beside : FindNode(), target);
+        }
+
+        // Why a command can't run on Linux, or null when it can.
+        internal static string UnixProblem(string name, string what, string install)
+        {
+            if (Find(name) is not string file) return $"{what} was not found. Install it with: {install}";
+            return UnixCommand(file).Program == null ? $"Node.js was not found, and {what} needs it." : null;
+        }
+
+        // Puts the folders of the program and of node on the child's PATH, for commands that start others by name.
+        static void AddToPath(ProcessStartInfo psi)
+        {
+            psi.Environment.TryGetValue("PATH", out var path);
+            var have = (path ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+            var add = new[] { Path.GetDirectoryName(psi.FileName), Path.GetDirectoryName(FindNode()) }
+                .Where(d => !string.IsNullOrEmpty(d) && !have.Contains(d)).Distinct();
+            psi.Environment["PATH"] = string.Join(Path.PathSeparator, add.Concat(have));
+        }
+
+        // ---------------- both ----------------
+        public static string FindNode()
+        {
+            if (!OperatingSystem.IsWindows()) return Find("node");
+            foreach (var dir in PathDirs())
+            {
+                try { var p = Path.Combine(dir, "node.exe"); if (File.Exists(p)) return p; } catch { }
+            }
+            var pf = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
+            return File.Exists(pf) ? pf : null;
+        }
+
+        // Makes psi start an npm-installed CLI, before any arguments it already has. windowsScript finds its .js there.
+        internal static void Use(ProcessStartInfo psi, string name, Func<string> windowsScript, string missing)
+        {
+            var (program, script) = OperatingSystem.IsWindows() ? (FindNode(), windowsScript() ?? throw new InvalidOperationException(missing)) : UnixCommand(Find(name));
+            psi.FileName = program ?? throw new InvalidOperationException(missing);
+            if (script != null) psi.ArgumentList.Insert(0, script);
+        }
+
+        // The CLI called name. Windows: name.exe on PATH, then name.cmd / name.bat on PATH, then the npm global folder
+        // (%APPDATA%\npm). Linux: an executable on PATH, then in the usual folders for one person's installs.
         public static string Find(string name)
         {
+            if (!OperatingSystem.IsWindows()) return FindIn(name, PathDirs().Concat(UserBins(Platform.Home)));
             foreach (var ext in new[] { ".exe", ".cmd", ".bat" })
                 foreach (var dir in PathDirs())
                 {
@@ -83,7 +178,15 @@ namespace SkreetOs
         // Call just before Process.Start. Leaves an .exe alone; makes a .cmd / .bat safe to start (see the top).
         public static void Prepare(ProcessStartInfo psi)
         {
-            if (psi.UseShellExecute || !IsBatch(psi.FileName)) return;
+            if (psi.UseShellExecute) return;
+            if (!OperatingSystem.IsWindows())
+            {
+                var (program, script) = UnixCommand(psi.FileName);
+                if (script != null && program != null) { psi.FileName = program; psi.ArgumentList.Insert(0, script); }
+                AddToPath(psi);
+                return;
+            }
+            if (!IsBatch(psi.FileName)) return;
             var shim = psi.FileName;
             var target = Resolve(shim);
             if (target != null && target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
@@ -94,7 +197,7 @@ namespace SkreetOs
             if (IsScript(target))
             {
                 var local = Path.Combine(Path.GetDirectoryName(shim) ?? "", "node.exe");   // npm prefers a node.exe beside the shim
-                var node = File.Exists(local) ? local : EccTools.FindNode();
+                var node = File.Exists(local) ? local : FindNode();
                 if (node != null)
                 {
                     psi.FileName = node;

@@ -181,17 +181,28 @@ The phone may hold access to both profiles, but shows one at a time and never mi
 > phone out of the other, and **each instance would receive the other's token**. Different cookie names fix only the
 > first half.
 
-A phone token must never reach the other instance. Two ways to do that:
+A phone token must never reach the other instance. **The design: no cookie on the hub.** It needs no Tailscale setup,
+which follows your choice of ease in **D9**:
 
-- **Recommended: a host name per instance**, for example `skreetos-personal` and `skreetos-work` on the tailnet. The cookie
-  stays HttpOnly. `RemoteNetwork.HostAllowed` must then accept only the instance's own name, and no longer the machine's
-  shared name or its bare IP address.
-- **Otherwise: no cookie.** The page keeps its token in storage, which browsers do separate by port, and sends it in an
-  `Authorization` header. `EventSource` can't send headers, so the live stream becomes a streaming `fetch`. A script that
-  got into the page could then read the token, which the strict content policy makes unlikely.
+- The page keeps its token in the browser's storage for its own address (IndexedDB). Browsers keep that storage apart
+  for each port, so Personal's page can't read Work's token, and the other way round. A home-screen app on the phone gets its
+  own storage the same way.
+- Every request sends the token in an `Authorization` header. `EventSource` can't send headers, so the live stream
+  becomes a streaming `fetch` of the same `/api/events`.
+- A hub instance never sets a cookie and **ignores any cookie it receives**. A phone that paired with the earlier Linux
+  version may still hold a `skreetos` cookie for the Steam Machine, and the browser would send it to both ports. The
+  instance answers with a header that deletes it.
+- The cost: a script that got into the page could read the token, where an HttpOnly cookie would hide it. The strict
+  content policy (`script-src 'self'`, no inline scripts) is what stops such a script.
+- Phone access straight to a Windows PC keeps its HttpOnly cookie. Only one profile ever runs there.
 
-The first needs a trial on the real tailnet, to see how Tailscale can give one machine two names. Until one of them is in
-place, the hub must not offer phone access to both instances.
+**Alternative, if you'd rather keep a cookie:** give each instance its own name with Tailscale Services
+(`tailscale serve --service=svc:skreetos-personal …`). Each service gets its own MagicDNS name and address, so browsers keep
+the cookies apart. But the Steam Machine would have to become a *tagged* device instead of one signed in with your
+account, each service needs approving in the Tailscale admin console, and Tailscale's documentation doesn't say whether one machine
+can serve two services. That's more setup and an unconfirmed fit, so it isn't the design. See
+[Tailscale Services](https://tailscale.com/docs/features/tailscale-services) and
+[`tailscale serve`](https://tailscale.com/docs/reference/tailscale-cli/serve).
 
 ### 5.2 Taking over a port
 
@@ -278,6 +289,17 @@ A project without a `repo` stands alone.
   which Linux user is answering.
 - The instance has a self-signed certificate. The PC accepts only the public key it stored at pairing. This
   matters because any program on the Steam Machine could take the port while the real instance is down.
+- **Tried on Windows (2026-12-20)** with the same small setup `RemoteServer` uses (`CreateEmptyBuilder`, `UseKestrelCore`):
+  - Kestrel serves HTTPS from a certificate made in code (ECDSA P-256), with TLS 1.3 only, through
+    `ListenOptions.UseHttps(HttpsConnectionAdapterOptions)`. No `appsettings` or extra HTTPS setup is needed.
+  - A WebSocket works with `app.UseWebSockets()` and no extra service registration.
+  - On the PC, `ClientWebSocket` with `RemoteCertificateValidationCallback` compares the SHA-256 of the key (its
+    `SubjectPublicKeyInfo`). The right instance is accepted. A server with another key is refused during TLS, before any HTTP
+    request, so it never sees the token or `hello`.
+  - Saved as PKCS#12 and loaded again, the key gives the same fingerprint, so it survives a restart. On Windows a
+    certificate made in code must go through PKCS#12 once before Kestrel can use its private key.
+  - **Not tried yet: the server side on Linux** (OpenSSL instead of Windows' TLS). That's where the hub runs, so
+    `linux/tests` needs the same check before step 2 of [section 14](#14-order-of-work).
 - The sync port uses the same guards as `RemoteServer`: tailnet addresses only, no Funnel, a known host name, size limits.
 - Messages are JSON, at most 1 MB each. Attachments use HTTPS requests on the same port.
 
@@ -610,7 +632,7 @@ drop, delay and repeat messages avoid waiting in real time.
 | P6 | A program without the right key takes the hub's port | The PC sends neither token nor `hello` |
 | P7 | A valid session sends a record with another owner, or another profileId | Whole batch dropped, session ended |
 | P8 | `skreetos.db` or `replica.db` from the other profile put in place | Not opened for sync; says why |
-| P9 | One browser paired with both instances | Neither instance ever receives the other's token; both stay signed in |
+| P9 | One browser paired with both instances, also holding an old `skreetos` cookie from the earlier Linux version | Neither instance ever receives the other's token, both stay signed in, and the old cookie is deleted and never accepted |
 | P10 | A phone token on the sync port, and a PC token on the phone's port | Both refused |
 | P11 | Stop one instance; a program of the other Linux user tries to listen on its phone and sync ports | It can't. The phone sends its token nowhere |
 | P12 | Binding in `skreetos.db` and `config.json` differ, or `config.json` is missing or reset | Sync doesn't start, and says why |
@@ -697,8 +719,11 @@ All ten are settled, and the document above follows your answers.
 | **D9** | Should Tailscale rules keep the Work PC away from everything except the Work instance? | **Settled: not required.** For ease, SkreetOs relies on its own protections (separate ports and sockets, pinned key, tokens, profile checks), which hold without extra Tailscale setup. You can still add such rules later as extra protection; nothing in SkreetOs depends on them |
 | **D10** | Should a PC ever be able to change profile? | **Settled: no.** Use a separate Windows account |
 
-Two technical points need a trial, not a decision: two host names on one Steam Machine ([5.1](#51-the-phone)), and a pinned
-certificate with the app's small Kestrel setup (`UseKestrelCore`).
+Two technical points were open:
+- **Keeping the phone's two tokens apart** is settled by design: no cookie on the hub, with a token per address
+  ([5.1](#51-the-phone)). It doesn't depend on Tailscale.
+- **A pinned certificate with the app's small Kestrel setup** works on Windows ([7.1](#71-connection)). It still has to be
+  checked with the server on Linux.
 
 ## 14. Order of work
 

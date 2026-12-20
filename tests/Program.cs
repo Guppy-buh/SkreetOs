@@ -9,6 +9,21 @@ if (args.Contains("--profiles"))
     Console.WriteLine("Profile checks passed.");
     return;
 }
+{
+    const string head = "0123456789abcdef0123456789abcdef01234567";
+    const string main = head + "\trefs/heads/main";
+    if (MainUpdates.Detect(main + "\n", null) != head ||
+        MainUpdates.Detect(main + "\r\n", new string('b', 40)) != head ||
+        MainUpdates.Detect(main, head.ToUpperInvariant()) != null ||
+        MainUpdates.Detect(head.ToUpperInvariant() + "\trefs/heads/main", null) != head)
+        throw new InvalidOperationException("Main update detection failed");
+    foreach (var output in new[] { "", head, head + "\trefs/tags/main", head + "\trefs/heads/Main",
+        main + "-backup", main + "\n" + main, "warning\n" + main, main + "\nwarning",
+        main[1..], "0" + main, "g" + main[1..], new string('0', 40) + "\trefs/heads/main" })
+        if (MainUpdates.Detect(output, null) != null) throw new InvalidOperationException("Invalid ref accepted");
+    Console.WriteLine("Main update detection checks passed.");
+    if (args.Contains("--main-updates")) return;
+}
 
 if (args.Contains("--themes"))
 {

@@ -31,6 +31,7 @@ namespace SkreetOs
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+            MainUpdates.TakeCredential();
             ThemeMode = ThemeMode.Dark; // until Themes.Current.Load() applies the saved appearance (Themes.cs)
 
             // --selftest <file>: read every source (without saving settings), write a report, exit.
@@ -205,6 +206,7 @@ namespace SkreetOs
             tray.BalloonTipClicked += (s, a) => { ShowWindow(); var act = notifyClick; notifyClick = null; act?.Invoke(); };
 
             window = new MainWindow();
+            _ = System.Threading.Tasks.Task.Run(() => WindowsUpdates.WatchAsync(dockStop.Token));
             _ = window.ServeDockAsync(dockStop.Token);
             window.StartRemote();   // the phone web app, if it's turned on (MainWindow.Remote.cs)
             if (restart >= 0 && e.Args.Contains("--chat-tab")) window.ChatTab.IsSelected = true;
@@ -297,6 +299,7 @@ namespace SkreetOs
                 start.ArgumentList.Add("--restart-after");
                 start.ArgumentList.Add(Environment.ProcessId.ToString());
                 if (window.ChatTab.IsSelected) start.ArgumentList.Add("--chat-tab");
+                MainUpdates.ForRestart(start);
                 using var child = Process.Start(start);
                 if (child == null) throw new InvalidOperationException("Could not start the replacement process.");
             }
@@ -330,6 +333,7 @@ namespace SkreetOs
             foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-EncodedCommand",
                                       Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script)) })
                 start.ArgumentList.Add(a);
+            MainUpdates.ForRestart(start);
             using var child = Process.Start(start) ?? throw new InvalidOperationException("Could not start the updater.");
         }
 

@@ -30,6 +30,8 @@ namespace SkreetOs
         // True while only this computer can connect: then any folder may be typed in, not just known ones.
         public bool LocalOnly { get; set; } = true;
         internal IReadOnlyList<Agent> Agents => agents;
+        internal bool IdleForUpdate => !launches.Busy && !orchestrator.Busy && services.ActiveHelpers == 0 &&
+            agents.All(a => !a.Busy && a.Queued == 0);
 
         static SkreetStore Store => SkreetStore.Shared;
         static AppConfig Config => App.Config;
@@ -95,7 +97,7 @@ namespace SkreetOs
             {
                 var title = r.Title ?? Util.OneLine(r.Prompt, 70);
                 (id, _) = store.CreateTask(store.ProjectFor(r.Folder), title, r.Priority ?? "medium");
-                if (services.Helpers && (r.Title == null || r.Priority == null)) _ = NameTask(id, r.Prompt, r.Title == null ? title : null, r.Priority != null);
+                if (services.Helpers && (r.Title == null || r.Priority == null)) _ = services.Track(NameTask(id, r.Prompt, r.Title == null ? title : null, r.Priority != null));
             }
             job.TaskId = id;
             store.SetPrompt(id, r.Prompt);

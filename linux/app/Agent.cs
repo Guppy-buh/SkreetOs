@@ -16,6 +16,14 @@ namespace SkreetOs
         public MainLoop Loop { get; init; }
         public TurnRunner Run { get; init; } = ChatRunner.RunTurn;
         public Func<string, string> Availability { get; init; } = ChatRunner.Availability;
+        internal int ActiveHelpers { get; private set; }
+        internal async Task Track(Task helper)
+        {
+            ActiveHelpers++;
+            try { await helper; }
+            finally { ActiveHelpers--; }
+        }
+
         public bool Helpers { get; init; } = true;     // small model calls: status phrases and task names
     }
 
@@ -163,7 +171,7 @@ namespace SkreetOs
             if (TaskId is long task) SkreetStore.Try(s => s.MoveTask(task, TaskState.InProgress, byUser: false));
             run.Moved += (_, to) => { if (id is long r) SkreetStore.Try(s => s.UpdateRun(r, to, Chat.SessionId)); };
             hookToken = Tool is "claude" or "codex" ? StatusPipe.NewToken(e => loop.Post(() => OnHook(run, e))) : null;
-            if (services.Helpers && App.Config.Helpers?.LiveStatus == true) _ = NameStatus(prompt, run, id);
+            if (services.Helpers && App.Config.Helpers?.LiveStatus == true) _ = services.Track(NameStatus(prompt, run, id));
             int code = -1;
             try
             {

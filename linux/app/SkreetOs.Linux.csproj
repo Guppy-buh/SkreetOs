@@ -51,6 +51,7 @@
     <Compile Include="../../src/ContextChecks.cs" LinkBase="Engine" />
     <Compile Include="../../src/ContextStore.cs" LinkBase="Engine" />
     <Compile Include="../../src/Domain.cs" LinkBase="Engine" />
+    <Compile Include="../../src/MainUpdates.cs" LinkBase="Engine" />
     <Compile Include="../../src/Git.cs" LinkBase="Engine" />
     <Compile Include="../../src/HelperModels.cs" LinkBase="Engine" />
     <Compile Include="../../src/HookGuard.cs" LinkBase="Engine" />

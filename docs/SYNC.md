@@ -122,7 +122,7 @@ Sent while connected, held in memory, never written to a replica, gone when the 
 | Account names, emails, plans, usage and limits | They identify an account |
 | Hook tokens, device tokens, token hashes, paired device lists, private keys | Access to SkreetOs itself |
 | `config.json` as a whole, and every setting in it | Paths, windows, permission modes and devices belong to one computer (**D5**) |
-| Repository files, worktrees, patches, diffs, worktree archives | Code moves through git only (**D6** covers viewing a diff) |
+| Repository files, worktrees, patches, worktree archives, and diffs as stored data | Code moves through git only. The one exception is viewing a task's changes on the phone, passed through live and never stored ([7.9](#79-viewing-a-tasks-changes), **D6**) |
 | CLI transcript files and CLI session ids | Transcripts hold full tool output. Only the fields in 4.2 leave the computer |
 | `runs`, `events`, logs, database files and backups | Local history and diagnostics |
 | Context facts (`context/*.md`), agent definitions, plugins, automations and their output | Not in the first version (**D5**) |
@@ -438,6 +438,24 @@ The hub and the PCs update at different times.
 
 Phone access straight to a Windows PC, and to the hub before it's paired with anything, keeps today's interface unchanged.
 
+### 7.9 Viewing a task's changes
+
+The phone can show which files a PC task changed, and each file's diff, as it does today when connected straight to the PC
+(`RemoteDiffs`). Through the hub it works like this:
+
+- The phone asks the hub for `changes` or `diff` of a task uid. The hub passes the request to the owner over the sync
+  connection, and passes the answer back to the phone.
+- **Nothing is stored.** The hub keeps the answer only in memory while passing it on, and never writes it to `replica.db`,
+  its database, a log or a cache. It isn't a record and isn't part of a snapshot.
+- **Only while the owner is online.** If it isn't: "Home PC is offline, so its changes can't be shown." Requests aren't
+  queued.
+- The owner answers with today's limits: changed files are named by id, never by a path the phone sends, and large or
+  binary files are only described. A diff isn't run through `SecretFilter`, because masking would change the code; it is
+  only ever shown, never kept.
+- These are view requests, not commands: they change nothing, so they don't need a command id or a result to remember.
+- The PC answers at most 4 at a time and refuses any that ask for more than the size limits in `RemoteDiffs`, so a busy hub
+  can't slow the PC down.
+
 ## 8. Pairing a PC to one profile
 
 ### 8.1 Steps
@@ -627,6 +645,7 @@ drop, delay and repeat messages avoid waiting in real time.
 | R11 | Projects `app` and `apple` on one computer; then *Replace hub* and re-pair two PCs in the other order | Every new task gets a key; no key or branch is used twice, also against remote branches |
 | C1 | Deliver each command three times, also after a restart | It runs once; the same answer each time |
 | C2 | Stop the process between "started" and the result, and while a message is still queued | Unknown, no second run; the queued one runs once later |
+| C10 | Ask for a PC task's changes and a diff, with the PC online, offline, and disconnecting halfway | Shown when online; a clear refusal otherwise; nothing about it in the hub's files, database, logs or replica afterwards |
 | C9 | A message queued behind a turn, then *Stop*, a failed turn, or a lost connection past its lifetime | Not sent, and never delivered again; the owner's result is what the phone shows |
 | C3 | Each command with the owner offline: just before and just after its lifetime, and cancelled | As in the table in 7.6 |
 | C4 | `task.move` after the task changed on the PC | Refused with the reason |
@@ -672,7 +691,7 @@ Settled ones show your answer. The others have a recommendation, and the documen
 | **D3** | Should a task be able to move from a PC to the Steam Machine, so it runs while the PC is off? | Not in the first version. Later: a *Continue on Steam Machine* button that makes a linked new task from a pushed branch |
 | **D4** | Which chats are copied, and for how long? | Chats in SkreetOs only, newest 500 messages, 30 days after last use, deleted from the hub when the PC is removed. Terminal and IDE chats would add a lot of history you never opened here |
 | **D5** | Should some settings follow you within a profile, such as appearance, "About me" facts and agent definitions? | Not in the first version. Later, one at a time, owned by the hub, with a warning if both sides changed |
-| **D6** | May the phone view a PC task's diff through the hub? It's code, and code moves through git only | No in the first version. It still works for the hub's own tasks, and directly to the PC. If yes later: passed through live, never stored |
+| **D6** | May the phone view a PC task's diff through the hub? It's code, and code moves through git only | **Settled: yes**, view-only, passed through live and never stored, only while the PC is online ([7.9](#79-viewing-a-tasks-changes)) |
 | **D7** | Are number blocks fine, so tasks made on the Steam Machine start at 5001? | Yes. The other choice is a different prefix, which changes how keys look and needs changes in prompt routing |
 | **D8** | Where does the hub keep its own private key? | **Settled: a file only that profile's Linux user can read (0600).** That's what keeps the hub working by itself after a restart; a keyring would need unlocking each time. The rule "keys never appear in files" covers CLI sign-ins and your API keys, and this key only proves which hub it is |
 | **D9** | Should Tailscale rules keep the Work PC away from everything except the Work instance? | **Settled: not required.** For ease, SkreetOs relies on its own protections (separate ports and sockets, pinned key, tokens, profile checks), which hold without extra Tailscale setup. You can still add such rules later as extra protection; nothing in SkreetOs depends on them |
@@ -692,7 +711,7 @@ Each step works and can be tested by itself:
 3. **Records to the hub, read-only,** with snapshots and reconnecting. Tests P1, S2, R1–R5, R7, R8, R11 and W3.
 4. **Chat text and live state** on the phone, and `/api/v2`. Tests R6, R10 and C8. The phone's two-profile access needs P9
    and P11 first.
-5. **Commands,** approvals and attachments. Tests C1–C7, C9 and S7.
+5. **Commands,** approvals, attachments, and viewing a task's changes. Tests C1–C7, C9, C10 and S7.
 6. **Hub records in Windows.** Then the whole plan again, and 12.5 on the real machines.
 
 P1 and the W tests run again at every later step. Pair the Work PC only after P1–P13 pass.

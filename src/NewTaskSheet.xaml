@@ -91,6 +91,10 @@
                                       Checked="Launch_Changed" Unchecked="Launch_Changed"/>
                             <StackPanel x:Name="LaunchPanel" Margin="0,8,0,0">
                                 <WrapPanel x:Name="ProviderChips"/>
+                                <CheckBox x:Name="RestoreCheck" Margin="0,8,0,0" Visibility="Collapsed" Checked="Restore_Changed" Unchecked="Restore_Changed"
+                                          ToolTip="Puts the work saved when its worktree was removed into a new folder, and the agent carries on there. The archive is kept.">
+                                    <TextBlock x:Name="RestoreText" TextWrapping="Wrap"/>
+                                </CheckBox>
                                 <CheckBox x:Name="WorktreeCheck" Margin="0,8,0,0"
                                           ToolTip="The agent works on its own branch in a separate folder, so your checkout isn't touched. Check and merge its changes on the Review page.">
                                     <TextBlock x:Name="WorktreeText" Text="Work in its own git worktree (review and merge it after)" TextWrapping="Wrap"/>

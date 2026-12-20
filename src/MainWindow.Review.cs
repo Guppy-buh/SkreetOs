@@ -259,7 +259,9 @@ namespace SkreetOs
             reviewActing = false;
             if (result.Merged && result.Removed)
             {
-                SkreetStore.Try(s => { s.ClearWorktree(task.Id); s.MoveTask(task.Id, TaskState.Resolved, byUser: true); });
+                TaskUndo undo = null;
+                SkreetStore.Try(s => { s.ClearWorktree(task.Id); undo = s.CloseTask(task.Id, TaskState.Resolved, byUser: true); });
+                OfferUndo(undo, "Undo reopens the task; the merge stays");
                 AddAlert(null, "info", $"{task.Key} merged into {task.BaseBranch}.");
                 ShowReviewMessage($"Merged into {task.BaseBranch}." + (result.Problem != null ? " " + result.Problem : ""), error: result.Problem != null);
                 reviewTaskId = null;
@@ -333,6 +335,7 @@ namespace SkreetOs
                     if (o.Result.Removed)
                     {
                         SkreetStore.Try(s => s.ClearWorktree(o.Task.Id));
+                        OfferRestore(o.Task.Id);   // only if you reopened it while this ran
                         if (o.Result.Problem != null) AddAlert(null, "info", $"{o.Task.Key}: worktree cleaned up. {o.Result.Problem}");
                     }
                     else AddAlert(null, "warn", $"{o.Task.Key}: couldn't clean up its worktree. {o.Result.Problem}");

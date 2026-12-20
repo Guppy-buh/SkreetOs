@@ -28,6 +28,15 @@ if (args.Contains("--remote"))
     return;
 }
 
+if (args.Contains("--worktree-restore"))
+{
+    using var scratch = new ScratchFolder();
+    try { WorktreeRestoreTests.Run(scratch.Path); }
+    finally { foreach (var f in Directory.EnumerateFiles(scratch.Path, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal); }   // git's read-only objects
+    Console.WriteLine("Worktree restore, undo and task cleaner checks passed.");
+    return;
+}
+
 if (args.Contains("--chat-scroll"))
 {
     ChatScrollTests.Run();
@@ -407,6 +416,7 @@ if (Git.Available)
     Check(WorktreeArchive.List().Count > 0, "Removals above were archived");
 
     WorktreeArchiveTests.Run(temp.Path); Console.WriteLine("Worktree archive and auto-clean checks passed.");
+    WorktreeRestoreTests.Run(temp.Path); Console.WriteLine("Worktree restore, undo and task cleaner checks passed.");
     foreach (var f in Directory.EnumerateFiles(temp.Path, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);   // git's read-only objects
     Console.WriteLine("Git checks passed.");
 }

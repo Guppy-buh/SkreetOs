@@ -61,6 +61,9 @@ namespace SkreetOs
         public string Permission { get; init; }
     }
 
+    // How a task was before it was completed or cancelled (SkreetStore.CloseTask), for Undo.
+    public sealed record TaskUndo(long TaskId, string Key, string Title, TaskState From, TaskState To, string ClosedAt, string UpdatedAt, List<long> Schedules);
+
     public sealed partial class SkreetStore
     {
         public static readonly string[] Repeats = { "none", "hourly", "daily", "weekdays", "weekly" };
@@ -161,9 +164,39 @@ namespace SkreetOs
 
         public void ClearWorktree(long task) => SetWorktree(task, null, null, null, null);
 
+        // For a restored worktree: false (and nothing changed) if the task has one already.
+        public bool SetWorktreeIfNone(long task, string worktree, string branch, string baseBranch, string baseCommit) =>
+            Db.Exec("UPDATE tasks SET worktree=?, branch=?, base_branch=?, base_commit=?, updated_at=? WHERE id=? AND worktree IS NULL",
+                    worktree, branch, baseBranch, baseCommit, DateTime.UtcNow, task) > 0;
+
         // Tasks with a worktree, open ones first (the Review page's list).
         public List<TaskItem> TasksWithWorktrees() =>
             Load("t.worktree IS NOT NULL ORDER BY (t.status IN ('Resolved','Cancelled')), t.updated_at DESC LIMIT 100");
+
+        // ---------------- completing, with a way back ----------------
+        // Closes a task (Resolved or Cancelled), remembering how it was. Null if it can't go there from where it is.
+        public TaskUndo CloseTask(long task, TaskState to, bool byUser) =>
+            Db.InTransaction(() =>
+            {
+                var row = Db.Query("SELECT key, title, status, updated_at FROM tasks WHERE id=?", task).FirstOrDefault();
+                if (row == null || !Enum.TryParse<TaskState>(row["status"] as string, out var from)) return null;
+                if (!Domain.IsClosed(to) || Domain.IsClosed(from) || !Domain.CanMove(from, to, byUser)) return null;
+                // Schedules on closed tasks are switched off (ClaimDue), so undoing has to know which were on.
+                var schedules = Db.Query("SELECT id FROM schedules WHERE enabled = 1 AND task_id=?", task).Select(r => (long)r["id"]).ToList();
+                var now = DateTime.UtcNow;
+                Db.Exec("UPDATE tasks SET status=?, updated_at=?, closed_at=? WHERE id=?", to.ToString(), now, now, task);
+                return new TaskUndo(task, (string)row["key"], (string)row["title"], from, to, SqliteDb.Iso(now), row["updated_at"] as string, schedules);
+            });
+
+        // Puts a task back as it was before CloseTask. False if it has been moved since: that move wins.
+        public bool UndoClose(TaskUndo u) =>
+            Db.InTransaction(() =>
+            {
+                if (Db.Exec("UPDATE tasks SET status=?, updated_at=?, closed_at=NULL WHERE id=? AND status=? AND closed_at=?",
+                            u.From.ToString(), u.UpdatedAt, u.TaskId, u.To.ToString(), u.ClosedAt) == 0) return false;
+                foreach (var id in u.Schedules) Db.Exec("UPDATE schedules SET enabled=1 WHERE id=?", id);
+                return true;
+            });
 
         // ---------------- agents on tasks ----------------
         public long AddAgent(long task, string provider, string model, string effort, string permission, string folder, string title = null)

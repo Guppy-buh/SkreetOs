@@ -45,6 +45,7 @@ namespace SkreetOs
         public bool Worktree { get; set; }                  // "Work in its own git worktree" (Git.cs) for new tasks
         public bool RailPinned { get; set; }                // the task queue stays out instead of hiding (MainWindow.TitleBar.cs)
         public Dictionary<string, LaunchPrefs> Launch { get; set; } = new();
+        public Dictionary<string, string> CleanerSkipped { get; set; } = new();   // task key → how it was when you clicked Keep (MainWindow.TaskCare.cs)
         public LaunchPrefs For(string provider)
         {
             if (!Launch.TryGetValue(provider ?? "", out var p)) { p = new LaunchPrefs(); Launch[provider ?? ""] = p; }

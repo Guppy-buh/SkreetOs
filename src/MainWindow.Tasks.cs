@@ -35,7 +35,7 @@ namespace SkreetOs
             Tabs.SelectionChanged += (s, e) =>
             {
                 if (e.OriginalSource != Tabs) return;
-                if (TasksTab.IsSelected) { boardSig = ""; RenderBoard(); }
+                if (TasksTab.IsSelected) { boardSig = ""; RenderBoard(); RefreshCleaner(force: true); }
                 if (ReviewTab.IsSelected) RefreshReview();
             };
             RefreshTasks();
@@ -105,6 +105,7 @@ namespace SkreetOs
             else SkreetStore.Try(s => { openTasks = s.ListTasks(false); closedTasks = s.ListTasks(true); });
             tasksSyncedUtc = DateTime.UtcNow;
             TickTasks();
+            RefreshCleaner();   // MainWindow.TaskCare.cs
         }
 
         // Every second (status bar clock): the "synced" age, live agent lines and the status bar count.
@@ -120,6 +121,7 @@ namespace SkreetOs
             TasksSeg.Visibility = openTasks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             TasksSegText.Text = Plural(openTasks.Count, "open task");
             launches?.Prune(TimeSpan.FromMinutes(3), DateTime.UtcNow);
+            RenderNotices();   // Undo and restore offers (MainWindow.TaskCare.cs)
             if (taskDragging || renaming != null || taskMenuOpen) return;
             RenderRail();   // kept current while hidden, so it is ready when it slides out
             if (TasksTab.IsSelected) RenderBoard();
@@ -455,6 +457,8 @@ namespace SkreetOs
                 menu.Items.Add(Item(t.Pinned ? "Unpin" : "Pin to the top", () => TaskAction(s => s.SetPinned(t.Id, !t.Pinned))));
             }
             if (t.Worktree != null) menu.Items.Add(Item("Review changes…", () => OpenReview(t)));
+            else if (!t.IsClosed && WorktreeArchive.Find(t.Key, t.ProjectFolder) is WorktreeArchive.Summary archive)
+                menu.Items.Add(Item($"Restore archived worktree ({archive.Contents})", () => RestoreFromNotice(ShowRestoreOffer(t, archive))));
             if (Directory.Exists(t.WorkFolder ?? ""))   // a terminal under the chat panes (MainWindow.Terminals.cs)
                 menu.Items.Add(Item(t.Worktree != null ? "Open terminal in worktree" : "Open terminal in folder", () => OpenTerminal(t.WorkFolder)));
             menu.Items.Add(Item("Rename…", () => BeginRenameTask(t, title, card)));
@@ -472,8 +476,7 @@ namespace SkreetOs
 
         void MoveTaskTo(long id, TaskState to)
         {
-            bool moved = false;
-            SkreetStore.Try(s => moved = s.MoveTask(id, to, byUser: true));
+            bool moved = MoveTaskWithCare(id, to, byUser: true);   // MainWindow.TaskCare.cs
             if (!moved) AddAlert(null, "info", $"That task can't move to {StatusName(to)} from where it is.");
             RefreshTasks();
         }
@@ -486,8 +489,7 @@ namespace SkreetOs
             if (dragged == null) return;
             if (dragged.Status != target.Status && TasksTab.IsSelected)
             {
-                bool moved = false;
-                SkreetStore.Try(s => moved = s.MoveTask(id, target.Status, byUser: true));
+                bool moved = MoveTaskWithCare(id, target.Status, byUser: true);
                 if (!moved) { AddAlert(null, "info", $"{dragged.Key} can't move to {StatusName(target.Status)} from where it is."); RefreshTasks(); return; }
             }
             if (reorder && !target.IsClosed)
@@ -630,6 +632,7 @@ namespace SkreetOs
                     {
                         store.MoveTask(id, r.StartUtc == null ? TaskState.InProgress : TaskState.Backlog, byUser: true);
                         task = store.GetTask(id) ?? task;
+                        if (job.Draft == null) OfferRestore(id);   // the New task sheet asks in the sheet itself
                     }
                     if (r.Launch && r.StartUtc is DateTime at && !job.Scheduled)
                     {
@@ -645,7 +648,7 @@ namespace SkreetOs
         }
 
         bool NeedsWorktree(LaunchJob job) =>
-            job.Request.Worktree && job.TaskId is long id && SkreetStore.Shared?.GetTask(id) is TaskItem t && t.Worktree == null;
+            (job.Request.Worktree || job.Request.RestoreArchive != null) && job.TaskId is long id && SkreetStore.Shared?.GetTask(id) is TaskItem t && t.Worktree == null;
 
         // Step 2: the task's worktree, off the UI thread. A worktree made on an earlier try is reused, so a retry
         // after a database hiccup doesn't leave a second one behind.
@@ -653,6 +656,11 @@ namespace SkreetOs
         {
             var store = LaunchStore();
             var id = job.TaskId ?? throw new InvalidOperationException("The task wasn't filed.");
+            if (job.Request.RestoreArchive is string archive)
+            {
+                await RestoreForLaunch(store, store.GetTask(id) ?? throw new InvalidOperationException("That task isn't in the database any more."), archive);
+                return;
+            }
             var folder = job.Request.Folder;
             var repo = job.Repo ??= await System.Threading.Tasks.Task.Run(() => Git.RepoRoot(folder)) ?? throw new InvalidOperationException(NoRepoMessage);
             var key = job.TaskKey;

@@ -355,8 +355,7 @@ namespace SkreetOs
         {
             if (RemoteTaskItem(taskId) is not TaskItem t) return NoTask;
             if (ParseState(to) is not TaskState state) return Couldnt("Unknown column.");
-            bool moved = false;
-            SkreetStore.Try(s => moved = s.MoveTask(taskId, state, byUser: true));
+            bool moved = MoveTaskWithCare(taskId, state, byUser: true);
             RefreshTasks();
             return moved ? Did($"Moved {t.Key} to {StatusName(state)}") : Couldnt($"{t.Key} can't move to {StatusName(state)} from where it is.");
         });

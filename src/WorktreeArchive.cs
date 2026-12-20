@@ -16,7 +16,8 @@ namespace SkreetOs
     //   commits.bundle        the same commits, exactly (git fetch commits.bundle HEAD)
     //   files/                a plain copy, only when the folder was no longer a git worktree
     // An archive is written to <name>.partial and renamed when complete, so a finished name is always a whole archive.
-    public static class WorktreeArchive
+    // WorktreeRestore.cs puts one back when its task is reopened.
+    public static partial class WorktreeArchive
     {
         public static string Root { get; set; } = Path.Combine(AppConfig.Dir, "archives", "worktrees");   // --snapshot and tests use their own
 
@@ -41,6 +42,10 @@ namespace SkreetOs
             public int UntrackedFiles { get; set; }
             public bool PlainCopy { get; set; }
             public DateTime ArchivedUtc { get; set; }
+            public string BaseCommit { get; set; }         // where the work left Base (archives from before restore lack it)
+            public DateTime? LastTriedUtc { get; set; }    // the last try to restore it
+            public DateTime? RestoredUtc { get; set; }     // restored and verified
+            public string RestoredTo { get; set; }
         }
 
         // Archives a worktree's uncommitted changes, new files and commits not in baseRef. Returns the archive folder,
@@ -70,7 +75,8 @@ namespace SkreetOs
                     if (Git.Run(worktree, "rev-parse", "--verify", "-q", "HEAD").Ok)
                     {
                         var patch = Path.Combine(partial, "uncommitted.patch");
-                        Must(Git.Run(worktree, "diff", "--binary", "--no-ext-diff", "--output=" + patch, "HEAD"), "git diff");
+                        Must(Git.Run(worktree, "diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "-U3",
+                            "--src-prefix=a/", "--dst-prefix=b/", "--output=" + patch, "HEAD"), "git diff");
                         if (!File.Exists(patch)) throw new IOException("git diff didn't write " + patch);
                         if (new FileInfo(patch).Length == 0) File.Delete(patch); else info.UncommittedChanges = true;
                     }
@@ -78,6 +84,8 @@ namespace SkreetOs
                     foreach (var rel in untracked.Out.Split('\0', StringSplitOptions.RemoveEmptyEntries))
                     {
                         var from = Path.Combine(worktree, rel.Replace('/', '\\'));
+                        // Git lists a repository inside the worktree as one folder ("nested/"). Skipping it would lose it.
+                        if (Directory.Exists(from)) throw new IOException($"{rel.TrimEnd('/')} is a git repository of its own, which an archive can't hold. Move it out of the worktree first");
                         if (!File.Exists(from)) continue;   // gone since git listed it
                         var to = Path.Combine(partial, "untracked", rel.Replace('/', '\\'));
                         Directory.CreateDirectory(Path.GetDirectoryName(to));
@@ -98,6 +106,7 @@ namespace SkreetOs
                     info.Head = Git.Run(gitDir, "rev-parse", tip).Out.Trim();
                     var range = baseRef != null && Git.Run(gitDir, "rev-parse", "--verify", "-q", baseRef + "^{commit}").Ok ? baseRef + ".." + tip : tip;
                     var count = Must(Git.Run(gitDir, "rev-list", "--count", range), "git rev-list");
+                    if (baseRef != null) info.BaseCommit = MergeBase(gitDir, baseRef, tip);
                     info.UnmergedCommits = int.TryParse(count.Out.Trim(), out var c) ? c : throw new IOException("git rev-list gave no count: " + count.Out);
                     if (info.UnmergedCommits > 0)
                     {
@@ -142,7 +151,9 @@ namespace SkreetOs
                     bool partial = dir.EndsWith(Partial, StringComparison.OrdinalIgnoreCase);
                     var infoFile = Path.Combine(dir, "info.json");
                     if (!partial && !File.Exists(infoFile)) continue;   // not ours
+                    if (IsRestoring(dir)) continue;
                     var when = partial ? Directory.GetCreationTimeUtc(dir) : ArchivedUtc(infoFile) ?? Directory.GetCreationTimeUtc(dir);
+                    if (!partial && ReadInfo(dir)?.LastTriedUtc is DateTime tried && tried > when) when = tried;
                     bool old = partial ? now - when > TimeSpan.FromDays(1) : retentionDays > 0 && now - when > TimeSpan.FromDays(retentionDays);
                     if (old && DeleteTree(dir)) removed++;
                 }

@@ -26,6 +26,7 @@ namespace SkreetOs
         public DateTime? StartUtc { get; init; }    // null = now
         public string Repeat { get; init; } = "none";
         public bool Worktree { get; init; }         // give the task its own git worktree (if it hasn't one)
+        public string RestoreArchive { get; init; } // restore this archived worktree instead (WorktreeRestore.cs); null = none
     }
 
     public partial class NewTaskSheet : UserControl
@@ -54,6 +55,7 @@ namespace SkreetOs
         IInputElement previousFocus;
         bool ready;              // false while the XAML loads (its controls raise Checked/SelectionChanged as they appear)
         TaskItem forTask;        // "Start an agent" on this task, or null for a new task
+        WorktreeArchive.Summary archive;   // forTask's archived worktree, if it has one to restore
         TaskItem routed;         // an open task the prompt names
         string provider;
 
@@ -80,7 +82,12 @@ namespace SkreetOs
             LaunchCheck.Visibility = task == null ? Visibility.Visible : Visibility.Collapsed;
             LaunchCheck.IsChecked = task != null || cfg.LaunchNow;
             WorktreeCheck.IsChecked = cfg.Worktree;
-            WorktreeCheck.IsEnabled = task?.Worktree == null;
+            // A task whose worktree was archived can have it back (ticked: without it the agent starts over).
+            archive = task != null && task.Worktree == null ? WorktreeArchive.Find(task.Key, task.ProjectFolder) : null;
+            RestoreCheck.Visibility = archive != null ? Visibility.Visible : Visibility.Collapsed;
+            RestoreText.Text = archive != null ? $"Restore its archived worktree ({archive.Contents})" : "";
+            RestoreCheck.IsChecked = archive != null;
+            WorktreeCheck.IsEnabled = task?.Worktree == null && archive == null;
             WorktreeText.Text = task?.Worktree != null ? "Works in its worktree on " + task.Branch : "Work in its own git worktree (review and merge it after)";
             PromptBox.Text = prompt ?? task?.Prompt ?? "";
             TitleBox.Text = "";
@@ -136,6 +143,7 @@ namespace SkreetOs
             Prompt = PromptBox.Text ?? "", Title = TitleBox.Text ?? "", Folder = FolderBox.Text ?? "",
             Priority = PriorityChips.Children.OfType<RadioButton>().FirstOrDefault(c => c.IsChecked == true)?.Tag as string,
             Launch = LaunchCheck.IsChecked == true, Worktree = WorktreeCheck.IsChecked == true,
+            SkipRestore = archive != null && RestoreCheck.IsChecked != true,
             Provider = provider, Model = PickedModel(),
             Effort = (EffortBox.SelectedItem as ComboBoxItem)?.Tag as string,
             Permission = (PermissionBox.SelectedItem as ComboBoxItem)?.Tag as string,
@@ -147,6 +155,7 @@ namespace SkreetOs
         void ApplyDraft(NewTaskDraft d)
         {
             PromptBox.Text = d.Prompt ?? "";
+            if (archive != null && d.SkipRestore) RestoreCheck.IsChecked = false;
             if (forTask == null)
             {
                 TitleBox.Text = d.Title ?? "";
@@ -250,6 +259,7 @@ namespace SkreetOs
 
         void Route_Changed(object sender, RoutedEventArgs e) => UpdateLaunch();
         void Launch_Changed(object sender, RoutedEventArgs e) => UpdateLaunch();
+        void Restore_Changed(object sender, RoutedEventArgs e) { if (ready) WorktreeCheck.IsEnabled = forTask?.Worktree == null && RestoreCheck.IsChecked != true; }
         void When_Changed(object sender, SelectionChangedEventArgs e) => UpdateLaunch();
 
         void UpdateLaunch()
@@ -297,7 +307,8 @@ namespace SkreetOs
                 Effort = (EffortBox.SelectedItem as ComboBoxItem)?.Tag as string,
                 Permission = (PermissionBox.SelectedItem as ComboBoxItem)?.Tag as string,
                 StartUtc = start, Repeat = start != null ? (RepeatBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "none" : "none",
-                Worktree = launch && WorktreeCheck.IsChecked == true && target?.Worktree == null
+                Worktree = launch && WorktreeCheck.IsChecked == true && target?.Worktree == null,
+                RestoreArchive = RestoreCheck.IsChecked == true ? archive?.Path : null
             };
             if (forTask == null) App.Config.Tasks.LaunchNow = LaunchCheck.IsChecked == true;
             if (forTask == null && target == null) App.Config.Tasks.Worktree = WorktreeCheck.IsChecked == true;

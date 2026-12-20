@@ -181,8 +181,7 @@ namespace SkreetOs
                     {
                         if (FindTask(a.TaskKey) is not TaskItem t) return "✗ No task " + a.TaskKey;
                         if (ParseState(a.Status) is not TaskState to) return "✗ Unknown status " + a.Status;
-                        bool moved = false;
-                        SkreetStore.Try(s => moved = s.MoveTask(t.Id, to, byUser: false));
+                        bool moved = MoveTaskWithCare(t.Id, to, byUser: false);
                         RefreshTasks();
                         return moved ? $"✓ Moved {t.Key} to {StatusName(to)}" : $"✗ {t.Key} can't move to {StatusName(to)} from {StatusName(t.Status)}";
                     }

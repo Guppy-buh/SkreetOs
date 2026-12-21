@@ -180,7 +180,7 @@ that is only a bookmark after a week without use.
 
 ### Hold the phone's ports with systemd
 
-> This has never run on the Steam Machine yet. Do it with no agents running: it restarts both hubs.
+> Done on the Steam Machine on 2026-12-21. Do it with no agents running: it restarts both hubs.
 
 Without this the hubs work as before, but while one is down, another program on the machine could take its port and the phone
 would talk to that. The page and `--pair` say so until it's done. systemd opens the ports on every network the machine is on;

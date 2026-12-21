@@ -840,8 +840,8 @@ Other computers' items are read-only.
 | `linux/skreetos-phone@*.socket` | The phone's ports, opened by systemd |
 
 The database is at version 8. `tests/SyncChatsTests.cs` covers R6, R10 and C8, and P1, S2, S3, S6 and W1 to W4 again with chat messages.
-P9 is in `linux/tests`, and `tests/web` has the page's own checks. **P11 for the phone's ports still has to be done on the Steam Machine**: the tests
-only check how the hub reads what systemd hands it.
+P9 is in `linux/tests`, and `tests/web` has the page's own checks. The Linux checks passed on the Steam Machine on 2026-12-21, as both hub users and
+with no group skipped. P11 passed there the same day, by hand: with a hub stopped, the other user could take neither its phone port nor its sync port.
 
 ### Chat messages are copied only after a yes
 

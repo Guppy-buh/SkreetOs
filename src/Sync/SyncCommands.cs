@@ -45,18 +45,27 @@ namespace SkreetOs
         internal long Until;                               // on this computer's own steady clock
         internal CommandLine Line = line;
         internal CommandEnd End;
-        internal bool Started, Dropped, Handed;
+        internal bool Started, Handed;
         internal readonly List<string> Fetched = new();
 
         public bool Over { get { lock (this) return End != null; } }
+        // Under its lock.
+        internal void DeleteFiles() { foreach (var file in Fetched) RemoteUploads.Delete(file); Fetched.Clear(); }
 
         // It's its turn. False: it may not start any more, and it has ended.
         public bool Begin()
         {
-            if (owner.TryBegin(this) is not CommandEnd no) return true;
+            CommandEnd no;
+            // Whoever asks has taken it out of a queue already, so it has to end here even when the database is busy or full.
+            try { no = owner.TryBegin(this); }
+            catch (InvalidOperationException) { no = new CommandEnd(CommandState.NotSent, "SkreetOs's database there was busy or full just then, so this didn't start."); }
+            if (no == null) return true;
             owner.Finish(this, no);
             return false;
         }
+
+        // Why something that has begun, but waits its turn once more, may not go on. Null: it may.
+        public string Halted() => owner.Halted(this);
 
         public void Sent() => owner.Finish(this, CommandEnd.Done("Sent"));
         // Only counts while it hasn't begun, or when it's sure that nothing went out.
@@ -70,7 +79,7 @@ namespace SkreetOs
     internal sealed class SyncCommands
     {
         public const int MostViews = 4;
-        const int Tries = 3;
+        const int Tries = 3, Silent = 12;   // a file that arrives wrong, and one that can't be asked for: about a minute and a half
         internal const string NotAllowed = "This computer doesn't take commands from your phone. Allow it there first: Settings → Connections → SkreetOs hub → Allow control from my phone.";
 
         readonly SkreetStore store;
@@ -98,12 +107,17 @@ namespace SkreetOs
         }
 
         // SkreetOs is closing: what's still queued hasn't been sent, but isn't over either. The hub sends it again after the start.
-        public void Close() => closing = true;
+        // Their files go: they're fetched again then.
+        public void Close()
+        {
+            closing = true;
+            foreach (var c in held.Values) lock (c) if (!c.Started) c.DeleteFiles();
+        }
 
         // The person's yes is gone. What had begun goes on; the rest is over, wherever it waits.
         public void Withdraw()
         {
-            foreach (var c in held.Values) if (!Volatile.Read(ref c.Started)) Finish(c, new CommandEnd(CommandState.NotSent, "Control from the phone was turned off there before this could start."));
+            foreach (var c in held.Values) Finish(c, new CommandEnd(CommandState.NotSent, "Control from the phone was turned off there before this could start."), waiting: true);
             if (host != null) _ = host.On(() => { host.DropEnded(); return 0; });
         }
 
@@ -115,17 +129,14 @@ namespace SkreetOs
             if (!SkreetStore.IsUid(id)) throw SyncRules.Refusal(SyncCode.Malformed);
             PhoneCommand c;
             while (!held.TryAdd(id, c = new PhoneCommand(this, id, line)))
-                if (held.TryGetValue(id, out var had))
-                    lock (had)
-                        if (!had.Dropped) { had.Line = line; return; }   // it's here already, and says so itself when it ends
+                if (held.TryGetValue(id, out var had)) { lock (had) had.Line = line; return; }   // it's here already, and says so itself when it ends
             // Whoever ends one saves that before it leaves `held`, so nothing slips between these two.
-            CommandEnd before;
-            try { before = store.CommandResult(id); }
-            catch { held.TryRemove(id, out _); throw; }
-            if (before != null) { held.TryRemove(id, out _); Ended?.Invoke(id, before); return; }
+            CommandEnd before, no = null;
+            string yes;
+            try { (before, yes) = (store.CommandResult(id), control()); }
+            catch { Drop(c); throw; }
+            if (before != null) { Drop(c); Ended?.Invoke(id, before); return; }
 
-            CommandEnd no = null;
-            var yes = control();
             c.Control = Util.Str(m, "control");
             c.SentUtc = Util.Date(Util.Str(m, "sent")) ?? DateTime.UtcNow;
             if (Util.Str(m, "target") != me) no = CommandEnd.Refused(SyncRules.Say(SyncCode.NoTarget));
@@ -143,6 +154,8 @@ namespace SkreetOs
             if (c.What.Name is "chat.send" || c.What.Name.StartsWith("task.", StringComparison.Ordinal)) InLine(c.What.About, () => Run(c));
             else _ = Task.Run(() => Run(c));
         }
+
+        void Drop(PhoneCommand c) => held.TryRemove(new KeyValuePair<string, PhoneCommand>(c.Id, c));
 
         void InLine(string about, Func<Task> run)
         {
@@ -163,24 +176,28 @@ namespace SkreetOs
                 if (c.End != null) return c.End;
                 if (c.Started) return CommandEnd.Refused("This was started already.");
                 CommandEnd Not(string why) => new(c.What.Name == "chat.send" ? CommandState.NotSent : CommandState.Expired, why);
+                c.Handed &= !closing && Ticks() < c.Until;   // it won't get to the chat after all, so its files go
                 if (closing) return Not("SkreetOs is closing there.");
                 if (Ticks() >= c.Until) return Not("Its time ran out before it could start there.");
                 var no = store.Db.InTransaction(() => c.Control != control() ? Not("Control from the phone was turned off there before this could start.")
                     : store.StartCommand(c.Id) ? null : new CommandEnd(CommandState.Unknown, "This was started before, and it isn't known how that ended."));
-                if (no == null) Volatile.Write(ref c.Started, true);
+                if (no == null) c.Started = true; else c.Handed = false;
                 return no;
             }
         }
 
+        internal string Halted(PhoneCommand c) => control() != c.Control ? "Control from the phone was turned off before its agent could start" : Ticks() >= c.Until ? "Its time ran out before its agent could start" : null;
+
         // The first end counts. Closing: only what really happened is saved, because the rest comes again.
-        internal void Finish(PhoneCommand c, CommandEnd end)
+        // waiting: only one that hasn't started, wherever it waits.
+        internal void Finish(PhoneCommand c, CommandEnd end, bool waiting = false)
         {
             lock (c)
             {
-                if (c.End != null || closing && end.State != CommandState.Done) return;
+                if (c.End != null || closing && end.State != CommandState.Done || waiting && c.Started) return;
                 c.End = end;
+                if (!c.Handed || waiting) c.DeleteFiles();
             }
-            if (!c.Handed) foreach (var file in c.Fetched) RemoteUploads.Delete(file);
             if (!Save(c)) _ = Task.Run(async () => { do await Task.Delay(Again); while (!closing && !Save(c)); });
         }
 
@@ -188,7 +205,7 @@ namespace SkreetOs
         {
             try { store.EndCommand(c.Id, c.End); }
             catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { return false; }   // busy or full
-            held.TryRemove(c.Id, out _);
+            Drop(c);
             Ended?.Invoke(c.Id, c.End);
             return true;
         }
@@ -220,7 +237,7 @@ namespace SkreetOs
                     {
                         if (c.Over) return null;
                         c.Handed = true;   // its files belong to the chat from here on, also when it goes back into the box there
-                        var no = host.Send(w["chat"], w["text"] ?? "", c.Fetched, c);
+                        var no = host.Send(w["chat"], w["text"] ?? "", c.Fetched.ToList(), c);
                         c.Handed = no == null;
                         return no == null ? null : CommandEnd.Refused(no);
                     });
@@ -304,7 +321,7 @@ namespace SkreetOs
             if (w.On("launch"))
             {
                 c.Handed = true;
-                var end = await await host.On(() => host.Launch(new PhoneLaunch(null, folder, w["prompt"], title, priority, w["provider"], w.On("worktree"), c.Fetched), c));
+                var end = await await host.On(() => host.Launch(new PhoneLaunch(null, folder, w["prompt"], title, priority, w["provider"], w.On("worktree"), c.Fetched.ToList()), c));
                 c.Handed = c.Started;
                 return end;
             }
@@ -322,16 +339,17 @@ namespace SkreetOs
         static string Trouble(string folder) => !Directory.Exists(folder) ? "Its project folder isn't on that computer any more." : Profiles.Refusal(folder);
 
         // ---------------- its files ----------------
-        // True: all of them are here, whole. False: it ended, or its connection did and it comes again with the next one.
+        // True: all of them are here, whole. False: it ended. While there's no connection it waits here for the next one, in its place in the
+        // line, so what was written after it doesn't overtake it.
         async Task<bool> Fetch(PhoneCommand c)
         {
-            int tries = 0;
+            int tries = 0, silent = 0;
             var files = c.What.Files;
             if (!uploads.HasRoom(files.Sum(f => f.Size))) { Finish(c, CommandEnd.Refused("That computer is too low on disk space for the files.")); return false; }
             for (int i = 0; i < files.Count && !c.Over;)
             {
                 var (f, line) = (files[i], c.Line);
-                bool whole = false;
+                bool whole = false, lost = false;
                 try
                 {
                     var (bytes, connection) = await line.Open(f, line.Stop);
@@ -345,25 +363,26 @@ namespace SkreetOs
                         }
                 }
                 catch (FileNotFoundException) { Finish(c, CommandEnd.Refused("The hub doesn't have its files any more. Send it again.")); return false; }
-                catch (Exception ex) when (ex is OperationCanceledException or IOException or HttpRequestException or TimeoutException or UnauthorizedAccessException) { }
-                if (whole) { i++; tries = 0; continue; }
+                catch (Exception ex) when (ex is OperationCanceledException or IOException or HttpRequestException or TimeoutException or UnauthorizedAccessException) { lost = true; }
+                if (whole) { i++; tries = silent = 0; continue; }
                 if (line.Stop.IsCancellationRequested)
                 {
-                    lock (c)
+                    while (ReferenceEquals(Volatile.Read(ref c.Line), line) && !c.Over)
                     {
-                        if (!ReferenceEquals(c.Line, line)) continue;   // the next connection asked for it meanwhile
-                        c.Dropped = true;
+                        if (closing) return false;
+                        if (Ticks() >= c.Until) { Finish(c, new CommandEnd(CommandState.NotSent, "Its time ran out before its files got there.")); return false; }
+                        await Task.Delay(100);
                     }
-                    held.TryRemove(c.Id, out _);
-                    foreach (var file in c.Fetched) RemoteUploads.Delete(file);
-                    return false;
+                    tries = silent = 0;
+                    continue;
                 }
-                if (++tries >= Tries) { Finish(c, CommandEnd.Refused("Its files didn't arrive whole, so nothing was sent. Try again.")); return false; }
+                // The network may be gone well before the connection notices (45 s), and that isn't the file's fault.
+                if (lost && ++silent < Silent) { await Task.Delay(Again * Math.Min(silent, 5)); continue; }
+                if (lost || ++tries >= Tries) { Finish(c, CommandEnd.Refused("Its files didn't arrive whole, so nothing was sent. Try again.")); return false; }
                 await Task.Delay(Again);
             }
             // Turned off while they came: whatever is here goes.
-            if (c.Over) { foreach (var file in c.Fetched) RemoteUploads.Delete(file); return false; }
-            return true;
+            lock (c) { if (c.End != null) c.DeleteFiles(); return c.End == null; }
         }
 
         // ---------------- a task's changes ----------------
@@ -374,21 +393,23 @@ namespace SkreetOs
         {
             var id = Util.Str(m, "id");
             object No(string problem) => new { type = "view.result", profileId, id, problem };
-            var yes = control();
-            if (yes == null || Util.Str(m, "control") != yes) return No(NotAllowed);
+            bool Allowed() => control() is string yes && Util.Str(m, "control") == yes;
+            // Asked again once it's read: that can take a while, and the answer may be no by then.
+            object IfAllowed(object answer) => Allowed() ? answer : No(NotAllowed);
             string what = Util.Str(m, "view"), file = Util.Str(m, "file");
             if (m.EnumerateObject().Any(p => !ViewFields.Contains(p.Name)) || what is not ("changes" or "diff") || what == "diff" != RemoteDiffs.IsId(file)) return No("This SkreetOs doesn't know that request.");
             if (!viewing.Wait(0)) return No("That computer is busy showing other changes. Try again in a moment.");
             try
             {
+                if (!Allowed()) return No(NotAllowed);
                 var task = store.IdOfUid("tasks", Util.Str(m, "task")) is long t ? store.GetTask(t) : null;
                 if (what == "changes")
                 {
                     if (RemoteDiffs.List(task) is not RemoteChanges all) return No("That task has no worktree of its own any more.");
-                    return Fit(all.Changes.Count, n => new { type = "view.result", profileId, id, changes = all with { Changes = all.Changes.Take(n).ToList() } });
+                    return IfAllowed(Fit(all.Changes.Count, n => new { type = "view.result", profileId, id, changes = all with { Changes = all.Changes.Take(n).ToList() } }));
                 }
                 if (RemoteDiffs.Diff(task, file) is not RemoteDiff diff) return No("That file isn't one of the task's changes any more.");
-                return Fit(diff.Lines?.Count ?? 0, n => new { type = "view.result", profileId, id, diff = diff with { Lines = diff.Lines?.Take(n).ToList(), More = diff.More || n < diff.Lines?.Count } });
+                return IfAllowed(Fit(diff.Lines?.Count ?? 0, n => new { type = "view.result", profileId, id, diff = diff with { Lines = diff.Lines?.Take(n).ToList(), More = diff.More || n < diff.Lines?.Count } }));
             }
             catch (InvalidOperationException) { return No("SkreetOs couldn't read that there. Try again in a moment."); }
             finally { viewing.Release(); }

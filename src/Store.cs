@@ -379,7 +379,7 @@ namespace SkreetOs
             """,
             // 9: control from the phone (docs/SYNC.md 7.6; Store.Commands.cs). sync_binding.control: the person's yes on this PC, a new id each
             // time; empty = no. sync_computers.control: the yes a PC last told this hub of. sync_commands and sync_command_files: the hub's
-            // list. args is emptied once a command has ended; live = 1 for text that is never written down. sync_command_results: what this
+            // list. args is emptied once a command has ended; live = 1 for text that is never written down; phone: which one asked. sync_command_results: what this
             // computer started, and how it ended.
             """
             ALTER TABLE sync_binding ADD COLUMN control TEXT;
@@ -397,7 +397,8 @@ namespace SkreetOs
               message TEXT,
               created_at TEXT NOT NULL,
               expires_at TEXT NOT NULL,
-              ended_at TEXT);
+              ended_at TEXT,
+              phone TEXT);
             CREATE INDEX sync_commands_state ON sync_commands(state, target);
             CREATE TABLE sync_command_files(
               id TEXT PRIMARY KEY,

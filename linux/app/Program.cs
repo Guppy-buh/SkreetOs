@@ -362,6 +362,7 @@ namespace SkreetOs
                 try
                 {
                     hub = new SyncHub(SkreetStore.Shared, Profiles.Current, Profiles.DeviceId, Path.Combine(Platform.DataDir, "sync", "hub-key.p12"), MainUpdates.InstalledRevision ?? "") { Tailscale = tailscale };
+                    hub.Commands.Paired = auth.IsPaired;
                     hub.Commands.Serve(host);   // the phone names this computer's own things by uid too
                     await Task.Run(() => socket is ulong fd ? hub.StartAsync(fd, config.Remote.Port + 10, "tailscale") : hub.StartAsync(new[] { System.Net.IPAddress.Loopback }, syncPort.Value, "local"));
                     sync = hub;

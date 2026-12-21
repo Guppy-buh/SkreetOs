@@ -16,7 +16,7 @@ namespace SkreetOs
 
     // A command on the hub's list. Args: null once it has ended, and for one that's only passed on live. Seq: the order they came in.
     internal sealed record CommandRow(long Seq, string Id, string Target, string Command, string About, string Args, bool Live, string Control, CommandState State, string Message,
-                                      DateTime Created, DateTime Expires, DateTime? Ended)
+                                      DateTime Created, DateTime Expires, DateTime? Ended, string Phone = null)   // Phone: which one asked
     {
         public bool Open => State is CommandState.Waiting or CommandState.Delivered;
     }
@@ -66,17 +66,19 @@ namespace SkreetOs
 
         // ---------------- on the hub: its list ----------------
         static CommandRow CommandOf(Dictionary<string, object> r) => new((long)r["seq"], (string)r["id"], (string)r["target"], (string)r["command"], r["about"] as string, r["args"] as string, (long)r["live"] != 0,
-            r["control"] as string, Enum.Parse<CommandState>((string)r["state"]), r["message"] as string, Utc(r["created_at"]), Utc(r["expires_at"]), UtcOrNull(r["ended_at"]));
+            r["control"] as string, Enum.Parse<CommandState>((string)r["state"]), r["message"] as string, Utc(r["created_at"]), Utc(r["expires_at"]), UtcOrNull(r["ended_at"]), r["phone"] as string);
 
         internal CommandRow Command(string id) => Db.Query("SELECT * FROM sync_commands WHERE id=?", id).Select(CommandOf).FirstOrDefault();
         internal List<CommandRow> OpenCommands(string target = null) => Db.Query("SELECT * FROM sync_commands WHERE state IN ('Waiting','Delivered') AND (? IS NULL OR target=?) ORDER BY seq", target, target).Select(CommandOf).ToList();
-        internal List<CommandRow> RecentCommands(DateTime since, int most) => Db.Query("SELECT * FROM sync_commands WHERE state IN ('Waiting','Delivered') OR ended_at >= ? ORDER BY seq DESC LIMIT ?", since, most).Select(CommandOf).ToList();
+        // For the phone, newest first: everything that's still open, and the last few that ended. That a chat was read is never news.
+        internal List<CommandRow> RecentCommands(DateTime since, int most) => Db.Query("SELECT * FROM sync_commands WHERE command<>'chat.read' AND (state IN ('Waiting','Delivered') OR seq IN " +
+            "(SELECT seq FROM sync_commands WHERE command<>'chat.read' AND ended_at >= ? ORDER BY seq DESC LIMIT ?)) ORDER BY seq DESC", since, most).Select(CommandOf).ToList();
 
         // False: there is one with that id.
         internal bool AddCommand(CommandRow c, IEnumerable<CommandFile> files) => Db.InTransaction(() =>
         {
-            if (Db.Exec("INSERT OR IGNORE INTO sync_commands(id, target, command, about, args, live, control, state, created_at, expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                        c.Id, c.Target, c.Command, c.About, c.Args, c.Live, c.Control, c.State.ToString(), c.Created, c.Expires) == 0) return false;
+            if (Db.Exec("INSERT OR IGNORE INTO sync_commands(id, target, command, about, args, live, control, state, created_at, expires_at, phone) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        c.Id, c.Target, c.Command, c.About, c.Args, c.Live, c.Control, c.State.ToString(), c.Created, c.Expires, c.Phone) == 0) return false;
             foreach (var f in files) Db.Exec("INSERT INTO sync_command_files(id, command_id, name, path, size, sha256) VALUES(?,?,?,?,?,?)", f.Id, c.Id, f.Name, f.Path, f.Size, f.Sha256);
             return true;
         });

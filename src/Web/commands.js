@@ -7,22 +7,26 @@ const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.t
 
 // Sends an order, a few times when the hub can't be reached. When every answer got lost, the same order keeps its id for a while:
 // tapping Send again then finds out what became of the first one.
-function orders(api, pause = 1500, tries = 3, keep = 600000) {
-  const lost = new Map();   // what was asked → { id, at }
+function orders(api, pause = 1500, tries = 3) {
+  const lost = new Map();   // what was asked → its id
   return {
-    // The hub lists it: it's known now, and the same words again are a new message.
-    seen(ids) { for (const [what, l] of lost) if (ids.includes(l.id)) lost.delete(what); },
+    // The hub lists these. The ones whose answer was lost: they did get there, so the page has to say so and take their text out of
+    // its box. From then on the same words are a new message.
+    seen(ids) {
+      const found = [...lost].filter(([, id]) => ids.includes(id));
+      for (const [what] of found) lost.delete(what);
+      return found.map(([, id]) => id);
+    },
     async send(order) {
-      const what = JSON.stringify([order.target, order.command, order.args, order.expect, order.files]), had = lost.get(what);
-      const id = had && Date.now() - had.at < keep ? had.id : newId();
+      const what = JSON.stringify([order.target, order.command, order.args, order.expect, order.files]), id = lost.get(what) || newId();
       lost.delete(what);
       for (let n = 1; ; n++) {
         try { return await api('v2/commands', { id, ...order }); }
         catch (e) {
           if (!e.lost) throw e;
           if (n >= tries) {
-            lost.set(what, { id, at: Date.now() });
-            throw new Error("Couldn't reach the hub, so this may not have gone through. Sending the same again is safe: it's never done twice.");
+            lost.set(what, id);
+            throw Object.assign(new Error("Couldn't reach the hub, so this may not have gone through. Sending the same again is safe: it's never done twice."), { id });
           }
         }
         await new Promise(done => setTimeout(done, pause * n));
@@ -45,7 +49,7 @@ function commandState(c, name, online, until) {
   const why = c.message ? ': ' + c.message : '.';
   switch (c.state) {
     case 'Waiting': return online ? `On its way to ${name}` : `${name} is offline. This waits for it until ${until}.`;
-    case 'Delivered': return c.command === 'chat.send' ? `${name} has it. The agent gets it after its current turn.` : `${name} is on it`;
+    case 'Delivered': return c.command === 'chat.send' ? `${name} has it. It goes out when the agent is free.` : `${name} is on it`;
     case 'Done': return c.message || 'Done';
     case 'Refused': return 'Refused' + why;
     case 'NotSent': return 'Not sent' + why;

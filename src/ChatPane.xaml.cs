@@ -936,14 +936,14 @@ namespace SkreetOs
             Changed?.Invoke(this);
         }
 
-        void Recall_Click(object sender, RoutedEventArgs e) => RecallQueued();
+        void Recall_Click(object sender, RoutedEventArgs e) => RecallQueued("It was taken out of the queue there and put back in that chat's message box.");
 
-        void RecallQueued()
+        void RecallQueued(string why = "The turn it waited for was stopped or failed there.")
         {
             DropEnded();
             if (queued.Count == 0) return;
             var drafts = string.Join("\n\n", queued.Select(q => q.Text));
-            foreach (var q in queued) q.From?.NotSent("The turn it waited for was stopped or failed. It was put back in that chat's message box, for you to check there.");
+            foreach (var q in queued) q.From?.NotSent(why);
             Input.Text = drafts + (Input.Text.Length == 0 ? "" : "\n\n" + Input.Text);
             Input.CaretIndex = Input.Text.Length;
             queued.Clear();

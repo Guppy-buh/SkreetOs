@@ -27,6 +27,8 @@ namespace SkreetOs
         public bool Filed { get; internal set; }
         public bool WorktreeReady { get; internal set; }
         public bool Launched { get; internal set; }
+        internal bool Retried;
+        internal void MayGoOn() { if (!Retried && Request.Halted?.Invoke() is string why) throw new InvalidOperationException(why + "."); }
 
         public string Label => (TaskKey != null ? TaskKey + " · " : "") + Util.OneLine(Request.Title ?? Request.Prompt ?? "New task", 70);
 
@@ -89,6 +91,7 @@ namespace SkreetOs
                 if (job == null || job.State != LaunchState.Failed) return false;
                 job.State = LaunchState.Queued;
                 job.Error = null;
+                job.Retried = true;
                 job.Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 // back of the line, behind anything submitted meanwhile
                 jobs.Remove(job);
@@ -149,6 +152,7 @@ namespace SkreetOs
         {
             try
             {
+                job.MayGoOn();
                 if (!job.Filed) { await steps.File(job); job.Filed = true; }
                 if (!job.WorktreeReady)
                 {
@@ -161,6 +165,7 @@ namespace SkreetOs
                 }
                 if (!job.Launched)
                 {
+                    job.MayGoOn();   // a worktree may have taken a while
                     Set(job, LaunchState.Launching);
                     await steps.Launch(job);
                     job.Launched = true;

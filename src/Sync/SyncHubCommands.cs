@@ -46,6 +46,8 @@ namespace SkreetOs
         volatile bool dirty = true;   // deleted text may still be in the database's files
 
         public RemoteUploads Files { get; }
+        // Whether a phone is still paired with this hub. What one that isn't had waiting never goes out.
+        public Func<string, bool> Paired { get; set; } = _ => true;
         public TimeSpan Wait { get; set; } = TimeSpan.FromSeconds(2.5);   // how long the phone waits to hear how it ended
 
         public SyncHubCommands(SkreetStore store, string profileId, string me, string folder, Func<DateTime> now, Action changed)
@@ -81,7 +83,7 @@ namespace SkreetOs
                 {
                     foreach (var row in store.OpenCommands(me))
                     {
-                        if (Message(row) is not object message || row.State == CommandState.Waiting && !store.DeliverCommand(row.Id)) continue;
+                        if (Orphan(row) || Message(row) is not object message || row.State == CommandState.Waiting && !store.DeliverCommand(row.Id)) continue;
                         live.TryRemove(row.Id, out _);
                         here.Take(JsonSerializer.SerializeToElement(message, JsonSerializerOptions.Web), new CommandLine((f, _) => Task.FromResult(Open(f)), stopping));
                     }
@@ -117,6 +119,7 @@ namespace SkreetOs
                 {
                     stop.ThrowIfCancellationRequested();
                     if (row.Expires <= now()) { End(row.Id, OutOfTime, CommandState.Waiting); continue; }
+                    if (Orphan(row)) continue;
                     if (link.Control == null || row.Control != link.Control) { End(row.Id, TurnedOff, CommandState.Waiting); continue; }
                     if (Message(row) is not object message) continue;
                     // From here on it can't be called back. Written down before it goes out, so it's never taken for one that didn't.
@@ -125,6 +128,10 @@ namespace SkreetOs
                 await link.Wake.WaitAsync(stop);
             }
         }
+
+        // Ends one whose phone was removed. True: it did.
+        bool Orphan(CommandRow row) => row.State == CommandState.Waiting && row.Phone != null && !Paired(row.Phone) &&
+            End(row.Id, new CommandEnd(CommandState.Cancelled, "The phone that asked for this was removed from the hub."), CommandState.Waiting);
 
         static readonly CommandEnd OutOfTime = new(CommandState.Expired, "That computer wasn't connected in time."), TurnedOff = new(CommandState.Cancelled, "Control from your phone was turned off on that computer.");
 
@@ -199,8 +206,10 @@ namespace SkreetOs
 
         void Wipe()
         {
-            try { if (dirty) dirty = !store.WipeDeleted(); }
-            catch (InvalidOperationException) { }
+            if (!dirty) return;
+            dirty = false;   // first: whatever ends meanwhile asks for another one
+            try { if (!store.WipeDeleted()) dirty = true; }
+            catch (InvalidOperationException) { dirty = true; }
         }
 
         // A file only for the computer its command went to, and only until that has ended.
@@ -211,6 +220,7 @@ namespace SkreetOs
         {
             try
             {
+                foreach (var c in store.OpenCommands()) Orphan(c);
                 foreach (var c in store.OpenCommands().Where(c => c.Expires <= now()))
                     if (c.State == CommandState.Waiting) End(c.Id, Waits(c) ? OutOfTime : CommandEnd.Refused("That computer didn't take it in time."), CommandState.Waiting);
                     else if (live.TryRemove(c.Id, out _) | store.DropCommandText(c.Id)) { dirty = true; DeleteFiles(c.Id); }   // it went out; how it ended is still to come
@@ -240,7 +250,7 @@ namespace SkreetOs
             return !link.Able ? "update" : link.Control != null ? "on" : "off";
         }
 
-        public IReadOnlyList<RemoteCommand> List() => store.RecentCommands(now() - Shown, MostShown).Where(c => c.Command != "chat.read").Select(Show).ToList();
+        public IReadOnlyList<RemoteCommand> List() => store.RecentCommands(now() - Shown, MostShown).Select(Show).ToList();
 
         static RemoteCommand Show(CommandRow c)
         {
@@ -264,7 +274,7 @@ namespace SkreetOs
             var place = o.Draft != null && RemoteUploads.IsDraft(o.Draft) ? o.Draft : about;
             IReadOnlyList<RemoteUploads.Upload> uploads = Array.Empty<RemoteUploads.Upload>();
             if (files.Count > 0 && (files.Count > RemoteUploads.MaxPerMessage || place == null || (uploads = Files.Take(o.Device, place, files)) == null)) return No("A file isn't on the hub any more. Add it again.");
-            bool taken = false;
+            bool taken = false, added = false;
             try
             {
                 var what = SyncCommand.Read(o.Command, o.Args, o.Expect, o.Anyway, uploads.Select(u => new SyncFile(u.Id, Path.GetFileName(u.Path), u.Size, u.Sha256)).ToList(), out var why);
@@ -290,11 +300,11 @@ namespace SkreetOs
                     if (store.OpenCommands(target).Count >= MostOpen) return No($"Too much is waiting for {name} already. Cancel something first.");
                     var kept = JsonSerializer.Serialize(new { args = what.Args(), expect = what.Expect }, JsonSerializerOptions.Web);
                     var at = now();
-                    row = new CommandRow(0, o.Id, target, what.Name, what.About, keyed ? null : kept, keyed, control, CommandState.Waiting, null, at, at + (keyed ? SyncCommand.Now : what.Life ?? SyncCommand.Now), null);
+                    row = new CommandRow(0, o.Id, target, what.Name, what.About, keyed ? null : kept, keyed, control, CommandState.Waiting, null, at, at + (keyed ? SyncCommand.Now : what.Life ?? SyncCommand.Now), null, o.Device);
                     if (keyed) live[o.Id] = kept;
                     asking[o.Id] = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     if (!store.AddCommand(row, uploads.Select(u => new CommandFile(u.Id, o.Id, Path.GetFileName(u.Path), u.Path, u.Size, u.Sha256)))) return new(Show(store.Command(o.Id)));
-                    taken = true;
+                    (taken, added) = (true, true);
                     // It may have gone away, or changed its mind, since it was looked up.
                     if (!mine && (keyed || what.Life == null) && !links.ContainsKey(target)) End(o.Id, CommandEnd.Refused($"{name} went offline before this got there."), CommandState.Waiting);
                 }
@@ -305,7 +315,11 @@ namespace SkreetOs
                 asking.TryRemove(o.Id, out _);
                 return store.Command(o.Id) is CommandRow now2 ? new(Show(now2)) : No("That computer was removed from the hub.", 404);
             }
-            finally { if (!taken) Files.Return(uploads); }
+            finally
+            {
+                if (!taken) Files.Return(uploads);
+                if (!added && store.Command(o.Id) == null) live.TryRemove(o.Id, out _);
+            }
         }
 
         void Wake(string device) { if (links.TryGetValue(device, out var link)) link.Wake.Release(); }

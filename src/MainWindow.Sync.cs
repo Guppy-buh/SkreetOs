@@ -88,10 +88,12 @@ namespace SkreetOs
                 var job = w.launches.Enqueue(new NewTaskRequest
                 {
                     TaskId = l.Task?.Id, Prompt = l.Prompt, Folder = l.Folder, Title = l.Title, Priority = l.Priority, Launch = true, Worktree = l.Worktree, Provider = provider,
-                    Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc
+                    Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc, Halted = c.Halted
                 });
-                return await job.Completion ? CommandEnd.Done("Started an agent on " + job.TaskKey)
-                    : CommandEnd.Refused((job.Error ?? "It couldn't be started").TrimEnd('.') + ". You can retry it from the task queue in SkreetOs there.");
+                if (await job.Completion) return CommandEnd.Done("Started an agent on " + job.TaskKey);
+                var why = (job.Error ?? "It couldn't be started").TrimEnd('.') + ".";
+                // A new task is there by now, so asking for it again would make a second one.
+                return l.Task == null && job.TaskKey != null ? CommandEnd.Done($"{job.TaskKey} is saved, but its agent didn't start: {why} Start it from the task.") : CommandEnd.Refused(why);
             }
 
             public void Filed(long task, string prompt, bool named, bool ranked)

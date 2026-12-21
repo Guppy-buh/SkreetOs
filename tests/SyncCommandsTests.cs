@@ -25,6 +25,8 @@ static class SyncCommandsTests
     {
         SyncPairingTests.UseFolder(Directory.CreateDirectory(Path.Combine(temp, "sync commands")).FullName);
         OnlyWhatsListed();
+        await OwnerAlone();
+        await LaunchQueue();
         // One after the other: making a database looks at which profile this is, which is one setting for the whole program.
         var all = new List<(string Name, Func<Task> Run)>
         {
@@ -50,6 +52,7 @@ static class SyncCommandsTests
         public readonly HashSet<string> Waiting = new();     // approvals
         public bool Thinking;
         public Func<PhoneCommand, bool> Hang;                // starts it and never says how it ends
+        public Action<PhoneCommand> Launching;
         public Action<string, string> Said;                  // for the page in a browser: a message arrived in a chat
 
         public Task<T> On<T>(Func<T> run) => Task.Run(() => { lock (gate) return run(); });
@@ -111,6 +114,7 @@ static class SyncCommandsTests
         public Task<CommandEnd> Launch(PhoneLaunch what, PhoneCommand c)
         {
             if (!c.Begin()) return Task.FromResult<CommandEnd>(null);
+            Launching?.Invoke(c);
             Launched.Add(what);
             Did.Add("launch " + (what.Task?.Key ?? what.Title));
             if (what.Files.Count > 0) Files.Add(what.Files.Select(File.ReadAllText).ToArray());
@@ -248,6 +252,152 @@ static class SyncCommandsTests
             ("task.rename", new { task = id, title = "two\nlines" }, "x"), ("approval.answer", new { approval = "a", choice = "session" }, null), ("approval.answer", new { approval = "a", choice = "AllowSession" }, null), ("orchestrator.send", new { text = "  " }, null),
             ("need.resolve", new { need = id, also = id }, null), ("settings.set", new { name = "x" }, null), ("chat.read", new[] { id }, null)
         }) Check(Read(name, args, expect) == null, $"taken: {name} {Util.Clip(JsonSerializer.Serialize(args), 100)}");
+    }
+
+    // ---------------- the owner's side by itself: connections that break, and answers that come at a bad moment ----------------
+    static async Task OwnerAlone()
+    {
+        using var store = SyncPairingTests.PersonalStore();
+        var folder = Path.Combine(Path.GetDirectoryName(store.FilePath), "phone files");
+        string me = SkreetStore.NewUid(), yes = SkreetStore.NewUid(), given = yes, chat = SkreetStore.NewUid();
+        store.StartTracking();
+        var place = Directory.CreateDirectory(Path.Combine(folder, "..", "shop")).FullName;
+        var project = (string)store.Db.Scalar("SELECT uid FROM projects WHERE id=?", store.ProjectFor(place));
+        Func<string> control = () => given;
+        long clock = 0;
+        var desk = new Desk(store) { Chats = { [chat] = new Desk.Chat() } };
+        var commands = new SyncCommands(store, desk, me, () => control(), folder) { Again = TimeSpan.FromMilliseconds(5), Ticks = () => clock };
+        var ends = new System.Collections.Concurrent.ConcurrentDictionary<string, CommandEnd>();
+        commands.Ended += (id, end) => ends[id] = end;
+        static byte[] Bytes(string s) => Encoding.UTF8.GetBytes(s);
+        void Take(string id, string command, object args, CommandLine line, string file = null)
+        {
+            var files = file == null ? Array.Empty<SyncFile>() : new[] { new SyncFile(SkreetStore.NewUid(), "a.txt", Bytes(file).Length, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Bytes(file)))) };
+            var row = new CommandRow(0, id, me, command, null, null, false, yes, CommandState.Delivered, null, DateTime.UtcNow, DateTime.UtcNow.AddHours(1), null);
+            commands.Take(JsonSerializer.SerializeToElement(SyncCommand.Wire("p", row, JsonSerializer.Serialize(args), null, files, TimeSpan.FromHours(1)), JsonSerializerOptions.Web), line);
+        }
+        CommandLine Gives(string text) => new((_, _) => Task.FromResult<(Stream, IDisposable)>((new MemoryStream(Bytes(text)), null)), default);
+        async Task<CommandEnd> End(string id, CommandState state, string what)
+        {
+            await Until(() => ends.ContainsKey(id), what);
+            Check(ends[id].State == state, $"{what}: {ends[id]}");
+            return ends[id];
+        }
+        object Say(string text) => new { chat, text };
+
+        // The connection breaks while the first one's file is on its way. The second one stays behind it.
+        string first = SkreetStore.NewUid(), second = SkreetStore.NewUid();
+        using (var broken = new CancellationTokenSource())
+        {
+            var asked = new TaskCompletionSource();
+            Take(first, "chat.send", Say("first"), new CommandLine(async (_, stop) => { asked.TrySetResult(); await Task.Delay(-1, stop); return default; }, broken.Token), "a file");
+            Take(second, "chat.send", Say("second"), Gives(""));
+            await asked.Task;
+            broken.Cancel();
+            await Task.Delay(400);
+            Check(desk.Look(() => desk.Did.Count) == 0 && ends.IsEmpty, "without a connection nothing overtakes it");
+        }
+        Take(first, "chat.send", Say("first"), Gives("a file"), "a file");
+        await End(first, CommandState.Done, "the first, over the next connection"); await End(second, CommandState.Done, "the second");
+        Check(desk.Did.SequenceEqual(new[] { "send first", "send second" }), "in order: " + string.Join(", ", desk.Did));
+
+        // The network is gone for a while, before the connection notices.
+        int tries = 0;
+        var id = SkreetStore.NewUid();
+        Take(id, "chat.send", Say("patient"), new CommandLine((_, _) => ++tries <= 6 ? throw new IOException() : Task.FromResult<(Stream, IDisposable)>((new MemoryStream(Bytes("x")), null)), default), "x");
+        await End(id, CommandState.Done, "a short break doesn't refuse it");
+        id = SkreetStore.NewUid();
+        Take(id, "chat.send", Say("never"), new CommandLine((_, _) => throw new IOException(), default), "x");
+        await End(id, CommandState.Refused, "but it doesn't ask for ever");
+
+        // What never got to an agent leaves no file.
+        var had = Count(folder);
+        CommandLine Late(string text) => new((_, _) => { clock += (long)TimeSpan.FromHours(2).TotalMilliseconds; return Task.FromResult<(Stream, IDisposable)>((new MemoryStream(Bytes(text)), null)); }, default);
+        id = SkreetStore.NewUid();
+        Take(id, "chat.send", Say("late"), Late("x"), "x");
+        await End(id, CommandState.NotSent, "too late");
+        id = SkreetStore.NewUid();
+        Take(id, "task.create", new { project, prompt = "late", launch = true }, Late("x"), "x");
+        await End(id, CommandState.Expired, "too late to start");
+        desk.Look(() => desk.Chats[chat].Busy = true);
+        id = SkreetStore.NewUid();
+        Take(id, "chat.send", Say("queued"), Gives("x"), "x");
+        await Until(() => desk.Look(() => desk.Chats[chat].Queue.Count == 1), "behind the turn");
+        commands.Withdraw();
+        await End(id, CommandState.NotSent, "taken back");
+        Check(Count(folder) == had, "their files are gone");
+        desk.EndTurn(chat);
+
+        // The database is busy: when it's asked for the yes, and when a queued one's turn comes.
+        id = SkreetStore.NewUid();
+        control = () => throw new InvalidOperationException("busy");
+        try { Take(id, "chat.send", Say("busy"), Gives("")); Check(false, "the connection hears of it"); } catch (InvalidOperationException) { }
+        control = () => given;
+        Take(id, "chat.send", Say("busy"), Gives(""));
+        await End(id, CommandState.Done, "and it runs when it comes again");
+        desk.Look(() => desk.Chats[chat].Busy = true);
+        id = SkreetStore.NewUid();
+        Take(id, "chat.send", Say("its turn"), Gives(""));
+        await Until(() => desk.Look(() => desk.Chats[chat].Queue.Count == 1), "behind the turn");
+        control = () => throw new InvalidOperationException("busy");
+        desk.EndTurn(chat);
+        await End(id, CommandState.NotSent, "it's out of the queue, so it has to end");
+        control = () => given;
+        Check(!desk.Did.Contains("send its turn"), "and it didn't go out");
+
+        // Turned off while its changes were being read, and between starting and an agent's turn in the launch queue.
+        AddWorktree(store, place);
+        var task = (string)store.Db.Scalar("SELECT uid FROM tasks WHERE worktree IS NOT NULL");
+        string View() => JsonSerializer.Serialize(commands.View("p", JsonSerializer.SerializeToElement(new { type = "view", profileId = "p", id = "1", view = "changes", task, control = yes })));
+        Check(View().Contains("\"changes\""), "its changes: " + View());
+        int looks = 0;
+        control = () => looks++ == 0 ? given : null;
+        Check(View().Contains("Allow it there first"), "not once the answer is no");
+        control = () => given;
+        PhoneCommand launched = null;
+        desk.Launching = c => launched = c;
+        id = SkreetStore.NewUid();
+        Take(id, "task.create", new { project, prompt = "start", launch = true }, Gives(""));
+        await End(id, CommandState.Done, "started");
+        Check(launched.Halted() == null, "it may go on");
+        given = null;
+        Check(launched.Halted().Contains("turned off"), "not once it's turned off");
+        given = yes;
+        clock += (long)TimeSpan.FromHours(2).TotalMilliseconds;
+        Check(launched.Halted().Contains("time ran out"), "nor when it's too late");
+    }
+
+    static void AddWorktree(SkreetStore store, string folder)
+    {
+        void Run(params string[] args)
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var a in new[] { "-c", "user.name=Test", "-c", "user.email=test@example.invalid" }.Concat(args)) psi.ArgumentList.Add(a);
+            using var p = System.Diagnostics.Process.Start(psi);
+            p.StandardOutput.ReadToEnd();
+            p.WaitForExit();
+        }
+        Run("init", "-q");
+        Run("commit", "-qm", "First", "--allow-empty");
+        var made = Git.CreateWorktree(folder, "T-1");
+        store.SetWorktree(store.CreateTask(store.ProjectFor(folder), "With changes").Id, made.Path, made.Branch, made.BaseBranch, made.BaseCommit);
+    }
+
+    // An agent that waits behind another one in the queue doesn't start any more once it may not. A retry is the person's own.
+    static async Task LaunchQueue()
+    {
+        var did = new List<string>();
+        string no = null;
+        var queue = new TaskLaunchQueue(new LaunchSteps
+        {
+            File = _ => { did.Add("file"); return Task.CompletedTask; }, NeedsWorktree = _ => true, MakeWorktree = _ => { did.Add("worktree"); no = "Turned off"; return Task.CompletedTask; }, Launch = _ => { did.Add("launch"); return Task.CompletedTask; }
+        });
+        NewTaskRequest Asked() => new() { Prompt = "x", Halted = () => no };
+        var job = queue.Enqueue(Asked());
+        Check(!await job.Completion && job.Error == "Turned off." && did.SequenceEqual(new[] { "file", "worktree" }), "turned off while its worktree was made: " + string.Join(", ", did));
+        Check(!await queue.Enqueue(Asked()).Completion && did.Count == 2, "turned off before its turn: nothing at all");
+        queue.Retry(job.Id);
+        Check(await job.Completion && did[^1] == "launch", "Retry there starts it");
     }
 
     // ---------------- the person's yes ----------------
@@ -557,6 +707,21 @@ static class SyncCommandsTests
         Check(s.View.State().Commands.Single().Text == "never mind" && Count(s.Hub.Files) == 1, "it waits, with its file");
         Check(s.View.Cancel(c.Id) && !s.View.Cancel(c.Id) && s.Row(c.Id) is { State: CommandState.Cancelled, Args: null }, "cancelled");
         Check(Count(s.Hub.Files) == 0 && !Kept(s.Hub).Contains("never mind"), "and gone from the hub");
+        // It stays on the phone's list for as long as it waits, whatever ended since.
+        var old = await s.Do(CommandState.Waiting, "chat.send", new { chat = s.Chat, text = "still here" });
+        foreach (var name in Enumerable.Repeat("chat.read", 70).Concat(Enumerable.Repeat("task.pin", 70)))
+        {
+            var id = SkreetStore.NewUid();
+            s.Hub.Store.AddCommand(new CommandRow(0, id, s.To, name, null, null, false, "x", CommandState.Waiting, null, s.Hub.Now, s.Hub.Now.AddHours(1), null), Array.Empty<CommandFile>());
+            s.Hub.Store.FinishCommand(id, CommandEnd.Done("Done"), s.Hub.Now);
+        }
+        var list = s.Hub.Sync.Commands.List();
+        Check(list.Any(x => x.Id == old.Id) && list.Count is > 50 and < 70 && list.All(x => x.Command != "chat.read"), "what waits is always listed: " + list.Count);
+        // The phone that asked is removed from the hub.
+        s.Hub.Sync.Commands.Paired = phone => phone != Phone;
+        s.Hub.Sync.Commands.Tick();
+        Check(s.Row(old.Id) is { State: CommandState.Cancelled, Args: null }, "a removed phone's commands don't go out");
+        s.Hub.Sync.Commands.Paired = _ => true;
         await s.Back();
         await s.Do(CommandState.Done, "orchestrator.send", new { text = "after" });
         Check(s.Desk.Did.Single() == "ask after", "never sent");

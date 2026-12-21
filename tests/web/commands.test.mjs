@@ -42,7 +42,8 @@ test('tapping Send again after no answer at all keeps the id, until the hub is k
   assert.notEqual(ids[5], ids[0]);       // it got through, so this is a new one
   reach = false;
   await assert.rejects(o.send(order()));
-  o.seen([ids.at(-1)]);
+  assert.deepEqual([...o.seen(['other', ids.at(-1)])], [ids.at(-1)]);   // so the page can take it out of its box
+  assert.equal(o.seen([ids.at(-1)]).length, 0);
   reach = true;
   const last = ids.at(-1);
   await o.send(order());
@@ -75,4 +76,44 @@ test('says where to allow it, or what to update', () => {
   assert.match(controlProblem({ control: 'off' }, 'Desk'), /Allow control from my phone/);
   assert.match(controlProblem({}, 'Desk'), /Allow control/);
   assert.match(controlProblem({ control: 'update' }, 'Desk'), /too old.*Update it there/);
+});
+
+// Two pieces of app.js, with just enough page around them.
+const app = readFileSync(new URL('../../src/Web/app.js', import.meta.url), 'utf8').replace(/\r/g, '');
+const piece = (from, to) => app.slice(app.indexOf(from), app.indexOf(to));
+
+test('a second tap while a message is on its way sends nothing, also when the page was drawn again', async () => {
+  let submit, answer, went = 0;
+  const send = { disabled: false };
+  const page = vm.createContext({
+    composer: { addEventListener: (_, f) => submit = f }, $: () => send, attached: {}, drafts: { a: 'hello' }, sending: new Set(), box: { value: 'hello' }, grow() {}, filesReady: () => true, forgetFiles() {},
+    view: { draft: 'a', composer: { send: () => { went++; return new Promise(done => answer = done); } } }
+  });
+  vm.runInContext(piece("composer.addEventListener('submit'", '// ---------------- photos'), page);
+  const e = { preventDefault() {} }, first = submit(e);
+  send.disabled = false;   // what a live update used to do
+  await submit(e);
+  assert.equal(went, 1);
+  answer(true);
+  await first;
+  assert.equal(page.box.value, '');
+  page.box.value = 'hello';
+  submit(e);
+  assert.equal(went, 2);   // the same words again are a new message
+});
+test('drawing the page keeps Send off while a message is on its way', () => assert.match(piece('composer.hidden = !next.composer', '// A live update waits'), /disabled = [^;]*sending\.has\(view\.draft\)/));
+
+test('a message whose answers got lost leaves its box once the hub shows it, unless it was changed', () => {
+  const load = text => {
+    const page = vm.createContext({ unsure: { x: { from: 'a', text: 'hello', files: [] } }, written: {}, attached: {}, drafts: { a: text }, view: { draft: 'a' }, box: { value: text }, grow() {}, forgetFiles() {}, toast: t => page.said = t });
+    vm.runInContext(piece('function gotThrough', '// One thing that was asked for'), page);
+    page.gotThrough('x');
+    page.gotThrough('other');
+    return page;
+  };
+  const same = load('hello'), changed = load('hello and more');
+  assert.equal(same.box.value, '');
+  assert.match(same.said, /did get through/);
+  assert.equal(changed.box.value, 'hello and more');
+  assert.ok(same.written.x);
 });

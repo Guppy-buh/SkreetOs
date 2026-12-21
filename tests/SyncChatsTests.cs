@@ -32,6 +32,7 @@ static class SyncChatsTests
         await OldOnesGo();
         await TwoPanes();
         await UnreadableHistory();
+        await NoToolOutput();
         await TroubleWaitsLonger();
         await ProgressIsNoTrouble();
         await ReplacedWhileAway();
@@ -359,6 +360,8 @@ static class SyncChatsTests
         before = Version();
         await Task.Delay(300);
         Check(Version() == before && On(hub, pc, chat).Length == 4, "and it stays that one");
+        w.Do(() => second.Messages.Add(new ChatMessage { Role = "assistant", Speaker = "SkreetOs", Text = "It stopped" }));   // an error, without a time
+        await Until(() => On(hub, pc, chat).Length == 5, "also when its turn ended with an error");
         // The other one worked while the hub was away, and is done when it's back.
         await pc.Sync.Stop();
         w.Do(() => w.Open[1].Chat.Messages.Add(Say("five", 4)));
@@ -380,6 +383,32 @@ static class SyncChatsTests
         w.Set(chat, c => c with { Chat = new ChatSession { Tool = "claude", SessionId = c.Chat.SessionId, Messages = { note } } });
         await Task.Delay(300);
         Check(On(hub, pc, chat).Length == 2 && !Bytes(hub.Store).Contains("PATHMARK"), "the hub keeps the messages");
+    }
+
+    // Codex's own events: a live chat shows what a command printed. The hub gets the command only, and gets it once.
+    static async Task NoToolOutput()
+    {
+        var w = new Window();
+        await using var hub = await Hub.Start(Profile.Personal);
+        using var pc = NewPc(Profile.Personal, w);
+        var chat = w.Add(pc.Store, "Chat", "List the files");
+        await pc.Join(hub);
+        await pc.Sync.CopyChatText(true);
+        await Until(() => Whole(hub, pc, w, chat), "copied");
+        var line = JsonDocument.Parse("{\"type\":\"item.completed\",\"item\":{\"id\":\"1\",\"type\":\"command_execution\",\"command\":\"cat notes.txt\",\"aggregated_output\":\"OUTPUTMARK\",\"exit_code\":0}}").RootElement;
+        w.Do(() =>
+        {
+            var c = w.Open[0].Chat;
+            ChatRunner.HandleCodex(line, c, c.Messages.Add, new ChatRunner.TurnActivity((_, _) => { }));
+            Check(c.Messages[^1].Text == "OUTPUTMARK", "the PC shows it");
+        });
+        await Until(() => On(hub, pc, chat).Length == 2, "the command");
+        await Task.Delay(150);
+        var version = hub.Sync.Copies.TextVersions(G(pc.Device))[G(chat)];
+        await Task.Delay(200);
+        var last = hub.Sync.Copies.Text(G(pc.Device), G(chat), 10).Value.Messages[^1];
+        Check(last.Tools.Single() == "shell (exit 0): cat notes.txt" && string.IsNullOrEmpty(last.Text) && !Bytes(hub.Store).Contains("OUTPUTMARK"), "without what it printed");
+        Check(hub.Sync.Copies.TextVersions(G(pc.Device))[G(chat)] == version, "and it isn't sent again and again");
     }
 
     // Records that go well don't make trouble with the messages look like a new start.

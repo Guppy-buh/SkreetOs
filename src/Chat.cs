@@ -508,7 +508,7 @@ namespace SkreetOs
                         var exit = Util.Has(item, "exit_code", out var ec) && ec.ValueKind == JsonValueKind.Number ? " (exit " + ec.GetRawText() + ")" : "";
                         emit(new ChatMessage
                         {
-                            Role = "assistant", Ts = DateTime.UtcNow,
+                            Role = "assistant", Ts = DateTime.UtcNow, IsToolOutput = true,
                             Tools = new List<ToolCall> { new ToolCall { Name = "shell" + exit, Input = Util.OneLine(Util.Str(item, "command"), 200) } },
                             Text = outText.Trim() == "" ? "" : Util.Clip(outText.TrimEnd(), 1500)
                         });

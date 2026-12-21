@@ -112,8 +112,11 @@ namespace SkreetOs
         // A message as it is in memory: the texts never change, only the lists around them.
         sealed record Raw(bool User, string Speaker, string Text, DateTime? Time, string[] Tools)
         {
-            public static Raw Of(ChatMessage m) => new(m.IsUser, m.IsUser ? null : string.IsNullOrEmpty(m.Model) ? m.Speaker : m.Model, m.Text, m.Ts,
+            public static Raw Of(ChatMessage m) => new(m.IsUser, m.IsUser ? null : string.IsNullOrEmpty(m.Model) ? m.Speaker : m.Model, TextOf(m), m.Ts,
                 m.Tools.Select(t => t.Name + (string.IsNullOrEmpty(t.Input) ? "" : ": " + t.Input)).ToArray());
+
+            // A tool call goes as one line, never what it returned (docs/SYNC.md 4.2).
+            public static string TextOf(ChatMessage m) => m.IsToolOutput ? null : m.Text;
 
             public SyncMessage Filtered() => new(User ? "user" : "agent", Speaker, Text, Time?.ToUniversalTime(),
                 Tools.Length <= MostTools ? Tools : Tools.TakeLast(MostTools - 1).Prepend($"{Tools.Length - MostTools + 1} earlier tool calls").ToArray());
@@ -125,8 +128,8 @@ namespace SkreetOs
 
         // The same chat can be open in two panes. The hub gets the one that's working, else the one with the newest message, and otherwise
         // always the same one: they aren't the same list, so taking turns would send the whole chat again each time.
-        IEnumerable<LocalChat> OnePane(LocalNow now) => now.Chats.Where(c => HasText(c.Chat)).GroupBy(c => c.Uid).Select(g => g
-            .OrderByDescending(c => c.Working).ThenByDescending(c => c.Chat.Messages.Last(m => !m.IsNote).Ts?.ToUniversalTime() ?? DateTime.MinValue)
+        IEnumerable<LocalChat> OnePane(LocalNow now) => now.Chats.Where(c => HasText(c.Chat)).GroupBy(c => c.Uid).Select(g => !g.Skip(1).Any() ? g.First() : g
+            .OrderByDescending(c => c.Working).ThenByDescending(c => c.Chat.Messages.Where(m => !m.IsNote).Max(m => m.Ts?.ToUniversalTime()) ?? DateTime.MinValue)   // error messages have no time
             .ThenByDescending(c => loads.TryGetValue(c.Uid, out var l) && ReferenceEquals(l.List, c.Chat.Messages)).ThenByDescending(c => c.Chat.Messages.Count).First());
 
         // False: still being read, or its history is gone or can't be read, and all there is, is SkreetOs saying so. The hub keeps what it has.
@@ -268,7 +271,7 @@ namespace SkreetOs
                     {
                         first = there.Next;
                         // The last one it has goes again after a reconnect, and when it has grown.
-                        if (first > 0 && (!again.Contains(c.Uid) || (messages[(int)first - 1].Text, messages[(int)first - 1].Tools.Count) != load.Last)) first--;
+                        if (first > 0 && (!again.Contains(c.Uid) || (Raw.TextOf(messages[(int)first - 1]), messages[(int)first - 1].Tools.Count) != load.Last)) first--;
                     }
                     else (first, start, whole) = (Math.Max(0, messages.Count - SyncReplica.KeepMessages), true, true);
                     if (first < messages.Count)

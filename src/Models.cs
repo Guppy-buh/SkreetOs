@@ -22,6 +22,7 @@ namespace SkreetOs
         public string Speaker { get; set; }
 
         public bool IsNote { get; set; }   // from SkreetOs about the chat, not part of it
+        public bool IsToolOutput { get; set; }   // Text is what a tool call returned. It never leaves this computer
 
         public bool IsUser => Role == "user";
         public bool HasText => !string.IsNullOrWhiteSpace(Text);

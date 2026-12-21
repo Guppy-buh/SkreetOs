@@ -300,9 +300,8 @@ A project without a `repo` stands alone.
     request, so it never sees the token or `hello`.
   - Saved as PKCS#12 and loaded again, the key gives the same fingerprint, so it survives a restart. On Windows a
     certificate made in code must go through PKCS#12 once before Kestrel can use its private key.
-  - **Not tried yet: the server side on Linux** (OpenSSL instead of Windows' TLS). That's where the hub runs, so
-    `linux/tests` has the same check now (`SyncPairingTests`), but it has only been run on Windows so far. Run it on the Steam
-    Machine before pairing a PC there.
+  - **The server side works on Linux too** (OpenSSL instead of Windows' TLS). That's where the hub runs, so `linux/tests` has the
+    same check (`SyncPairingTests`). It passed on the Steam Machine on 2026-12-21, as both `skreetos-personal` and `skreetos-work`.
 - The sync port uses the same guards as `RemoteServer`: tailnet addresses only, no Funnel, a known host name, size limits.
 - Messages are JSON, at most 1 MB each. Attachments use HTTPS requests on the same port.
 
@@ -725,8 +724,8 @@ All ten are settled, and the document above follows your answers.
 Two technical points were open:
 - **Keeping the phone's two tokens apart** is settled by design: no cookie on the hub, with a token per address
   ([5.1](#51-the-phone)). It doesn't depend on Tailscale.
-- **A pinned certificate with the app's small Kestrel setup** works on Windows ([7.1](#71-connection)). It still has to be
-  checked with the server on Linux.
+- **A pinned certificate with the app's small Kestrel setup** works on Windows and, with the server on Linux, on the
+  Steam Machine ([7.1](#71-connection)).
 
 ## 14. Order of work
 
@@ -750,6 +749,9 @@ P1 and the W tests run again at every later step. Pair the Work PC only after P1
 `src/Store.Pairing.cs` has the tables (database version 6), `src/MainWindow.Sync.cs` the card in Settings, and
 `linux/app/SystemdSocket.cs` takes the port from systemd. `tests/SyncPairingTests.cs` covers P2 to P8, P10, P12, P13 and W4, on
 Windows and in the Linux checks. For P8 only `skreetos.db` exists so far.
+
+The Linux checks for steps 1 and 2 passed on the Steam Machine on 2026-12-21, as both hub users and with no group skipped. The checks by
+hand in [12.5](#125-on-the-real-machines) are separate, and code from step 3 on needs its own run there.
 
 Where this document left something open, or step 2 does less than it says:
 

@@ -6,7 +6,8 @@ you can edit SkreetOs there too.
 
 It targets SteamOS 3 (x86_64, KDE Plasma desktop), and other 64-bit distributions should work the same way.
 
-> **Not tried on a real Linux computer yet.** It was written and tested on Windows, and the Linux build was made there.
+> **Its checks pass on the Steam Machine** (2026-12-21), as both `skreetos-personal` and `skreetos-work`, with no group skipped.
+> That covers everything up to sync step 2, and nothing newer.
 > Run `bash run-linux.sh --test` after setup: it checks the parts that only exist on Linux.
 
 ## What works, and what doesn't
@@ -174,8 +175,8 @@ Use a fresh user-owned Git checkout on an executable home filesystem.
 
 ### Pair a PC
 
-> **Not tried on a real Linux computer yet.** It was tested on Windows only. Do this with no agents running: it restarts
-> both hubs.
+> The automatic checks for pairing pass on the Steam Machine (2026-12-21, both hub users). Do this with no agents running: it
+> restarts both hubs.
 
 A Personal PC pairs with the Personal hub, a Work PC with the Work hub, and nothing else. Until the socket units below are
 installed, the hubs open no port for PCs. The ports are 8387 (Personal) and 8388 (Work). Let your PCs reach them in the

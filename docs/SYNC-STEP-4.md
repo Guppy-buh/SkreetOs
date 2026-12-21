@@ -30,10 +30,12 @@ leaves something open, take the simplest safe option and report it. Stop and ask
 5. **`/api/v2`** (7.8) and the phone page: every computer's tasks and chats, named by uid, with online or last seen and the age of the copy.
    Read-only for other computers' items: no sending, launching, answering approvals or diffs. That is step 5. Today's interface stays the same.
 6. Deleting: chat text goes with the copies on Remove, Unpair and Replace hub, and after 30 days.
-7. Polish: the card and the pairing question say that chat messages are copied. Update the docs, with a "What step 4 built" section.
+7. Polish: the card and the pairing question say whether chat messages are copied. Update the docs, with a "What step 4 built" section.
 
-**Ask the owner before building item 3:** the Personal PC is already paired, and its card promised that chat messages aren't copied. Recommended:
-chat text stays off until the owner says yes once on the card ("Also copy chat messages"). The rest can go on meanwhile.
+**Decided by the owner (2026-12-21): ask once.** Chat messages are copied only after the owner says yes on the SkreetOs hub card ("Also copy chat
+messages"). Until then none leave the PC, also on one that was paired earlier; records and live state go on as usual. The answer is
+remembered on that PC for that hub, so it isn't asked again after a restart or an update. Unpair and Replace hub forget it. The card also
+has a way to turn it off again, which deletes the chat text on the hub. Test all of this, including that nothing is sent before the yes.
 
 ## How to work
 

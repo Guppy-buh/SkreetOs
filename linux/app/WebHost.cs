@@ -127,12 +127,12 @@ namespace SkreetOs
             var r = job.Request;
             if (!r.Launch) return Task.CompletedTask;
             var task = NeedStore().GetTask(job.TaskId ?? 0) ?? throw new InvalidOperationException("That task isn't in the database any more.");
-            if (Launch(task, r.Provider, r.Model, r.Effort, r.Permission, r.Prompt, byUser: true) is string problem) throw new InvalidOperationException(problem);
+            if (Launch(task, r.Provider, r.Model, r.Effort, r.Permission, r.Prompt, byUser: true, r.Files) is string problem) throw new InvalidOperationException(problem);
             return Task.CompletedTask;
         }
 
         // Starts an agent on a task. Returns why it couldn't, or null.
-        string Launch(TaskItem t, string provider, string model, string effort, string permission, string prompt, bool byUser)
+        string Launch(TaskItem t, string provider, string model, string effort, string permission, string prompt, bool byUser, IReadOnlyList<string> files = null)
         {
             int working = agents.Count(a => a.Busy), most = AgentLimit.Resolve(Config.MaxAgents);
             if (working >= most) return $"{working} agents are working, which is the most allowed. Try again when one finishes, or raise MaxAgents in {AppConfig.FilePath}.";
@@ -147,7 +147,7 @@ namespace SkreetOs
             {
                 Number = nextNumber++, Name = t.Key, Tool = provider, Folder = folder, Permission = permission, Model = model, Effort = effort, TaskId = t.Id, RowId = row
             });
-            var problem = agent.Send(TaskRules.TaskPrompt(t, prompt));
+            var problem = agent.Send(TaskRules.TaskPrompt(t, prompt), files);
             if (problem != null) agents.Remove(agent);
             while (agents.Count > KeptAgents && agents.Where(a => !a.Busy).MinBy(a => a.UsedUtc) is Agent oldest) agents.Remove(oldest);
             SaveAgents();
@@ -346,7 +346,7 @@ namespace SkreetOs
             return await Submit(r.Launch, r.Provider, (provider, prefs) => new NewTaskRequest
             {
                 Prompt = r.Prompt, Folder = folder, Title = string.IsNullOrWhiteSpace(r.Title) ? null : Util.OneLine(r.Title, 160), Priority = TaskRules.NormalPriority(r.Priority),
-                Launch = r.Launch, Worktree = r.Launch && r.Worktree, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
+                Launch = r.Launch, Worktree = r.Launch && r.Worktree, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = r.Files
             });
         });
 
@@ -369,9 +369,10 @@ namespace SkreetOs
             if (launch && services.Availability(provider) is string problem) return Couldnt(problem);
             var job = Enqueue(request(provider, Config.Tasks.For(provider)));
             if (await Task.WhenAny(job.Completion, Task.Delay(TimeSpan.FromSeconds(20))) != job.Completion) return Did("Still starting. It shows up here when it's ready.");
-            if (await job.Completion) return Did(launch ? $"Started an agent on {job.TaskKey}" : $"Created {job.TaskKey}");
+            if (await job.Completion)
+                return launch ? new(true, $"Started an agent on {job.TaskKey}", agents.LastOrDefault(a => a.TaskId == job.TaskId) is Agent a ? IdOf(a) : null) : Did($"Created {job.TaskKey}");
             launches.Dismiss(job.Id);
-            return Couldnt((job.Error ?? "It couldn't be started").TrimEnd('.') + "." + (job.TaskKey != null ? $" {job.TaskKey} is saved; start its agent from there." : ""));
+            return Couldnt((job.Error ?? "It couldn't be started").TrimEnd('.') + "." + (job.TaskKey != null ? $" {job.TaskKey} is saved; start its agent from there" + (job.Request.Files?.Count > 0 ? ", then add the photos in its chat." : ".") : ""));
         }
 
         LaunchJob Enqueue(NewTaskRequest r)

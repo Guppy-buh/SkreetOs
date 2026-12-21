@@ -20,6 +20,8 @@ internal static class RemoteTests
         TailscaleOutput();
         FileNames();
         await Server();
+        await StalledUpload();
+        WebClient();
         await RemoteDiffTests.Run();
     }
 
@@ -172,7 +174,7 @@ internal static class RemoteTests
         try
         {
             // The app's own files: no pairing needed, and nothing private in them.
-            foreach (var (path, type) in new[] { ("/", "text/html"), ("/app.js", "text/javascript"), ("/style.css", "text/css"), ("/sw.js", "text/javascript"),
+            foreach (var (path, type) in new[] { ("/", "text/html"), ("/app.js", "text/javascript"), ("/uploads.js", "text/javascript"), ("/style.css", "text/css"), ("/sw.js", "text/javascript"),
                                                  ("/manifest.webmanifest", "application/manifest+json"), ("/apple-touch-icon.png", "image/png"), ("/icon-512.png", "image/png") })
             {
                 var a = await Ask(path);
@@ -298,6 +300,46 @@ internal static class RemoteTests
             await Expect(200, "Discard a sent file", "/api/agents/a-1/discard", new { file = mine });
             Check(OnDisk().Length == before - 1 && File.Exists(host.Files[0]), "Discarding deletes only what wasn't sent");
 
+            // A refusal is readable even when the phone is still sending: before, the connection was cut and the phone never knew why.
+            using (var tcp = new TcpClient())
+            {
+                await tcp.ConnectAsync(IPAddress.Loopback, port);
+                var s = tcp.GetStream();
+                await s.WriteAsync(Encoding.ASCII.GetBytes($"POST /api/agents/zzz/files?name=a.jpg HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {site}\r\nCookie: {cookie}\r\n" +
+                    $"Content-Type: application/octet-stream\r\nContent-Length: {video.Length}\r\n\r\n"));
+                await Task.Delay(100);
+                await s.WriteAsync(video);
+                var said = "";
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var buffer = new byte[4096];
+                while (!said.Contains("open in SkreetOs") && await s.ReadAsync(buffer, limit.Token) is > 0 and var got) said += Encoding.UTF8.GetString(buffer, 0, got);
+                Check(said.Contains("404") && said.Contains("open in SkreetOs"), "A refused upload says why: " + said);
+            }
+
+            // A new agent's photos: uploaded under an ID the phone made up, and given to the agent when it starts.
+            host.Calls.Clear();
+            string drafted = "new-0123456789abcdef0123456789abcdef", other = "new-" + new string('a', 32);
+            Check(RemoteUploads.IsDraft(drafted) && !RemoteUploads.IsDraft("new-1") && !RemoteUploads.IsDraft("new-" + new string('G', 32)) && !RemoteUploads.IsDraft(null), "Draft IDs");
+            object NewAgent(string id, bool launch, params string[] files) => new { prompt = "Look", folder = "C:\\x", provider = "claude", launch, draft = id, files };
+            var (p1, p2) = (await Upload("image.jpg", new byte[] { 1, 2, 3 }, drafted), await Upload("image.jpg", video, drafted));
+            await Expect(400, "Files without an agent", "/api/tasks", NewAgent(drafted, false, p1));
+            await Expect(400, "Files of an open agent", "/api/tasks", NewAgent("a-1", true, p1));
+            await Expect(409, "Another draft's files", "/api/tasks", NewAgent(other, true, p1));
+            Check(host.Calls.Count == 0, "Refused before a task is filed");
+            host.Refuse = "Every pane is in use";
+            await Expect(409, "A launch that fails", "/api/tasks", NewAgent(drafted, true, p1, p2));
+            host.Refuse = null;
+            var began = await Ask("/api/tasks", NewAgent(drafted, true, p1, p2));
+            Check(began.Status == 200 && began.Body.Contains("\"agentId\":\"a-1\""), "The answer names the new agent: " + began.Body);
+            Check(host.Files.Select(Path.GetFileName).SequenceEqual(new[] { "image.jpg", "image (2).jpg" }) && File.ReadAllBytes(host.Files[1]).SequenceEqual(video), "The new agent gets the photos");
+            await Expect(409, "Sent once", "/api/tasks", NewAgent(drafted, true, p1));
+            await Expect(200, "Without photos", "/api/tasks", NewAgent(drafted, true));
+            Check(host.Files.Count == 0, "No photos, none given");
+            var dropped = await Upload("c.jpg", new byte[5], drafted);
+            before = OnDisk().Length;
+            await Expect(200, "Discard from a new agent", "/api/agents/" + drafted + "/discard", new { file = dropped });
+            Check(OnDisk().Length == before - 1, "A removed photo is deleted");
+
             void File5(HttpRequestMessage r) => r.Content = Bytes(new byte[5]);
             await Expect(404, "File for an unknown agent", "/api/agents/zzz/files?name=a.txt", new { }, File5);
             await Expect(415, "File as JSON", "/api/agents/a-1/files?name=a.txt", new { });
@@ -319,9 +361,10 @@ internal static class RemoteTests
             Check(OnDisk().Length == before, "A cut-off upload leaves nothing behind");
 
             // Sent files are cleared after 30 days, at the next upload.
-            File.SetLastWriteTimeUtc(host.Files[0], DateTime.UtcNow.AddDays(-31));
+            var old = OnDisk()[0];
+            File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-31));
             await Upload("new.txt", new byte[5]);
-            Check(!File.Exists(host.Files[0]), "Old files are cleared");
+            Check(!File.Exists(old), "Old files are cleared");
             host.Calls.Clear();
 
             // A message that looks like it holds a key is held back until you say Send anyway, and never comes back unmasked.
@@ -410,6 +453,55 @@ internal static class RemoteTests
         probe.Stop();
     }
 
+    // A phone that goes silent partway, without hanging up: the server lets go of it, and other uploads go on.
+    static async Task StalledUpload()
+    {
+        var auth = new RemoteAuth();
+        var folder = Path.Combine(Path.GetTempPath(), "SkreetOs-stalled-" + Guid.NewGuid().ToString("N"));
+        var server = new RemoteServer(new FakeHost(), auth, folder) { QuietUpload = TimeSpan.FromSeconds(1) };
+        await server.StartAsync(new[] { IPAddress.Loopback }, 0, "local");
+        var token = auth.Pair(auth.NewCode(), "phone");
+        var phones = new List<TcpClient>();
+        try
+        {
+            async Task<NetworkStream> Send(int length, int send)
+            {
+                var tcp = new TcpClient();
+                phones.Add(tcp);
+                await tcp.ConnectAsync(IPAddress.Loopback, server.Port);
+                var s = tcp.GetStream();
+                await s.WriteAsync(Encoding.ASCII.GetBytes($"POST /api/agents/a-1/files?name=p.jpg HTTP/1.1\r\nHost: 127.0.0.1:{server.Port}\r\nOrigin: http://127.0.0.1:{server.Port}\r\n" +
+                    $"Cookie: skreetos={token}\r\nContent-Type: application/octet-stream\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"));
+                await s.WriteAsync(new byte[send]);
+                return s;
+            }
+            var stuck = new List<NetworkStream>();
+            for (int i = 0; i < RemoteServer.MaxUploads; i++) stuck.Add(await Send(2_000_000, 300_000));   // enough to look fast on average
+            foreach (var s in stuck)
+                Check((await new StreamReader(s).ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(30))).Contains("408"), "A silent upload is ended with an answer");
+            Check((await new StreamReader(await Send(500, 500)).ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(10))).Contains("200 OK"), "Its place is free again");
+            Check(Directory.GetFiles(folder, "*.part", SearchOption.AllDirectories).Length == 0, "Nothing half-written stays");
+        }
+        finally
+        {
+            foreach (var p in phones) p.Dispose();
+            await server.StopAsync();
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    }
+
+    // The page's own upload code (tests\web), when this PC has Node.js.
+    static void WebClient([System.Runtime.CompilerServices.CallerFilePath] string here = null)
+    {
+        if (CliLauncher.FindNode() is not string node) { Console.WriteLine("  (web client checks skipped: Node.js isn't installed)"); return; }
+        var psi = new System.Diagnostics.ProcessStartInfo(node) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8,
+                                                                  ArgumentList = { "--test", Path.Combine(Path.GetDirectoryName(here), "web", "uploads.test.mjs") } };
+        using var p = System.Diagnostics.Process.Start(psi);
+        var output = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        Check(p.ExitCode == 0, "Web client checks failed:\n" + output);
+    }
+
     static ByteArrayContent Bytes(byte[] bytes)
     {
         var c = new ByteArrayContent(bytes);
@@ -431,7 +523,7 @@ internal static class RemoteTests
         {
             if (Refuse != null) return Task.FromResult(new RemoteResult(false, Refuse));
             Calls.Add(call);
-            return Task.FromResult(new RemoteResult(true, "Done"));
+            return Task.FromResult(new RemoteResult(true, "Done", call.StartsWith("create") ? "a-1" : null));
         }
 
         public Task<RemoteState> State() => Task.FromResult(new RemoteState(
@@ -447,7 +539,7 @@ internal static class RemoteTests
         public Task<RemoteDiff> TaskDiff(long id, string file) => Task.FromResult(RemoteDiffs.Diff(Reviewed.FirstOrDefault(t => t.Id == id), file));
         public Task<IReadOnlyList<RemoteMessage>> AgentMessages(string id) =>
             Task.FromResult<IReadOnlyList<RemoteMessage>>(id == "a-1" ? new[] { new RemoteMessage("agent", "Claude", "Hello", null, null) } : null);
-        public Task<RemoteResult> CreateTask(RemoteNewTask t) => Did($"create {t.Title}|{t.Prompt}|{t.Folder}|{t.Priority}|{t.Provider}|{t.Launch}|{t.Worktree}");
+        public Task<RemoteResult> CreateTask(RemoteNewTask t) { Files = t.Files; return Did($"create {t.Title}|{t.Prompt}|{t.Folder}|{t.Priority}|{t.Provider}|{t.Launch}|{t.Worktree}"); }
         public Task<RemoteResult> MoveTask(long id, string to) => Did($"move {id} {to}");
         public Task<RemoteResult> LaunchTask(long id, string provider, string prompt) => Did($"launch {id} {provider}");
         public Task<RemoteResult> SendToAgent(string id, string text, IReadOnlyList<string> files) { Files = files; return Did($"send {id} {text}"); }

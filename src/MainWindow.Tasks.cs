@@ -682,7 +682,7 @@ namespace SkreetOs
             }
             if (!SkreetOs.Providers.IsChat(r.Provider)) throw new InvalidOperationException("That agent framework can't run tasks.");
             // Doesn't pull you away from the sheet if you're already writing the next task.
-            if (!LaunchAgent(task, r.Provider, r.Model, r.Effort, r.Permission, r.Prompt, userStarted: true, bringForward: !TaskSheet.IsOpen))
+            if (!LaunchAgent(task, r.Provider, r.Model, r.Effort, r.Permission, r.Prompt, userStarted: true, bringForward: !TaskSheet.IsOpen, files: r.Files))
                 throw new InvalidOperationException("Every pane is in use. Close one to make room, then retry.");
             return System.Threading.Tasks.Task.CompletedTask;
         }
@@ -804,7 +804,8 @@ namespace SkreetOs
 
         // Opens a pane on the task's project with the chosen framework and sends the prompt. userStarted: you asked for
         // it now (so the Chat tab comes forward, and a closed task is reopened); otherwise a schedule fired.
-        bool LaunchAgent(TaskItem t, string provider, string model, string effort, string permission, string prompt, bool userStarted, bool bringForward = true)
+        bool LaunchAgent(TaskItem t, string provider, string model, string effort, string permission, string prompt, bool userStarted, bool bringForward = true,
+                         IReadOnlyList<string> files = null)
         {
             if (!SkreetOs.Providers.IsChat(provider)) return false;
             // A schedule firing opens its pane quietly (no page switch, un-zoom or focus steal); RunDueSchedules alerts.
@@ -820,7 +821,8 @@ namespace SkreetOs
             pane.TaskId = t.Id;
             pane.TaskAgentId = agentId == 0 ? null : agentId;
             if (userStarted && bringForward) { CloseDrawer(); Tabs.SelectedItem = ChatTab; }
-            _ = pane.SendAsync(TaskPrompt(t, prompt));
+            // With files it goes the way a phone's message does; if that can't be sent, SendAsync shows why in the pane.
+            if (files is not { Count: > 0 } || pane.SendRemote(TaskPrompt(t, prompt), files) != null) _ = pane.SendAsync(TaskPrompt(t, prompt));
             SavePanes(force: true);
             RefreshTasks();
             return true;

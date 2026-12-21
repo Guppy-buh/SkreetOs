@@ -334,7 +334,7 @@ namespace SkreetOs
             return await LaunchFromPhone(r.Launch, r.Provider, (provider, prefs) => new NewTaskRequest
             {
                 Prompt = r.Prompt, Folder = folder, Title = string.IsNullOrWhiteSpace(r.Title) ? null : Util.OneLine(r.Title, 160), Priority = NormalPriority(r.Priority),
-                Launch = r.Launch, Worktree = r.Launch && r.Worktree, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
+                Launch = r.Launch, Worktree = r.Launch && r.Worktree, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = r.Files
             });
         });
 
@@ -360,7 +360,7 @@ namespace SkreetOs
             var job = launches.Enqueue(request(provider, App.Config.Tasks.For(provider)));
             if (await Task.WhenAny(job.Completion, Task.Delay(TimeSpan.FromSeconds(20))) != job.Completion) return Did("Still starting. It shows up here when it's ready.");
             if (!await job.Completion) return Couldnt((job.Error ?? "It couldn't be started").TrimEnd('.') + ". You can retry it from the task queue in SkreetOs.");
-            return Did(launch ? $"Started an agent on {job.TaskKey}" : $"Created {job.TaskKey}");
+            return launch ? new(true, $"Started an agent on {job.TaskKey}", panes.LastOrDefault(p => p.TaskId == job.TaskId) is ChatPane p ? RemoteId(p) : null) : Did($"Created {job.TaskKey}");
         }
 
         Task<RemoteResult> IRemoteHost.MoveTask(long taskId, string to) => OnUi(() =>

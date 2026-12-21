@@ -26,7 +26,7 @@
   <p id="offline" role="status" hidden>Reconnecting to SkreetOs…</p>
   <main id="main" tabindex="-1"></main>
   <form id="composer" hidden>
-    <div id="files" role="group" aria-label="Attached files" hidden></div>
+    <div id="files" class="files" role="group" aria-label="Attached files" hidden></div>
     <input id="pick" type="file" multiple hidden>
     <button id="attach" type="button" aria-label="Add photos, videos or files" hidden>+</button>
     <textarea id="text" rows="1" maxlength="20000"></textarea>
@@ -41,6 +41,7 @@
 </div>
 <p id="toast" role="status" aria-live="polite"></p>
 <noscript>SkreetOs needs JavaScript.</noscript>
+<script src="/uploads.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

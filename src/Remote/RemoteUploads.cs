@@ -12,7 +12,8 @@ namespace SkreetOs
 {
     // Photos, videos and files a phone adds to a chat message. Each is streamed to %LOCALAPPDATA%\SkreetOs\phone\<agent>\
     // and gets a random ID; the message that follows names IDs, never paths. An ID works only for the phone and the agent it
-    // was uploaded for, and once. Every agent has its own folder, because the CLI is given the whole folder to read.
+    // was uploaded for, and once. Every agent has its own folder, because the CLI is given the whole folder to read. An agent
+    // that hasn't started yet goes by an ID the phone made up (IsDraft), and gets that folder when it does.
     // Files that were never sent go after a day, sent ones (and unsent ones from before a restart) after 30 days.
     public sealed class RemoteUploads
     {
@@ -29,6 +30,8 @@ namespace SkreetOs
         public RemoteUploads(string root = null) =>
             this.root = root ?? Path.Combine(Platform.LocalDir, "phone");
 
+        public static bool IsDraft(string agent) => agent?.Length == 36 && agent.StartsWith("new-", StringComparison.Ordinal) && agent.Skip(4).All(char.IsAsciiHexDigitLower);
+
         public bool HasRoom(long size)
         {
             try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))).AvailableFreeSpace - size > SpareDisk; }
@@ -36,7 +39,8 @@ namespace SkreetOs
         }
 
         // Saves the body under a safe version of the phone's name. Null when fewer or more bytes arrived than announced.
-        public async Task<Upload> Save(string device, string agent, string name, Stream body, long size, CancellationToken stop)
+        // TimeoutException when nothing arrives for `quiet`.
+        public async Task<Upload> Save(string device, string agent, string name, Stream body, long size, TimeSpan quiet, CancellationToken stop)
         {
             CleanUp();
             var id = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
@@ -48,7 +52,18 @@ namespace SkreetOs
                 long got;
                 await using (var file = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.Asynchronous))
                 {
-                    await body.CopyToAsync(file, 128 * 1024, stop);
+                    var buffer = new byte[128 * 1024];
+                    using var silence = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                    while (true)
+                    {
+                        int n;
+                        silence.CancelAfter(quiet);
+                        try { n = await body.ReadAsync(buffer, silence.Token); }
+                        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new TimeoutException(); }
+                        silence.CancelAfter(Timeout.Infinite);   // the disk may take its time
+                        if (n == 0) break;
+                        await file.WriteAsync(buffer.AsMemory(0, n), stop);
+                    }
                     got = file.Length;
                 }
                 if (got != size) return null;

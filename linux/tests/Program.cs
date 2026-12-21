@@ -349,7 +349,7 @@ async Task Web()
     using var stop = new CancellationTokenSource();
     var loop = StartLoop(stop.Token);
     App.Config = new AppConfig();
-    var turns = new BlockingCollection<(string Prompt, string Folder, TaskCompletionSource<int> End)>();
+    var turns = new BlockingCollection<(string Prompt, string Folder, TaskCompletionSource<int> End, IReadOnlyList<string> Dirs)>();
     var services = new AgentServices
     {
         Loop = loop, Helpers = false, Availability = tool => tool == "claude" ? null : "Not installed.",
@@ -358,11 +358,11 @@ async Task Web()
             var end = new TaskCompletionSource<int>();
             chat.SessionId = "0f0e0d0c-0000-4000-8000-000000000001";
             onMessage(new ChatMessage { Role = "assistant", Text = "Done it" });
-            turns.Add((prompt, o.Folder, end));
+            turns.Add((prompt, o.Folder, end, o.AddDirs));
             return end.Task;
         }
     };
-    (string Prompt, string Folder, TaskCompletionSource<int> End) Next() => turns.TryTake(out var t, 30_000) ? t : throw new Exception("No turn started");
+    (string Prompt, string Folder, TaskCompletionSource<int> End, IReadOnlyList<string> Dirs) Next() => turns.TryTake(out var t, 30_000) ? t : throw new Exception("No turn started");
     var host = await loop.Do(() => new WebHost(services));
     var auth = new RemoteAuth();
     var server = new RemoteServer(host, auth, Folder("uploads"));
@@ -481,6 +481,22 @@ async Task Web()
         App.Config = AppConfig.Load();
         var again = await loop.Do(() => new WebHost(services));
         Check(await loop.Do(() => again.Agents.Count > 0 && again.Agents.All(a => a.Name == host.Agents[0].Name && a.Chat.SessionId != null)), "Agents come back after a restart");
+
+        // A new agent with photos: uploaded before it exists, and its first message comes with them and may read their folder.
+        var draft = "new-" + new string('b', 32);
+        var photo = new ByteArrayContent(new byte[] { 0xFF, 0xD8, 0xFF, 1 });
+        photo.Headers.ContentType = new("application/octet-stream");
+        var up = new HttpRequestMessage(HttpMethod.Post, $"/api/agents/{draft}/files?name=IMG_1.jpg") { Content = photo };
+        up.Headers.Add("Origin", site);
+        var uploaded = await http.SendAsync(up);
+        var fileId = JsonDocument.Parse(await uploaded.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString();
+        var began = await Ask("tasks", new { title = "Photo", prompt = "What is this?", folder, launch = true, provider = "claude", draft, files = new[] { fileId } });
+        turn = Next();
+        var sentPath = turn.Prompt.Split('\n').Last(l => l.StartsWith("- "))[2..].Trim();
+        Check(turn.Prompt.Contains("What is this?") && File.ReadAllBytes(sentPath).Length == 4 && turn.Dirs.Contains(Path.GetDirectoryName(sentPath)), "The new agent is given the photo: " + turn.Prompt);
+        Check((await State()).GetProperty("agents").EnumerateArray().Any(a => a.GetProperty("id").GetString() == began.GetProperty("agentId").GetString()), "The answer names the agent");
+        turn.End.SetResult(0);
+        await Until(() => loop.Do(() => host.Agents.All(a => !a.Busy)).Result, "the photo's agent to finish");
 
         if (!Git.Available) { Console.WriteLine("  (worktree part skipped: git isn't installed)"); return; }
         var repo = Folder("repo");

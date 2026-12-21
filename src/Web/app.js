@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id);
 const main = $('main'), composer = $('composer'), box = $('text');
 const state = { tasks: [], agents: [], needs: [], approvals: [], orchestrator: { messages: [] }, options: { folders: [], providers: [] } };
 const columns = { Backlog: 'Backlog', InProgress: 'In progress', Qa: 'QA', Resolved: 'Resolved', Cancelled: 'Cancelled' };
-const attached = {};          // files added to the unsent message per view, uploading or uploaded
+const attached = {};          // files added to the unsent message per view (`new` for a new agent), uploading or uploaded
 const drafts = {};            // unsent text per view, so a live update or a tab switch never loses it
 let paired = null, loaded = false, filter = 'Open', view = { parts: [] };
 let chat = null, detail = null;   // the open agent's messages, the open task's prompt
@@ -38,19 +38,20 @@ function toast(text, failed) {
 }
 
 async function api(path, body) {
-  let r;
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 60000);   // a dead connection would keep its button disabled for good
+  let r, data;
   try {
-    r = await fetch('/api/' + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+    r = await fetch('/api/' + path, { signal: stop.signal, ...body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } });
+    data = await r.json().catch(e => { if (stop.signal.aborted) throw e; return {}; });
   } catch {
     throw new Error(body ? "Couldn't reach SkreetOs, so this may not have gone through. Check before trying again." : "Couldn't reach SkreetOs.");
-  }
-  const data = await r.json().catch(() => ({}));
+  } finally { clearTimeout(timer); }
   if (r.status === 401) signedOut();
   if (!r.ok) throw Object.assign(new Error(data.error || 'SkreetOs answered with an error (' + r.status + ').'), { secret: data.secret });
   return data;
 }
 
-// Runs a change with its button disabled, and says how it went. True when it worked.
+// Runs a change with its button disabled, and says how it went. The answer when it worked, else false.
 async function act(button, path, body) {
   body = { ...body };   // what was checked is what Send anyway sends, even if you keep typing
   if (button) button.disabled = true;
@@ -61,7 +62,7 @@ async function act(button, path, body) {
     });
     if (!r) return false;   // Edit: the text is still in its box
     toast(r.message || 'Done');
-    return true;
+    return r;
   }
   catch (e) { toast(e.message, true); return false; }
   finally { if (button) button.disabled = false; }
@@ -233,7 +234,9 @@ function changeCard(id, c) {
 }
 
 // ---------------- views ----------------
-// Each returns { title, tab, nodes, parts (the state that redraws it), back?, action?, composer?, follow? }.
+// Each returns { title, tab, nodes, parts (the state that redraws it), back?, action?, composer?, attach?, follow? }.
+let started = null;     // the agent just started from here: the next live update brings it
+const newAgent = () => h('a.start', { href: '#new/agent' }, '+ New agent');
 let triedCode = null;   // the pairing code this page has already sent by itself
 const views = {
   tasks() {
@@ -243,6 +246,7 @@ const views = {
       title: 'Tasks', tab: 'tasks', parts: ['tasks'],
       action: { label: 'New task', run: () => location.hash = 'new' },
       nodes: [
+        newAgent(),
         h('div.filters', { role: 'group', 'aria-label': 'Show' }, Object.keys(groups).map(g =>
           h('button', { type: 'button', 'aria-pressed': String(filter === g), onclick: () => { filter = g; draw(); } },
             (columns[g] || g) + ' ' + state.tasks.filter(groups[g]).length))),
@@ -319,30 +323,49 @@ const views = {
     };
   },
 
-  new() {
-    const o = state.options, d = drafts.new ||= { prompt: '', title: '', priority: '', launch: true, worktree: false };
+  // #new files a task and can start an agent on it; #new/agent is the same form, cut down to starting one.
+  new(what) {
+    const agent = what === 'agent';
+    const o = state.options, d = drafts.new ||= { prompt: '', title: '', priority: '', launch: true, worktree: false, draft: draftId() };
     d.folder ||= o.folder; d.provider ||= o.provider;
     const keep = k => e => { d[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; };
     const pick = (k, items) => h('select', { onchange: keep(k) }, items.map(([v, text]) => h('option', { value: v, selected: v === d[k] }, text)));
     const known = h('input', { value: d.folder || '', required: true, spellcheck: false, autocapitalize: 'off', placeholder: '~/projects/app', oninput: keep('folder') });
+    const files = h('div.files', { role: 'group', 'aria-label': 'Attached files', hidden: true });
     known.setAttribute('list', 'folders');   // the property is read-only
     return {
-      title: 'New task', tab: 'tasks', back: 'tasks', parts: [],
+      title: agent ? 'New agent' : 'New task', tab: agent ? 'agents' : 'tasks', back: agent ? 'agents' : 'tasks', parts: [],
+      attach: { to: d.draft, key: 'new', box: files },
       nodes: [h('form', { onsubmit: async e => {
         e.preventDefault();
-        if (await act(e.target.querySelector('button.main'), 'tasks', d)) { delete drafts.new; filter = 'Open'; location.hash = 'tasks'; }
+        const sent = [...attached.new || []], launch = agent || d.launch, here = view.key;
+        if (sent.length && !launch) { toast('Photos go to the agent when it starts. Tick Start the agent now, or remove them.', true); return; }
+        if (!filesReady(sent)) return;
+        const r = await act(e.target.querySelector('button.main'), 'tasks', { ...d, launch, files: sent.map(f => f.id) });
+        if (!r) return;   // everything stays to try again
+        forgetFiles('new', sent);
+        for (const f of [...attached.new]) removeFile('new', f);   // added while it was being sent
+        delete drafts.new;
+        if (view.key !== here) return;
+        filter = 'Open';
+        started = r.agentId;
+        location.hash = r.agentId ? 'agent/' + r.agentId : agent ? 'agents' : 'tasks';
       } },
-        h('label', null, 'What should be done?', h('textarea', { rows: 6, maxLength: 20000, required: true, value: d.prompt, oninput: keep('prompt') })),
-        h('label', null, 'Title (optional)', h('input', { maxLength: 160, value: d.title, oninput: keep('title') })),
+        h('label', null, agent ? 'First message' : 'What should be done?', h('textarea', { rows: agent ? 5 : 6, maxLength: 20000, required: true, value: d.prompt, oninput: keep('prompt') })),
+        files,
+        h('div.row', null,
+          matchMedia('(pointer: coarse)').matches && button('', 'Take photo', () => pickFiles('image/*', true)),
+          button('', 'Add photos', () => pickFiles('image/*'))),
+        !agent && h('label', null, 'Title (optional)', h('input', { maxLength: 160, value: d.title, oninput: keep('title') })),
         // On Linux this page is SkreetOs's own window, so a folder it doesn't know yet can be typed in.
         o.anyFolder
           ? h('label', null, 'Project folder', known, h('datalist', { id: 'folders' }, o.folders.map(f => h('option', { value: f }))))
           : h('label', null, 'Project folder', pick('folder', o.folders.map(f => [f, folderName(f) + ' · ' + f]))),
-        h('label', null, 'Priority', pick('priority', [['', 'Automatic'], ['critical', 'Critical'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']])),
+        !agent && h('label', null, 'Priority', pick('priority', [['', 'Automatic'], ['critical', 'Critical'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']])),
         h('label', null, 'Agent', pick('provider', o.providers.map(p => [p.id, p.name]))),
-        h('label.check', null, h('input', { type: 'checkbox', checked: d.launch, onchange: keep('launch') }), 'Start the agent now'),
+        !agent && h('label.check', null, h('input', { type: 'checkbox', checked: d.launch, onchange: keep('launch') }), 'Start the agent now'),
         h('label.check', null, h('input', { type: 'checkbox', checked: d.worktree, onchange: keep('worktree') }), 'Work in its own git worktree'),
-        h('div.row', null, h('button.main', null, 'Create task')))]
+        h('div.row', null, h('button.main', null, agent ? 'Start agent' : 'Create task')))]
     };
   },
 
@@ -351,7 +374,7 @@ const views = {
     const list = [...state.agents].sort((a, b) => (rank[a.tone] ?? 4) - (rank[b.tone] ?? 4));
     return {
       title: 'Agents', tab: 'agents', parts: ['agents'],
-      nodes: [list.map(a => h('a.card', { href: '#agent/' + a.id },
+      nodes: [newAgent(), list.map(a => h('a.card', { href: '#agent/' + a.id },
         h('div.meta', null, h('span.dot.' + a.tone, null, a.state), a.taskKey && h('span.mono', null, a.taskKey), h('span.end', null, a.tool)),
         h('h2', null, a.name), h('p', null, a.title), a.activity && h('p.meta', null, a.activity))),
         !list.length && h('p.empty', null, loaded ? 'No agents are open.' : 'Loading…')]
@@ -360,7 +383,8 @@ const views = {
 
   agent(id) {
     const a = state.agents.find(a => a.id === id);
-    if (!a) return { title: 'Agent', tab: 'agents', back: 'agents', parts: ['agents'], nodes: [h('p.empty', null, loaded ? "That agent isn't open in SkreetOs any more." : 'Loading…')] };
+    if (!a) return { title: 'Agent', tab: 'agents', back: 'agents', parts: ['agents'], nodes: [h('p.empty', null, id === started ? 'Starting…' : loaded ? "That agent isn't open in SkreetOs any more." : 'Loading…')] };
+    started = null;
     if (chat?.id !== id) chat = { id };
     if (chat.rev !== a.rev) loadChat(a);
     const working = a.tone === 'Working' || a.tone === 'NeedsYou';
@@ -457,6 +481,7 @@ function draw() {
   const focused = same ? controls().indexOf(document.activeElement) : -1;
 
   view = { ...next, name, key, draft: next.composer && (name === 'chat' ? 'chat' : key) };
+  if (next.composer?.attach) view.attach = { to: next.composer.attach, key: view.draft, box: $('files') };
   main.replaceChildren(...next.nodes.flat().filter(n => n));
   main.querySelectorAll('details').forEach((d, i) => { if (open[i]) d.open = true; });
   if (focused >= 0) controls()[focused]?.focus({ preventScroll: true });
@@ -474,9 +499,9 @@ function draw() {
     box.setAttribute('aria-label', next.composer.hint);
     $('send').disabled = !!next.composer.busy;
     $('attach').hidden = !next.composer.attach;
-    if (!same) showFiles();
     if (!same) { box.value = drafts[view.draft] || ''; grow(); }
   }
+  if (!same || next.attach) showFiles();   // a form is drawn anew, the composer stays
   const to = stick ? main.scrollHeight - main.clientHeight : same ? top : 0;
   if (Math.abs(main.scrollTop - to) > 1) main.scrollTop = to;
   if (!same && paired) main.focus({ preventScroll: true });
@@ -583,52 +608,76 @@ composer.addEventListener('submit', async e => {
   e.preventDefault();
   const text = box.value.trim(), from = view.draft, files = [...attached[from] || []];
   if (!text && !files.length || $('send').disabled || !view.composer) return;
-  if (files.some(f => f.failed)) { toast("A file didn't upload. Retry or remove it first.", true); return; }
-  if (files.some(f => !f.id)) { toast('Still uploading. Send it when the files are ready.'); return; }
+  if (!filesReady(files)) return;
   if (!await view.composer.send(text, files.map(f => f.id))) return;   // it stays in the box to try again
-  if (files.length) { attached[from] = attached[from].filter(f => !files.includes(f)); showFiles(); }
+  if (files.length) forgetFiles(from, files);
   if (drafts[from]?.trim() === text) delete drafts[from];
   if (view.draft === from && box.value.trim() === text) { box.value = ''; grow(); }
 });
 
 // ---------------- photos, videos and files ----------------
-// Each file uploads as soon as it's picked, one at a time; the message then names their IDs. A File stays readable, so a
-// failed upload (the phone slept, or changed network) can be tried again.
+// Each file uploads as soon as it's picked, one at a time (uploads.js); the message then names their IDs. The same for an
+// open chat and for a new agent, whose files wait under a made-up agent ID until it starts. `view.attach` says where files go.
 const maxFile = 2 * 1024 ** 3, maxFiles = 20;   // as in RemoteUploads.cs
-const uploads = [];
-let uploading = null;
 const size = n => n < 1024 ** 2 ? Math.max(1, Math.round(n / 1024)) + ' KB' : n < 1024 ** 3 ? (n / 1024 ** 2).toFixed(1) + ' MB' : (n / 1024 ** 3).toFixed(1) + ' GB';
 
+// Unlike crypto.randomUUID, this also works without HTTPS. RemoteUploads.IsDraft knows the shape.
+const draftId = () => 'new-' + [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+
 function showFiles() {
-  const list = view.composer?.attach && attached[view.draft] || [];
-  $('files').replaceChildren(...list.map(f => f.row));
-  $('files').hidden = !list.length;
+  const list = view.attach && attached[view.attach.key] || [], box = view.attach?.box || $('files');
+  box.replaceChildren(...list.map(f => f.row));
+  box.hidden = !list.length;
+}
+
+function showThumb(f) {
+  if (f.src) URL.revokeObjectURL(f.src);
+  f.src = null;
+  const plain = () => f.thumb.replaceChildren('📎');
+  if (!/^image\//.test(f.file.type)) { plain(); return; }
+  f.src = URL.createObjectURL(f.file);
+  f.thumb.replaceChildren(h('img', { alt: '', decoding: 'async', onerror: plain, src: f.src }));
 }
 
 function addFiles(files) {
-  const agent = view.composer?.attach, draft = view.draft;
-  if (!agent) return;
-  const list = attached[draft] ||= [];
+  if (!view.attach) return;
+  const { to: agent, key } = view.attach, list = attached[key] ||= [];
   for (const file of files) {
     if (list.length >= maxFiles) { toast(`Up to ${maxFiles} files fit in one message.`, true); break; }
     if (file.size > maxFile) { toast(file.name + ' is over 2 GB.', true); continue; }
-    const f = { file, agent, state: h('span.state', null, 'Waiting') };
+    const f = { file, agent, state: h('span.state', null, 'Waiting'), thumb: h('span.thumb', { 'aria-hidden': 'true' }) };
     f.retry = button('.quiet', 'Retry', () => queueUpload(f));
     f.retry.hidden = true;
-    f.row = h('div.file', null, h('span', null, file.name), f.state, f.retry,
-      h('button.quiet', { type: 'button', 'aria-label': 'Remove ' + file.name, onclick: () => removeFile(draft, f) }, '×'));
+    f.row = h('div.file', null, f.thumb, h('span.name', null, file.name), f.state, f.retry,
+      h('button.quiet', { type: 'button', 'aria-label': 'Remove ' + file.name, onclick: () => removeFile(key, f) }, '×'));
+    showThumb(f);
     list.push(f);
     queueUpload(f);
   }
   showFiles();
 }
 
-function removeFile(draft, f) {
-  attached[draft] = attached[draft].filter(x => x !== f);
+const discard = f => api(`agents/${f.agent}/discard`, { file: f.id }).catch(() => {});   // otherwise the PC clears it after a day
+
+function removeFile(key, f) {
+  forgetFiles(key, [f]);
   f.removed = true;
   f.xhr?.abort();
-  if (f.id) api(`agents/${f.agent}/discard`, { file: f.id }).catch(() => {});   // otherwise the PC clears it after a day
+  if (f.id) discard(f);
+}
+
+// Sent or removed: off the message.
+function forgetFiles(key, files) {
+  attached[key] = (attached[key] || []).filter(x => !files.includes(x));
+  for (const f of files) if (f.src) { URL.revokeObjectURL(f.src); f.src = null; }
   showFiles();
+}
+
+// Whether a message with these files can go; says why not.
+function filesReady(files) {
+  if (files.some(f => f.failed)) { toast("A file didn't upload. Retry or remove it first.", true); return false; }
+  if (files.some(f => !f.id)) { toast('Still uploading. Send it when the files are ready.'); return false; }
+  return true;
 }
 
 function queueUpload(f) {
@@ -637,66 +686,46 @@ function queueUpload(f) {
   f.row.classList.remove('failed');
   f.state.removeAttribute('role');
   f.state.textContent = 'Waiting';
-  uploads.push(f);
-  nextUpload();
+  startUpload(f);
 }
 
-async function nextUpload() {
-  if (uploading || !(uploading = uploads.shift())) return;
-  const f = uploading;
+const startUpload = uploadQueue(async f => {
+  if (f.removed) return;
+  const show = text => f.state.textContent = text;
   try {
-    if (!f.removed) {
+    if (isHeic(f.file)) {
+      show('Converting…');
       f.file = await readable(f.file);
-      if (!f.removed) f.id = await upload(f);
-      f.state.textContent = size(f.file.size);
+      if (f.removed) return;
+      if (isHeic(f.file)) toast(f.file.name + " couldn't be turned into a JPEG here, so it goes as HEIC. The agent may not be able to open it.", true);
+      else showThumb(f);
     }
+    show('0%');
+    f.id = await sendFile(f, `/api/agents/${encodeURIComponent(f.agent)}/files?name=${encodeURIComponent(f.file.name)}`, show);
+    show(size(f.file.size));
+    if (f.removed) discard(f);
   } catch (e) {
+    if (e.status === 401) signedOut();
     f.failed = true;
     f.retry.hidden = false;
     f.row.classList.add('failed');
-    f.state.textContent = e.message;
+    show(e.message);
     f.state.setAttribute('role', 'alert');   // read out; the row itself shows it
+    f.row.scrollIntoView({ block: 'nearest' });   // the list may be longer than its box
   }
-  if (f.removed && f.id) api(`agents/${f.agent}/discard`, { file: f.id }).catch(() => {});
-  uploading = null;
-  nextUpload();
-}
+});
 
-// iPhones usually hand photos over as JPEG, but one picked under Files stays HEIC, which agents can't open. Safari can.
-async function readable(file) {
-  if (!/\.(heic|heif)$/i.test(file.name) && !/^image\/hei[cf]$/.test(file.type)) return file;
-  try {
-    const photo = await createImageBitmap(file), scale = Math.min(1, 4032 / Math.max(photo.width, photo.height));
-    const canvas = h('canvas', { width: Math.round(photo.width * scale), height: Math.round(photo.height * scale) });
-    canvas.getContext('2d').drawImage(photo, 0, 0, canvas.width, canvas.height);
-    photo.close();
-    const jpeg = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.92));
-    return jpeg ? new File([jpeg], file.name.replace(/\.hei[cf]$/i, '') + '.jpg', { type: 'image/jpeg' }) : file;
-  } catch { return file; }   // this browser can't open it either: send it as it is
+// Always the same input, so what comes back is handled in one place.
+function pickFiles(accept, camera) {
+  const p = $('pick');
+  p.accept = accept;
+  p.multiple = !camera;
+  if (camera) p.setAttribute('capture', 'environment'); else p.removeAttribute('capture');
+  p.click();
 }
-
-// XMLHttpRequest, because fetch can't say how far an upload is.
-function upload(f) {
-  return new Promise((done, fail) => {
-    const x = f.xhr = new XMLHttpRequest();
-    x.open('POST', `/api/agents/${f.agent}/files?name=${encodeURIComponent(f.file.name)}`);
-    x.setRequestHeader('Content-Type', 'application/octet-stream');
-    x.responseType = 'json';
-    x.upload.onprogress = e => { if (e.lengthComputable) f.state.textContent = Math.floor(e.loaded / e.total * 100) + '%'; };
-    x.onload = () => {
-      if (x.status === 401) signedOut();
-      if (x.status === 200 && x.response?.id) done(x.response.id);
-      else fail(new Error(x.response?.error || 'The upload failed.'));
-    };
-    x.onerror = () => fail(new Error('Interrupted'));
-    x.onabort = () => fail(new Error('Removed'));
-    x.send(f.file);
-  });
-}
-
-$('attach').onclick = () => $('pick').click();
+$('attach').onclick = () => pickFiles('');
 $('pick').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };   // emptied, so the same file can be picked again
-box.addEventListener('paste', e => { if (view.composer?.attach && e.clipboardData?.files.length) { e.preventDefault(); addFiles([...e.clipboardData.files]); } });
+document.addEventListener('paste', e => { if (view.attach && e.clipboardData?.files.length) { e.preventDefault(); addFiles([...e.clipboardData.files]); } });
 
 $('back').onclick = () => location.hash = view.back;
 $('action').onclick = () => view.action.run();

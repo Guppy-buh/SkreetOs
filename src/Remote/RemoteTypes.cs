@@ -32,10 +32,11 @@ namespace SkreetOs
     public sealed record RemoteState(IReadOnlyList<RemoteTask> Tasks, IReadOnlyList<RemoteAgent> Agents, IReadOnlyList<RemoteNeed> Needs,
                                      IReadOnlyList<RemoteApproval> Approvals, RemoteOrchestrator Orchestrator, RemoteOptions Options);
 
-    public sealed record RemoteNewTask(string Title, string Prompt, string Folder, string Priority, string Provider, bool Launch, bool Worktree);
+    public sealed record RemoteNewTask(string Title, string Prompt, string Folder, string Priority, string Provider, bool Launch, bool Worktree,
+                                       IReadOnlyList<string> Files = null);   // Files: full paths of what the phone uploaded for its agent
 
-    // Message is for the person: what happened, or why it couldn't.
-    public sealed record RemoteResult(bool Ok, string Message);
+    // Message is for the person: what happened, or why it couldn't. AgentId: the agent that was started, if it's open already.
+    public sealed record RemoteResult(bool Ok, string Message, string AgentId = null);
 
     // MainWindow implements it (MainWindow.Remote.cs), and so does the Linux app (linux/app/WebHost.cs); tests use a fake. Called from server threads: the host marshals.
     public interface IRemoteHost

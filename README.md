@@ -95,8 +95,9 @@ It offers **Allow once**, **Allow for this chat**, **Deny** and **Deny and stop*
 
 ### iPhone access
 - A web app for your phone: the task queue, agents and their chats, **Needs you**, live approvals and the orchestrator. You can create, start and move tasks, message or stop agents, and answer approvals. It updates live and reconnects by itself.
-- **Photos, videos and files:** in an agent's chat, tap **+** to pick from your photo library, take a photo or video, or choose files. Up to 20 per message and 2 GB each, with upload progress and **Retry**.
+- **Photos, videos and files:** in an agent's chat, tap **+** to pick from your photo library, take a photo or video, or choose files. Up to 20 per message and 2 GB each, with thumbnails, upload progress and **Retry**. An upload whose connection dies is tried again by itself, and always ends attached or with an error.
 - **Review changes** on a task with its own worktree shows its changed files, their +/− counts and a coloured diff. It's read-only: merging and discarding stay on the PC.
+- **New agent:** the button at the top of **Tasks** and **Agents** starts an agent on a first message, with photos from the camera or your library if you like. **New task** takes photos too, when its agent starts now.
 - Off by default and reachable only over your own [Tailscale](https://tailscale.com) network. See [iPhone access](#iphone-access) for the setup.
 
 ### The cat
@@ -275,7 +276,7 @@ To restore it, quit SkreetOs from the tray. In `%USERPROFILE%\.skreetos`, move `
   - A pairing code works once, for 10 minutes, and ends after five wrong tries. It's traded for a random 256-bit token in a cookie that scripts can't read. SkreetOs keeps only its SHA-256 hash and compares it in constant time. **Remove** cuts a phone off at once, and a phone unused for 90 days has to pair again.
   - Requests from public addresses, Tailscale Funnel, other websites (Origin check) and unknown host names (DNS rebinding) are refused. There is no request log, so codes, tokens and chats aren't written anywhere.
   - For a diff, the phone sends a task and the ID of a file in that task's change list, never a path. Symlinks and junctions in a worktree aren't followed.
-  - An uploaded file gets a random ID that works once, for that phone and that agent. The phone never sends a path, and file names are cleaned before they reach the disk or a prompt. Each agent is only given its own folder of uploads.
+  - An uploaded file gets a random ID that works once, for that phone and that agent (a new agent's files wait under a random ID until it starts). The phone never sends a path, and file names are cleaned before they reach the disk or a prompt. Each agent is only given its own folder of uploads.
   - A paired phone can do nearly everything you can: start agents, approve commands and read the changes in task worktrees. Pair only your own, and remove one you lose.
 - **Hook integrity.** Claude never runs the hook from `App\`, because an agent working inside this repo could swap it. `build.ps1` builds the hook's SHA-256 into SkreetOs, and SkreetOs runs a verified, locked copy from `%LOCALAPPDATA%\SkreetOs\hook\`. If that copy doesn't match, SkreetOs replaces it from a matching build, or runs the turn without hooks and says so in the pane (`src\HookGuard.cs`).
 - **Fact screening.** Facts that look like secrets or prompt injection are held back, so a line another program writes into a facts file can't take over later chats.

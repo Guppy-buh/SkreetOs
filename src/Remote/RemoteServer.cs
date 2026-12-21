@@ -44,6 +44,9 @@ namespace SkreetOs
 
         public TailscaleInfo Tailscale { get; set; } = TailscaleInfo.None;   // for the Host check
         public TimeSpan Tick { get; init; } = TimeSpan.FromSeconds(1);       // how often open streams look for changes
+        // An upload that goes silent for this long is let go. Kestrel's own limit looks at the average speed, so a phone that
+        // vanished after a few MB would keep its place among MaxUploads for hours. Shorter than the phone's wait (uploads.js).
+        public TimeSpan QuietUpload { get; init; } = TimeSpan.FromSeconds(15);
         public bool Running => app != null;
         public int Port { get; private set; }
 
@@ -112,7 +115,7 @@ namespace SkreetOs
         async Task Handle(HttpContext c)
         {
             var h = c.Response.Headers;
-            h["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+            h["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; " +
                                            "manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
             h["X-Content-Type-Options"] = "nosniff";
             h["X-Frame-Options"] = "DENY";
@@ -196,10 +199,12 @@ namespace SkreetOs
             long number = long.TryParse(id, out var n) ? n : -1;
             string text = Util.Str(body, "text")?.Trim(), prompt = Util.Str(body, "prompt")?.Trim();
             if (text?.Length > MaxText || prompt?.Length > MaxText) { await Error(c, 400, $"Keep it under {MaxText:N0} characters."); return; }
-            var files = route == "POST agents * messages" ? Strings(body, "files") : new List<string>();   // IDs from "agents * files"
+            var files = route is "POST agents * messages" or "POST tasks" ? Strings(body, "files") : new List<string>();   // IDs from "agents * files"
             if (files.Count > RemoteUploads.MaxPerMessage) { await Error(c, 400, $"Send up to {RemoteUploads.MaxPerMessage} files at a time."); return; }
             if (route is "POST orchestrator" or "POST agents * messages" && string.IsNullOrEmpty(text) && files.Count == 0) { await Error(c, 400, "Write a message first."); return; }
             if (route == "POST tasks" && string.IsNullOrEmpty(prompt)) { await Error(c, 400, "Write what the task is about."); return; }
+            var draft = Util.Str(body, "draft");   // the ID a new agent's files were uploaded under
+            if (route == "POST tasks" && files.Count > 0 && !(RemoteUploads.IsDraft(draft) && Util.Bool(body, "launch"))) { await Error(c, 400, "Files can only go with a task whose agent starts now."); return; }
             // Looks like a key: the phone asks Edit or Send anyway, and only the second sends it again with sendAnyway.
             // The answer carries the masked form only. A launch without a prompt sends the one the task was saved with.
             var saved = route == "POST tasks * launch" && string.IsNullOrEmpty(prompt) ? (await host.TaskDetail(number))?.Prompt : null;
@@ -232,23 +237,13 @@ namespace SkreetOs
                     await Send(c, 200, new { paired = false });
                     break;
                 case "POST tasks":
-                    await Done(c, await host.CreateTask(new RemoteNewTask(Util.Str(body, "title"), prompt, Util.Str(body, "folder"), Util.Str(body, "priority"),
-                                                                          Util.Str(body, "provider"), Util.Bool(body, "launch"), Util.Bool(body, "worktree"))));
+                    await WithFiles(c, device, draft, files, paths => host.CreateTask(new RemoteNewTask(Util.Str(body, "title"), prompt, Util.Str(body, "folder"), Util.Str(body, "priority"),
+                                                                          Util.Str(body, "provider"), Util.Bool(body, "launch"), Util.Bool(body, "worktree"), paths)));
                     break;
                 case "POST tasks * move": await Done(c, await host.MoveTask(number, Util.Str(body, "to"))); break;
                 case "POST tasks * launch": await Done(c, await host.LaunchTask(number, Util.Str(body, "provider"), prompt)); break;
                 case "POST agents * messages":
-                    if (uploads.Take(device, id, files) is not { } taken)
-                    { await Error(c, 409, "An attached file was already sent or isn't on the PC any more. Remove it, or add it again."); break; }
-                    bool sent = false;
-                    try
-                    {
-                        var r = await host.SendToAgent(id, text ?? "", taken.Select(u => u.Path).ToList());
-                        sent = r.Ok;
-                        if (!sent) uploads.Return(taken);   // before the answer, so the phone can try again at once
-                        await Done(c, r);
-                    }
-                    catch when (!sent) { uploads.Return(taken); throw; }
+                    await WithFiles(c, device, id, files, paths => host.SendToAgent(id, text ?? "", paths));
                     break;
                 case "POST agents * discard":
                     uploads.Discard(device, id, Util.Str(body, "file"));
@@ -270,12 +265,31 @@ namespace SkreetOs
         }
 
         // ---------------- files from the phone ----------------
+        // Does something with the files a request names, and answers. They can be sent again if it didn't work.
+        async Task WithFiles(HttpContext c, string device, string agent, IReadOnlyList<string> ids, Func<IReadOnlyList<string>, Task<RemoteResult>> send)
+        {
+            if (uploads.Take(device, agent, ids) is not { } taken)
+            { await Error(c, 409, "An attached file was already sent or isn't on the PC any more. Remove it, or add it again."); return; }
+            bool sent = false;
+            try
+            {
+                var r = await send(taken.Select(u => u.Path).ToList());
+                sent = r.Ok;
+                if (!sent) uploads.Return(taken);   // before the answer, so the phone can try again at once
+                await Done(c, r);
+            }
+            catch when (!sent) { uploads.Return(taken); throw; }
+        }
+
         // POST agents/<id>/files?name=IMG_1.jpeg with the file as the body, streamed to disk. Answers the ID to send it with.
         async Task Receive(HttpContext c, string device, string agent)
         {
             if (c.Request.ContentLength is not long size) { await Error(c, 411, "The file's size is missing."); return; }
             if (size > RemoteUploads.MaxFile) { await Error(c, 413, "That file is over 2 GB."); return; }
-            if (await host.AgentMessages(agent) == null) { await Error(c, 404, "That agent isn't open in SkreetOs any more."); return; }
+            // This request only, and before anything is refused: with the usual limit the connection is cut instead of the rest
+            // being read, and the phone never sees why.
+            c.Features.Get<IHttpMaxRequestBodySizeFeature>().MaxRequestBodySize = RemoteUploads.MaxFile;
+            if (!RemoteUploads.IsDraft(agent) && await host.AgentMessages(agent) == null) { await Error(c, 404, "That agent isn't open in SkreetOs any more."); return; }
             if (!uploads.HasRoom(size)) { await Error(c, 507, "The PC is too low on disk space for that file."); return; }
             if (Interlocked.Increment(ref uploading) > MaxUploads)
             {
@@ -285,12 +299,12 @@ namespace SkreetOs
             }
             try
             {
-                c.Features.Get<IHttpMaxRequestBodySizeFeature>().MaxRequestBodySize = RemoteUploads.MaxFile;   // this request only
                 using var ended = CancellationTokenSource.CreateLinkedTokenSource(c.RequestAborted, stopping.Token);
-                var saved = await uploads.Save(device, agent, c.Request.Query["name"].ToString(), c.Request.Body, size, ended.Token);
+                var saved = await uploads.Save(device, agent, c.Request.Query["name"].ToString(), c.Request.Body, size, QuietUpload, ended.Token);
                 if (saved == null) await Error(c, 400, "The file didn't arrive complete. Try again.");
                 else await Send(c, 200, new { id = saved.Id, name = Path.GetFileName(saved.Path) });
             }
+            catch (Exception ex) when (ex is TimeoutException or BadHttpRequestException { StatusCode: 408 } && !c.Response.HasStarted) { await Error(c, 408, "The upload stopped partway."); }
             catch (Exception ex) when (ex is IOException and not BadHttpRequestException or UnauthorizedAccessException && !c.RequestAborted.IsCancellationRequested && !c.Response.HasStarted)
             { await Error(c, 507, "The PC couldn't save that file."); }
             finally { Interlocked.Decrement(ref uploading); }
@@ -397,7 +411,7 @@ namespace SkreetOs
         Task Done(HttpContext c, RemoteResult r)
         {
             Wake();
-            return r.Ok ? Send(c, 200, new { message = r.Message }) : Error(c, 409, r.Message);
+            return r.Ok ? Send(c, 200, new { message = r.Message, agentId = r.AgentId }) : Error(c, 409, r.Message);
         }
 
         // src\Web, embedded as "web/<file>". The service worker gets a hash of all of them as its cache's version.

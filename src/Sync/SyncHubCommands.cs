@@ -46,7 +46,7 @@ namespace SkreetOs
         volatile bool dirty = true;   // deleted text may still be in the database's files
 
         public RemoteUploads Files { get; }
-        public TimeSpan Wait { get; init; } = TimeSpan.FromSeconds(2.5);   // how long the phone waits to hear how it ended
+        public TimeSpan Wait { get; set; } = TimeSpan.FromSeconds(2.5);   // how long the phone waits to hear how it ended
 
         public SyncHubCommands(SkreetStore store, string profileId, string me, string folder, Func<DateTime> now, Action changed)
         {
@@ -279,7 +279,7 @@ namespace SkreetOs
                 lock (adding)   // so its yes can't change in between
                 {
                     var link = mine ? null : links.GetValueOrDefault(target);
-                    var control = mine ? "own" : ControlOf(target) == "on" ? link?.Control ?? store.ControlOf(target) : null;
+                    var control = mine ? here == null ? null : "own" : ControlOf(target) == "on" ? link?.Control ?? store.ControlOf(target) : null;
                     if (ControlOf(target) == "update") return No($"SkreetOs on {name} is too old to be used from here. Update it there.");
                     if (control == null) return No(mine ? "This hub isn't ready for that yet." : $"{name} doesn't take commands from your phone. Allow it on that PC: Settings → Connections → SkreetOs hub → Allow control from my phone.");
                     if (!mine && link == null)

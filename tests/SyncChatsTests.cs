@@ -100,7 +100,7 @@ static class SyncChatsTests
     static SyncHub.Seen Now(Hub hub, Pc pc) => hub.Sync.Now().Single(p => p.Row.DeviceId == pc.Device);
 
     // Every byte the hub keeps, also in files that are open.
-    static string Bytes(SkreetStore store)
+    internal static string Bytes(SkreetStore store)
     {
         var all = new StringBuilder();
         foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(store.FilePath), "*", SearchOption.AllDirectories).Where(f => !f.EndsWith("-shm")))

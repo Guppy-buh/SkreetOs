@@ -150,6 +150,8 @@ internal static class SyncTests
             ("CLIENT_CREDENTIAL=7f3a9c2e51b84d06a7f3a9c2e51b84d0", "9c2e51b8"), ("SECRET_KEY_BASE=Fake7a8b9c0d", "Fake7a8b"), ("token: 84729163", "84729163"),
             ("the password is swordfish", "swordfish"), ("aws_secret_access_key = " + R, R[4..]),
             ("Server=db;User Id=sa;Password=Fakepass;Encrypt=true", "Fakepass"), ("AccountName=a;AccountKey=" + R + "==;EndpointSuffix=x", R[4..]),
+            ("Password is: Fakepass", "Fakepass"), ("the API key is: Fake7a8b9c0d", "Fake7a8b"), ("password -> Fake7secret", "Fake7secret"), ("<password>Fakepass</password>", "Fakepass"),
+            ("setx OPENAI_API_KEY Fake7abcdef12345", "Fake7abc"), ("ConvertTo-SecureString \"Fakepass\" -AsPlainText", "Fakepass"),
             // addresses
             ("https://Fake7tokenvalue@host.test/x", "Fake7token"), ("https://user:Fake7pass@host.test/x", "Fake7pass"), ("postgres://user:Fake7/pass@host.test/x", "Fake7"),
             ("postgres://user:Fake7@pass8word@host.test/x", "pass8word"), ("postgres://user:Yourfake7Zq@host.test/x", "Yourfake"), ("mongodb+srv://u:letters@host.test", "letters"),
@@ -222,7 +224,7 @@ internal static class SyncTests
             "var token = Guid.NewGuid().ToString(\"N\");", "string password = null;", "token = request.Headers[\"X-Auth2\"]", "api_key = os.environ[\"OPENAI_API_KEY\"]", "password = getPassword()",
             "public string Password { get; set; }", "token: color.gray.500", "cancellationToken: cts.Token1", "maxTokens: 4096, token: 100000",
             "http://localhost:3000/@scope/pkg", "ssh://git@github.com:22/a/b.git", "https://git@github.com/a/b.git", "docker run -u 1000:1000 image", "git push -u origin main", "mkdir -p src/x",
-            "Task SKR-012 (tracked in SkreetOs's task queue).", "feature/2026-12-19-appearance-editor-liquid-glass-v2", "100% of 50%20 is fine", "a cookie: chocolate", @"C:\new\tools\readme.txt", "KEY=value",
+            "Task SKR-012 (tracked in SkreetOs's task queue).", "feature/2026-12-19-appearance-editor-liquid-glass-v2", "100% of 50%20 is fine", "a cookie: chocolate", "var x = token => user1;", "<Password>$(DB_PASS)</Password>", "ConvertTo-SecureString $value -AsPlainText", @"C:\new\tools\readme.txt", "KEY=value",
         })
             if (Clean(text) is var clean && clean != text) wrong.Add(text + "  =>  " + clean);
         foreach (var text in new[] { "Add a /health endpoint", "Fix </div> nesting in the header", "Run /review then fix it", @"Use Regex \\d+ here", "Support 1 /2 widths", "See https://a.test/x and src/Util.cs", "Fix and/or wording",

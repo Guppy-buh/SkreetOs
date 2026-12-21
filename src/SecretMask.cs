@@ -31,10 +31,13 @@ public static partial class SecretFilter
 
     // password=…, "apiKey": "…", PASS = …
     static readonly Regex Set = Strict(
-        @"(?<![\w\-.])(?<k>[\w\-.]{0,60}?(?:" + KeyName + @"|(?<![a-z])pass|credentials?))[""'`*]{0,3}[ \t]{0,200}(?::=|=>|[:=])[ \t]{0,200}" + Value);
+        @"(?<![\w\-.])(?<k>[\w\-.]{0,60}?(?:" + KeyName + @"|(?<![a-z])pass|credentials?))[""'`*]{0,3}(?:[ \t]{1,4}(?:is|was))?[ \t]{0,200}(?::=|=>|->|[:=])[ \t]{0,200}" + Value);
     // SENTRY_AUTH=…, SECRET_KEY_BASE=…: names of environment variables
     static readonly Regex SetVariable = Strict(
         @"(?<![\w\-.])(?<k>(?:[A-Z0-9]{1,40}_){0,10}(?:PASSWORD|PASSWD|PASS|PWD|SECRET|TOKEN|AUTH|CREDENTIALS?|KEY|PAT|DSN|COOKIE)(?:_(?!FILE|PATH|URL|DIR|NAME|TYPE|HASH|LENGTH|LIMIT|COUNT|TTL|MIN|MAX|ID\b)[A-Z0-9]{1,40}){0,5})[""']?=" + Value, RegexOptions.None);
+    // <password>…</password>, setx NAME …, ConvertTo-SecureString "…"
+    static readonly Regex SetTag = Strict(@"<(?<k>[\w:.\-]{0,60}?" + KeyName + @")(?:\s[^<>]{0,200})?>(?<v>[^<>\r\n]{1,4000})</");
+    static readonly Regex SetCommand = Strict(@"\b(?:setx[ \t]+(?<k>\w{0,60}?(?:" + KeyName + @"|pass|auth|credentials?)\w{0,60})|ConvertTo-SecureString(?:[ \t]+-String)?)[ \t]+(?!-)" + Value);
     // password: | with the value on the lines below (YAML)
     static readonly Regex SetBelow = Strict(
         @"(?<![\w\-.])[\w\-.]{0,60}?" + KeyName + @"[""']?[ \t]*:[ \t]*[|>][+\-\d]{0,2}[ \t]*\r?\n(?<v>[ \t]+\S[^\r\n]*(?:\r?\n[ \t]+\S[^\r\n]*)*)");
@@ -77,7 +80,8 @@ public static partial class SecretFilter
         foreach (Match m in Set.Matches(text)) if (IsValue(m, code: true)) yield return Trimmed(m);
         foreach (Match m in SetVariable.Matches(text))
             if (IsValue(m, code: false) && (!m.Groups["k"].Value.EndsWith("KEY") || m.Groups["v"].Value.Any(char.IsDigit) || m.Groups["v"].Length >= 16)) yield return Trimmed(m);
-        foreach (Match m in SaidPassword.Matches(text)) if (IsValue(m, code: false)) yield return Trimmed(m);
+        foreach (var pattern in new[] { SaidPassword, SetTag, SetCommand })
+            foreach (Match m in pattern.Matches(text)) if (IsValue(m, code: false)) yield return Trimmed(m);
         foreach (var pattern in new[] { Option, Login, DatabaseTool, Header, AddressPassword, AddressSignature })
             foreach (Match m in pattern.Matches(text))
                 if (!Reference.IsMatch(m.Groups["v"].Value) && !(pattern == Login && IsUserId(m.Groups["v"].Value))) yield return Hit("", m.Groups["v"]);

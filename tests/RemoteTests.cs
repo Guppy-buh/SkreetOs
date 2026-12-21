@@ -518,7 +518,8 @@ internal static class RemoteTests
     {
         if (CliLauncher.FindNode() is not string node) { Console.WriteLine("  (web client checks skipped: Node.js isn't installed)"); return; }
         var psi = new System.Diagnostics.ProcessStartInfo(node) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8,
-                                                                  ArgumentList = { "--test", Path.Combine(Path.GetDirectoryName(here), "web", "uploads.test.mjs") } };
+                                                                  ArgumentList = { "--test" } };
+        foreach (var file in Directory.GetFiles(Path.Combine(Path.GetDirectoryName(here), "web"), "*.test.mjs")) psi.ArgumentList.Add(file);
         using var p = System.Diagnostics.Process.Start(psi);
         var output = p.StandardOutput.ReadToEnd();
         p.WaitForExit();

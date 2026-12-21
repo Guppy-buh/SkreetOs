@@ -108,6 +108,8 @@ label.code input { font: 600 24px ui-monospace, Consolas, monospace; letter-spac
 .none { color: var(--muted); font-size: 14px; margin: 0 0 10px; }
 .more { margin-bottom: 10px; } .more summary { color: var(--muted); font-size: 14px; min-height: 44px; padding-top: 11px; }
 .middle { justify-content: center; }
+/* Something you asked another computer for, and how far it is. */
+.card.command { border-style: dashed; } .card.command p { margin-top: 4px; } .card.undone { border-color: var(--bad); }
 .lead { color: var(--muted); margin: 8px 0 12px; }
 
 .msg { margin: 14px 0; overflow-wrap: anywhere; }

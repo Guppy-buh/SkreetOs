@@ -1,7 +1,7 @@
 // Keeps the app's own files so it opens without a connection. The server puts a hash of those files in the cache's name.
 // /api is never cached: chats and tasks stay on the PC.
 const cache = 'skreetos-__BUILD__';
-const files = ['/', '/connection.js', '/uploads.js', '/app.js', '/style.css', '/manifest.webmanifest', '/icon-192.png', '/apple-touch-icon.png'];
+const files = ['/', '/connection.js', '/uploads.js', '/commands.js', '/app.js', '/style.css', '/manifest.webmanifest', '/icon-192.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(cache).then(c => c.addAll(files)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()

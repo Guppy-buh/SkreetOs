@@ -64,7 +64,9 @@ namespace SkreetOs
             Refresh();
             launches.Prune(TimeSpan.FromMinutes(3), DateTime.UtcNow);
             // Its task is closed and it isn't working: there is nothing left to do in it.
-            if (agents.RemoveAll(a => !a.Busy && a.TaskId is long id && closed.Any(t => t.Id == id)) > 0) SaveAgents();
+            var done = agents.Where(a => !a.Busy && a.TaskId is long id && closed.Any(t => t.Id == id)).ToList();
+            foreach (var a in done) Remove(a);
+            if (done.Count > 0) SaveAgents();
             RunDueSchedules();
         }
 
@@ -148,8 +150,8 @@ namespace SkreetOs
                 Number = nextNumber++, Name = t.Key, Tool = provider, Folder = folder, Permission = permission, Model = model, Effort = effort, TaskId = t.Id, RowId = row
             });
             var problem = agent.Send(TaskRules.TaskPrompt(t, prompt), files);
-            if (problem != null) agents.Remove(agent);
-            while (agents.Count > KeptAgents && agents.Where(a => !a.Busy).MinBy(a => a.UsedUtc) is Agent oldest) agents.Remove(oldest);
+            if (problem != null) Remove(agent);
+            while (agents.Count > KeptAgents && agents.Where(a => !a.Busy).MinBy(a => a.UsedUtc) is Agent oldest) Remove(oldest);
             SaveAgents();
             Refresh();
             return problem;
@@ -198,6 +200,12 @@ namespace SkreetOs
             return a;
         }
 
+        void Remove(Agent a)
+        {
+            agents.Remove(a);
+            SkreetStore.Try(s => s.CloseChat(a.ChatUid));
+        }
+
         void TurnFinished(Agent a)
         {
             // A clean finish puts the task in QA for you to check.
@@ -230,10 +238,11 @@ namespace SkreetOs
                 var a = Add(new Agent(services, p.Tool, p.SessionId)
                 {
                     Number = nextNumber++, Name = p.Name ?? Providers.Or(p.Tool).Speaker, Tool = p.Tool, Folder = p.Folder, Permission = p.Permission,
-                    Model = p.Model, Effort = p.Effort, TaskId = p.TaskId, RowId = p.AgentId
+                    Model = p.Model, Effort = p.Effort, TaskId = p.TaskId, RowId = p.AgentId, ChatUid = SkreetStore.ChatUidOf(p)
                 });
                 _ = a.LoadHistory(Config);
             }
+            SkreetStore.Try(s => s.CloseChatsExcept(agents.Select(a => a.ChatUid)));
         }
 
         // SkreetOs is closing: no CLI may be left running with nobody to answer it.

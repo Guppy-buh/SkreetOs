@@ -90,6 +90,15 @@ namespace SkreetOs
         public static string Head(string repo) => Line(Run(repo, "rev-parse", "HEAD"));
         public static bool BranchExists(string repo, string branch) => Run(repo, "show-ref", "--verify", "--quiet", "refs/heads/" + branch).Ok;
 
+        // Whether a remote has the branch, as of the last fetch: pushed from another computer, perhaps for a task with the same key.
+        // A remote's name may hold slashes too, so only the end is compared; case is ignored, as Windows folders do.
+        public static bool RemoteBranchExists(string repo, string branch)
+        {
+            var refs = Run(repo, "for-each-ref", "--format=%(refname)", "refs/remotes");
+            if (!refs.Ok) throw new InvalidOperationException("git couldn't list the remote branches: " + refs.Message);
+            return Lines(refs).Any(r => r.EndsWith("/" + branch, StringComparison.OrdinalIgnoreCase));
+        }
+
         public static string BranchFor(string key) => "skreetos/" + key;
 
         static string Hash(string s)
@@ -114,7 +123,7 @@ namespace SkreetOs
             var head = Head(repo) ?? throw new InvalidOperationException("This repository has no commits yet, so there's nothing to branch from.");
             var baseBranch = CurrentBranch(repo);
             var branch = BranchFor(key);
-            for (int n = 2; BranchExists(repo, branch); n++) branch = BranchFor(key) + "-" + n;
+            for (int n = 2; BranchExists(repo, branch) || RemoteBranchExists(repo, branch); n++) branch = BranchFor(key) + "-" + n;
             var path = WorktreePath(repo, branch.Substring("skreetos/".Length));
             if (Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any())
                 throw new InvalidOperationException("The worktree folder already exists: " + path);

@@ -20,6 +20,7 @@ namespace SkreetOs
         public string AgentName { get; set; }
         public string Tool { get; set; }
         public string SessionId { get; set; }
+        public string ChatId { get; set; } // the chat's lasting id (Store.Chats.cs); stays when the CLI starts a new session
         public string Folder { get; set; }
         public string Permission { get; set; }
         public string Model { get; set; }   // null = the CLI's own default

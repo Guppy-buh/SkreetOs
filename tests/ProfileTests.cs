@@ -43,6 +43,7 @@ static class ProfileTests
             var personalDb = Migration(home);
             Restart();
             CorruptMarks();
+            DeviceIds();
 
             var linked = Directory.CreateDirectory(Path.Combine(temp, "profiles", "linked pc")).FullName;
             Platform.UseHome(linked);
@@ -185,6 +186,49 @@ static class ProfileTests
         Check(Profiles.BackedUpTo == null, "and makes no second backup");
         Profiles.Reset();
         Check(Refused(() => Profiles.Begin(Profile.Work), "--profile work on a Personal install").Contains("set to Personal"), "an install can't change profile");
+    }
+
+    // ---------------- which computer this is (docs/SYNC.md 3) ----------------
+    static void DeviceIds()
+    {
+        var record = Profiles.RecordFile;
+        void Start() { Profiles.Reset(); Profiles.Begin(); }
+        Start();
+        var id = Profiles.DeviceId;
+        Check(Guid.TryParseExact(id, "N", out _), "a set-up install has a device id, known before anything else starts: " + id);
+        Profiles.Finish();
+        Start();
+        Check(Profiles.DeviceId == id, "it stays the same");
+
+        // Set up by a build from before device ids. The previous build only reads "profile", so it can read the new record too.
+        File.WriteAllText(record, """{"profile":"personal","since":"2026-12-19T10:00:00Z"}""");
+        Start();
+        Check(Profiles.DeviceId == null && Profiles.Ready, "none yet, and SkreetOs works");
+        Profiles.Finish();
+        var added = Profiles.DeviceId;
+        Start();
+        Check(added != null && added != id && Profiles.DeviceId == added && Profiles.Current == Profile.Personal, "the first start adds one");
+
+        // One that can't be read isn't replaced: this computer would silently become another one.
+        foreach (var bad in new[] { "\"\"", "\"mine\"", "7", "null", "\"" + new string('0', 32) + "\"" })
+        {
+            var text = $"{{\"profile\":\"personal\",\"deviceId\":{bad}}}";
+            File.WriteAllText(record, text);
+            Start();
+            Profiles.Finish();
+            Check(Profiles.DeviceId == null && Profiles.Ready && File.ReadAllText(record) == text, "an unclear device id is no device id: " + bad);
+        }
+
+        // A record that can't be written doesn't stop SkreetOs.
+        File.WriteAllText(record, """{"profile":"personal"}""");
+        Directory.CreateDirectory(record + ".tmp");
+        Start();
+        Profiles.Finish();
+        Check(Profiles.DeviceId == null && Profiles.Ready, "without a place to keep it there is none");
+        Directory.Delete(record + ".tmp");
+        Start();
+        Profiles.Finish();
+        Check(Profiles.DeviceId != null, "and the next start makes it");
     }
 
     static void CorruptMarks()

@@ -38,6 +38,11 @@ namespace SkreetOs
             "SkreetOs doesn't know whether this is Personal or Work, so it did nothing.");
         public static bool Ready => current != null && ready;
 
+        // This install's own random id, which tells it apart from the profile's other computers (docs/SYNC.md 3). Kept in the install's
+        // record, not the data folder, so a restored backup doesn't bring another computer's id. Null before it's known, and when it
+        // can't be read or written: then this computer can't be paired, and everything else works. Never made up again over a bad one.
+        public static string DeviceId { get; private set; }
+
         // Where this start backed up the data from before profiles, or null.
         public static string BackedUpTo { get; private set; }
 
@@ -64,6 +69,7 @@ namespace SkreetOs
             if (current != null) throw new InvalidOperationException("The profile is already decided.");
             var recorded = ReadMark(RecordFile);
             bool recordedHere = recorded != null;
+            DeviceId = recordedHere && SavedDeviceId() is string saved && IsDeviceId(saved) ? saved : null;
             if (!recordedHere && LegacyRecordFile is string legacy) recorded = ReadMark(legacy);
             if (recorded is Profile r && requested is Profile q && r != q)
                 throw new ProfileException($"This SkreetOs is set to {Name(r)}, so it can't start as {Name(q)}.");
@@ -100,7 +106,7 @@ namespace SkreetOs
         public static void Finish()
         {
             var p = Current;
-            if (ready) return;
+            if (ready) { AddDeviceId(p); return; }
             try
             {
                 if (needsBackup)
@@ -113,7 +119,8 @@ namespace SkreetOs
                 if (File.Exists(file))
                     using (var db = new SqliteDb(file)) ClaimDatabase(db, file);
                 WriteMark(MarkFile, p);
-                WriteMark(RecordFile, p);
+                DeviceId ??= NewDeviceId();
+                WriteMark(RecordFile, p, DeviceId);
                 MoveLegacyRecord();
                 ready = true;
             }
@@ -126,6 +133,29 @@ namespace SkreetOs
                     ? "SkreetOs couldn't make a checked backup of your data, so it didn't turn it into Personal data and didn't start. Your data is where it was. " + ex.Message
                     : $"SkreetOs couldn't finish setting itself to {Name(p)}, so it didn't start. {ex.Message}", ex);
             }
+        }
+
+        static string NewDeviceId() => Guid.NewGuid().ToString("N");
+        static bool IsDeviceId(string s) => Guid.TryParseExact(s, "N", out var id) && id != Guid.Empty;
+
+        // The record's deviceId as it's written, "" when it's there but isn't text, or null when there is none.
+        static string SavedDeviceId()
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(RecordFile));
+                return !doc.RootElement.TryGetProperty("deviceId", out var id) ? null : id.ValueKind == JsonValueKind.String ? id.GetString() : "";
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { return ""; }
+        }
+
+        // For an install recorded by a build from before device ids. Failing doesn't stop SkreetOs: only pairing needs it.
+        static void AddDeviceId(Profile p)
+        {
+            if (DeviceId != null || SavedDeviceId() != null) return;
+            var id = NewDeviceId();
+            try { WriteMark(RecordFile, p, id); DeviceId = id; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
 
         // The record has been written at its own place: remove an older Linux build's copy from Personal's data folder, and
@@ -172,13 +202,14 @@ namespace SkreetOs
             catch (JsonException ex) { throw Unclear(file, ex); }
         }
 
-        static void WriteMark(string file, Profile p)
+        static void WriteMark(string file, Profile p, string deviceId = null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             var tmp = file + ".tmp";
             using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(f, new { profile = Id(p), since = DateTime.UtcNow });
+                if (deviceId == null) JsonSerializer.Serialize(f, new { profile = Id(p), since = DateTime.UtcNow });
+                else JsonSerializer.Serialize(f, new { profile = Id(p), since = DateTime.UtcNow, deviceId });
                 f.Flush(flushToDisk: true);
             }
             File.Move(tmp, file, true);
@@ -335,6 +366,6 @@ namespace SkreetOs
 
         // ---------------- tests ----------------
         internal static void UseForTests(Profile p) { Reset(); current = p; ready = true; }
-        internal static void Reset() { Accounts.Restore(); current = null; ready = needsBackup = false; BackedUpTo = null; }
+        internal static void Reset() { Accounts.Restore(); current = null; ready = needsBackup = false; BackedUpTo = DeviceId = null; }
     }
 }

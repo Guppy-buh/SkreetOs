@@ -28,6 +28,8 @@ namespace SkreetOs
               owner TEXT PRIMARY KEY,
               rev INTEGER NOT NULL,
               change_id TEXT NOT NULL,
+              seen_rev INTEGER NOT NULL,
+              seen_change TEXT NOT NULL,
               copy TEXT NOT NULL,
               synced_at TEXT NOT NULL);
             CREATE TABLE records(
@@ -75,6 +77,10 @@ namespace SkreetOs
         const string CouldNotSave = "SkreetOs couldn't save the copy; the disk may be full.";
         const string CouldNotRead = "SkreetOs couldn't read its copy of another computer's records.";
         const string NotThere = "The copy isn't where the sender thought, so it has to go on from another place.";
+
+        // Another number after the file had to be made again: whoever counted on what was in it has to ask anew.
+        public int Generation => Volatile.Read(ref generation);
+        int generation;
 
         readonly object gate = new();
         readonly string file, profileId;
@@ -271,6 +277,7 @@ namespace SkreetOs
         // Only for a file that passed the checks for whose it is.
         void Again()
         {
+            Interlocked.Increment(ref generation);
             db?.Dispose();
             db = null;
             Erase(file);
@@ -293,6 +300,26 @@ namespace SkreetOs
               .Select(r => ((SyncPosition, string)?)(new SyncPosition((long)r["rev"], (string)r["change_id"]), (string)r["copy"])).FirstOrDefault();
 
         public SyncPosition Position(Guid owner) => Do(CouldNotRead, () => CopyOf(Id(owner))?.At);
+
+        // The owner's newest change when the last of these records was read (SyncBatch.Seen).
+        public SyncPosition Seen(Guid owner) => Do(CouldNotRead, () => SeenOf(Id(owner)));
+
+        SyncPosition SeenOf(string owner) =>
+            db.Query("SELECT seen_rev, seen_change FROM owners WHERE owner=?", owner).Select(r => new SyncPosition((long)r["seen_rev"], (string)r["seen_change"])).FirstOrDefault();
+
+        // The highest task number that any copy in this file shows to be taken, or 0. Only looks, so also while it's in use.
+        public static long HighestNumber(string file, Profile kind)
+        {
+            try
+            {
+                file = Path.GetFullPath(file);
+                if (!IsKind(file, kind)) return 0;
+                var blocks = Look(file, "SELECT data FROM records WHERE type='computer'").Select(r => JsonSerializer.Deserialize<SyncComputer>(r["data"], JsonSerializerOptions.Web).KeyBlock?.End ?? 0L);
+                var keys = Look(file, "SELECT highest FROM highest_keys").Select(r => long.Parse(r["highest"], CultureInfo.InvariantCulture));
+                return blocks.Concat(keys).DefaultIfEmpty().Max();
+            }
+            catch (Exception ex) when (ex is DamagedException or SyncTroubleException or SyncRefusedException or JsonException or FormatException) { return 0; }
+        }
 
         // Those with a complete copy.
         public IReadOnlyList<Guid> Owners() =>
@@ -324,6 +351,9 @@ namespace SkreetOs
         // ---------------- changes ----------------
         static bool IsPosition(SyncPosition p) => p != null && p.Rev > 0 && SkreetStore.IsUid(p.ChangeId);
 
+        // The same change as the position, or a later one.
+        static bool IsSeen(SyncPosition seen, SyncPosition to) => IsPosition(seen) && to != null && (seen.Rev > to.Rev || seen == to);
+
         // One record of someone else's, and nothing of the message is kept.
         static void CheckOwner(Guid owner, IReadOnlyList<ISyncRecord> records)
         {
@@ -334,10 +364,10 @@ namespace SkreetOs
         public void Apply(Guid owner, SyncBatch batch, DateTime now)
         {
             CheckOwner(owner, batch.Records);
-            var (from, to) = (batch.From, batch.To);
+            var (from, to, seen) = (batch.From, batch.To, batch.Seen ?? batch.To);
             var records = batch.Records.OrderBy(r => r.Rev).ToList();
             bool nothing = from == to && records.Count == 0;
-            if (!IsPosition(from) || !IsPosition(to) || !nothing && to.Rev <= from.Rev ||
+            if (!IsPosition(from) || !IsPosition(to) || !IsSeen(seen, to) || !nothing && to.Rev <= from.Rev ||
                 records.Any(r => r.Rev <= from.Rev || r.Rev > to.Rev || r.Rev == to.Rev && Id(r.ChangeId) != to.ChangeId) ||
                 records.Zip(records.Skip(1)).Any(p => p.First.Rev == p.Second.Rev)) throw SyncRules.Refusal(SyncCode.Malformed);
             var id = Id(owner);
@@ -346,6 +376,7 @@ namespace SkreetOs
                 var at = CopyOf(id)?.At;
                 if (at == to) return 0;   // sent again, because our answer got lost
                 if (at != from) throw new SyncTroubleException(NotThere);
+                ClearStaging(id);   // a snapshot that began before this is older now
                 foreach (var r in records)
                 {
                     if (r.Deleted) db.Exec("DELETE FROM records WHERE owner=? AND type=? AND uid=?", id, r.Type, Id(r.Uid));
@@ -354,7 +385,8 @@ namespace SkreetOs
                 }
                 // The sender's position can be on a line that isn't a record's latest. It has to be found here as well.
                 if (records.Count == 0 || records[^1].Rev != to.Rev) Line(id, to.Rev, to.ChangeId, null, null, false, now);
-                db.Exec("UPDATE owners SET rev=?, change_id=?, synced_at=? WHERE owner=?", to.Rev, to.ChangeId, now, id);
+                LineSeen(id, seen, to, now);
+                db.Exec("UPDATE owners SET rev=?, change_id=?, seen_rev=?, seen_change=?, synced_at=? WHERE owner=?", to.Rev, to.ChangeId, seen.Rev, seen.ChangeId, now, id);
                 Prune(id, now);
                 return 0;
             });
@@ -377,7 +409,10 @@ namespace SkreetOs
 
         // The owner's change lines, kept for passing the records on. Without a type it's only a position.
         void Line(string owner, long rev, string changeId, string type, string uid, bool deleted, DateTime now) =>
-            db.Exec("INSERT INTO lines(owner, rev, change_id, type, uid, deleted, at) VALUES(?,?,?,?,?,?,?)", owner, rev, changeId, type, uid, deleted, now);
+            db.Exec("INSERT OR REPLACE INTO lines(owner, rev, change_id, type, uid, deleted, at) VALUES(?,?,?,?,?,?,?)", owner, rev, changeId, type, uid, deleted, now);
+
+        // What was seen gets its place in the list too, so whoever got these records from here is recognised by it. The change's own line comes later.
+        void LineSeen(string owner, SyncPosition seen, SyncPosition to, DateTime now) { if (seen.Rev > to.Rev) Line(owner, seen.Rev, seen.ChangeId, null, null, false, now); }
 
         // Always from the oldest on, without gaps: whoever still finds its position also finds everything after it.
         void Prune(string owner, DateTime now) =>
@@ -425,18 +460,21 @@ namespace SkreetOs
             });
         }
 
-        public void EndSnapshot(Guid owner, string id, long count, DateTime now)
+        public void EndSnapshot(Guid owner, string id, long count, DateTime now, SyncPosition seen = null)
         {
             var name = Id(owner);
             Save(() =>
             {
                 var (at, received) = Staging(name, id);
+                var last = seen ?? at;
+                if (!IsSeen(last, at)) throw SyncRules.Refusal(SyncCode.Malformed);
                 if (received != count) throw new SyncTroubleException("Parts of a copy are missing, so it has to be sent again.");
                 db.Exec("DELETE FROM records WHERE owner=?", name);
                 db.Exec("DELETE FROM lines WHERE owner=?", name);   // from another history, so nobody can go on from them
                 db.Exec("INSERT INTO records(owner, type, uid, rev, change_id, data) SELECT owner, type, uid, rev, change_id, data FROM staged WHERE owner=?", name);
-                db.Exec("INSERT OR REPLACE INTO owners(owner, rev, change_id, copy, synced_at) VALUES(?,?,?,?,?)", name, at.Rev, at.ChangeId, SkreetStore.NewUid(), now);
+                db.Exec("INSERT OR REPLACE INTO owners(owner, rev, change_id, seen_rev, seen_change, copy, synced_at) VALUES(?,?,?,?,?,?,?)", name, at.Rev, at.ChangeId, last.Rev, last.ChangeId, SkreetStore.NewUid(), now);
                 Line(name, at.Rev, at.ChangeId, null, null, false, now);
+                LineSeen(name, last, at, now);
                 ClearStaging(name);
                 return 0;
             });
@@ -479,15 +517,21 @@ namespace SkreetOs
         sealed class Relay(SyncReplica replica, Guid owner) : ISyncSource
         {
             public Guid Owner => owner;
-            public SyncBatch After(SyncPosition p) => p == null ? null : replica.Do(CouldNotRead, () => replica.After(owner, p));
+            public SyncBatch After(SyncPosition p, SyncPosition seen = null) => p == null ? null : replica.Do(CouldNotRead, () => replica.After(owner, p, seen));
             public SyncSnapshot Snapshot() =>
-                replica.Do(CouldNotRead, () => replica.CopyOf(Id(owner))) is { } c ? new SyncSnapshot(c.At, replica.Parts(owner, c.At, c.Copy)) : null;
+                replica.Do(CouldNotRead, () => replica.CopyOf(Id(owner))) is { } c ? new SyncSnapshot(c.At, replica.Parts(owner, c.At, c.Copy), () => replica.Do(CouldNotRead, () => { replica.StillThere(Id(owner), c.Copy); return replica.SeenOf(Id(owner)); })) : null;
         }
 
-        SyncBatch After(Guid owner, SyncPosition p)
+        void StillThere(string owner, string copy)
+        {
+            if (CopyOf(owner)?.Copy != copy) throw new SyncTroubleException("The copy was replaced while it was being sent, so it has to be sent again.");
+        }
+
+        SyncBatch After(Guid owner, SyncPosition p, SyncPosition seen)
         {
             var id = Id(owner);
-            if (CopyOf(id)?.At is not SyncPosition end || db.Scalar("SELECT 1 FROM lines WHERE owner=? AND rev=? AND change_id=?", id, p.Rev, p.ChangeId) == null) return null;
+            bool Has(SyncPosition x) => db.Scalar("SELECT 1 FROM lines WHERE owner=? AND rev=? AND change_id=?", id, x.Rev, x.ChangeId) != null;
+            if (CopyOf(id)?.At is not SyncPosition end || !Has(p) || seen != null && !Has(seen)) return null;
             // Each record once, at its latest line. One more than fits, to see whether this is the end.
             var lines = db.Query("SELECT * FROM lines l WHERE owner=? AND rev > ? AND type IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lines n WHERE n.owner = l.owner AND n.type = l.type AND n.uid = l.uid AND n.rev > l.rev) ORDER BY rev LIMIT ?",
                 id, p.Rev, SyncWire.MaxRecords + 1);
@@ -498,7 +542,7 @@ namespace SkreetOs
                 return RecordOf(type, uid, owner, (long)l["rev"], (string)l["change_id"], data);
             });
             // At the end, up to the position itself: that can be a line without a record.
-            return new SyncBatch(p, records.Count == lines.Count ? end : new SyncPosition(records[^1].Rev, Id(records[^1].ChangeId)), records);
+            return new SyncBatch(p, records.Count == lines.Count ? end : new SyncPosition(records[^1].Rev, Id(records[^1].ChangeId)), records, SeenOf(id));
         }
 
         string DataOf(string owner, string type, string uid) => db.Scalar("SELECT data FROM records WHERE owner=? AND type=? AND uid=?", owner, type, uid) as string;
@@ -526,7 +570,7 @@ namespace SkreetOs
             {
                 var part = Do(CouldNotRead, () =>
                 {
-                    if (CopyOf(id)?.Copy != copy) throw new SyncTroubleException("The copy was replaced while it was being sent, so it has to be sent again.");
+                    StillThere(id, copy);
                     var rows = db.Query("SELECT type, uid, rev, change_id FROM records WHERE owner=? AND (type, uid) > (?, ?) ORDER BY type, uid LIMIT ?", id, type, uid, SyncWire.MaxRecords);
                     return Fill(rows, r =>
                     {

@@ -409,26 +409,26 @@ static class SyncOwnerTests
 
         Do("remote", "add", "upstream", "https://fakeuser:FakeOnlyToken7@host.test/team/app.git");
         var at = store.Position();
-        owner.Prepare(Computer());
+        owner.RefreshRepos();
         Check(Repo(project) == "host.test/team/app.git", "the only remote, whatever its name: " + Repo(project));
         Check(owner.After(at).Records.Single() is SyncRecord<SyncProject> { Data.Repo: "host.test/team/app.git" }, "getting one is a change");
         at = store.Position();
-        owner.Prepare(Computer());
+        owner.RefreshRepos();
         Check(store.Position() == at, "the same again isn't");
         Do("remote", "add", "fork", "git@host.test:me/app.git");
-        owner.Prepare(Computer());
+        owner.RefreshRepos();
         Check(Repo(project) == null, "with two, neither is a guess");
         Do("remote", "add", "origin", "https://FakeOnlyToken7@host.test/own/app");
-        owner.Prepare(Computer());
+        owner.RefreshRepos();
         Check(Repo(project) == "host.test/own/app", "origin comes first");
         Check(!owner.Snapshot().Parts.SelectMany(p => p).Select(Json).Any(j => j.Contains("FakeOnly") || j.Contains("fakeuser")) && store.Db.Query("SELECT * FROM projects").All(r => !r.Values.Any(v => v is string s && s.Contains("FakeOnly"))),
               "no user name or token is stored or sent");
         foreach (var name in new[] { "origin", "fork", "upstream" }) Do("remote", "remove", name);
-        owner.Prepare(Computer());
+        owner.RefreshRepos();
         Check(Repo(project) == null && Repo(gone) == "host.test/kept/one", "no remote any more clears it; a folder that isn't there keeps what was known");
         if (Git.RepoRoot(plain) != null) return;   // the scratch folder is in a repository itself
         store.Db.Exec("UPDATE projects SET repo='host.test/kept/two' WHERE id=?", store.ProjectFor(plain));
-        owner.Prepare(Computer());
+        owner.RefreshRepos();
         Check(Repo(store.ProjectFor(plain)) == "host.test/kept/two", "nor does an error from git change it");
     }
 

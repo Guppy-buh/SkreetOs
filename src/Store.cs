@@ -351,12 +351,13 @@ namespace SkreetOs
             """,
             // 7: records to the hub (docs/SYNC.md 7.3). projects.repo: host and path of its git remote. sync_binding: the hub this PC
             // is bound to while another one is being tried (Replace hub), the end of the highest block of task numbers it ever
-            // had, and when it was last up to date. sync_self: the computer record as last sent. sync_keys: numbers the hub
+            // had, the highest number it knew any other computer to have, and when it was last up to date. sync_self: the computer record as last sent. sync_keys: numbers the hub
             // has seen in use, so a restored backup doesn't give them out again.
             """
             ALTER TABLE projects ADD COLUMN repo TEXT;
             ALTER TABLE sync_binding ADD COLUMN bound_profile_id TEXT;
             ALTER TABLE sync_binding ADD COLUMN used_to INTEGER;
+            ALTER TABLE sync_binding ADD COLUMN known_to INTEGER;
             ALTER TABLE sync_binding ADD COLUMN synced_at TEXT;
             UPDATE sync_binding SET bound_profile_id = profile_id, used_to = block_end WHERE bound = 1;
             CREATE TABLE sync_self(

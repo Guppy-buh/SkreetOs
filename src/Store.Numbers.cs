@@ -74,7 +74,7 @@ namespace SkreetOs
             Db.Exec("UPDATE sync_binding SET block_start=?, block_end=?, used_to=MAX(COALESCE(used_to, 0), ?) WHERE confirmed=1", (long)b.Start, (long)b.End, (long)b.End);
         }
 
-        // The highest number of this PC's tasks that the hub has seen, for each prefix. It comes from another computer, so what can't be
+        // The highest number in this PC's block that the hub knows, for each prefix. It comes from another computer, so what can't be
         // right is ignored.
         internal void NoteHighestKeys(IReadOnlyDictionary<string, long> highest)
         {
@@ -90,7 +90,22 @@ namespace SkreetOs
 
         // ---------------- what a PC reports when it pairs ----------------
         // The highest number it may have used, also in a block that a hub before this one gave it.
-        internal long HighestToReport() => Math.Max(HighestTaskNumber(), PairingReady ? Binding()?.UsedTo ?? 0 : 0);
+        // And the highest it knows of another computer: a new hub may meet this PC first.
+        internal long HighestToReport() => Math.Max(HighestTaskNumber(), PairingReady && Binding() is SyncBindingRow b ? Math.Max(b.UsedTo, b.KnownTo) : 0);
+
+        internal void NoteKnown(long number) => Db.Exec("UPDATE sync_binding SET known_to=MAX(COALESCE(known_to, 0), ?)", Math.Clamp(number, 0, HighestNumber));
+
+        // On the hub: the highest number it knows in a PC's block, for each prefix, so the PC goes on above it. seen: from the copies. The hub's
+        // own tasks count too: they can be from before it had a block.
+        internal IReadOnlyDictionary<string, long> HighestIn(SyncKeyBlock block, IEnumerable<KeyValuePair<string, long>> seen)
+        {
+            var highest = new Dictionary<string, long>();
+            if (block == null) return highest;
+            var own = Db.Query($"SELECT substr(key, 1, instr(key, '-') - 1) AS prefix, MAX({NumberOfKey}) AS highest FROM tasks WHERE {NumberOfKey} BETWEEN ? AND ? GROUP BY 1", (long)block.Start, (long)block.End)
+                .Select(r => new KeyValuePair<string, long>((string)r["prefix"], (long)r["highest"]));
+            foreach (var (prefix, number) in own.Concat(seen).Where(k => k.Value >= block.Start && k.Value <= block.End)) highest[prefix] = Math.Max(number, highest.GetValueOrDefault(prefix));
+            return highest;
+        }
 
         // The blocks (number / 5000) that hold any of its numbers.
         internal IReadOnlyList<long> BlocksInUse()

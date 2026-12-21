@@ -81,7 +81,7 @@ static class SyncReplicaTests
 
         public void Drop(ISyncRecord r) { Now.Remove((r.Type, r.Uid)); Lines.Add((++rev, Guid.NewGuid(), r.Type, r.Uid, true)); }
 
-        public SyncBatch After(SyncPosition p)
+        public SyncBatch After(SyncPosition p, SyncPosition seen = null)
         {
             if (p == null || !Lines.Any(l => l.Rev == p.Rev && SyncId.ToDatabase(l.ChangeId) == p.ChangeId)) return null;
             var last = new Dictionary<(string, Guid), long>();

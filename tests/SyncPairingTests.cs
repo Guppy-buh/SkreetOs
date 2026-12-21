@@ -200,7 +200,7 @@ static class SyncPairingTests
         return ((int)response.StatusCode, text.StartsWith('{') ? Util.Str(JsonDocument.Parse(text).RootElement, "code") : null, text);
     }
 
-    static async Task<SyncSocket> Open(Hub hub, string token)
+    internal static async Task<SyncSocket> Open(Hub hub, string token)
     {
         var web = new ClientWebSocket();
         web.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
@@ -217,7 +217,7 @@ static class SyncPairingTests
             else if (Util.Str(m, "type") is not ("computers" or "have")) return m;
     }
 
-    static object Hello(Hub hub, string device, object kind = null, string profileId = null, string type = "hello") =>
+    internal static object Hello(Hub hub, string device, object kind = null, string profileId = null, string type = "hello") =>
         new { type, protocol = "1.0", kind = kind ?? Profiles.Name(hub.Kind), profileId = profileId ?? hub.Sync.ProfileId, deviceId = device };
 
     // What the hub says to a first message; the session has ended after a refusal.

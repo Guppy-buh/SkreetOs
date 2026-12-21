@@ -11,11 +11,14 @@ namespace SkreetOs
     internal sealed class SyncTroubleException(string message, Exception why = null) : IOException(message, why);
 
     // Records on their way from one place in an owner's list of changes to the next. From = To and no records: nothing is new.
-    internal sealed record SyncBatch(SyncPosition From, SyncPosition To, IReadOnlyList<ISyncRecord> Records);
+    // Seen: the owner's newest change once these records had been read. They go out as they are now, so they can be newer than To. A copy
+    // keeps it: when the owner no longer has that change, its database came from a backup, even if it still has To. Null: the same as To.
+    internal sealed record SyncBatch(SyncPosition From, SyncPosition To, IReadOnlyList<ISyncRecord> Records, SyncPosition Seen = null);
 
     // All of an owner's records. At is the owner's position from before the first one was read: whatever changes while the parts are
     // read comes afterwards, as changes after At (docs/SYNC.md 7.3). Parts are read as they're asked for.
-    internal sealed record SyncSnapshot(SyncPosition At, IEnumerable<IReadOnlyList<ISyncRecord>> Parts);
+    // Seen: as in SyncBatch; asked once the last part has been read.
+    internal sealed record SyncSnapshot(SyncPosition At, IEnumerable<IReadOnlyList<ISyncRecord>> Parts, Func<SyncPosition> Seen = null);
 
     // One owner's records, for whoever sends them on: this computer's own (SyncOwner) or a copy that the hub passes on (SyncReplica).
     // Every call is safe on any thread, and none holds a database's lock for longer than one small read.
@@ -24,8 +27,8 @@ namespace SkreetOs
         Guid Owner { get; }
 
         // The next records after p: at most SyncWire.MaxRecords, and SyncWire.MaxBytes unless one record alone is larger. Null when a
-        // copy that ends at p can't go on from there and needs a snapshot; also for p = null.
-        SyncBatch After(SyncPosition p);
+        // copy that ends at p, with records as new as seen, can't go on from there and needs a snapshot; also for p = null.
+        SyncBatch After(SyncPosition p, SyncPosition seen = null);
 
         // Null when there is nothing whole to send yet.
         SyncSnapshot Snapshot();
@@ -35,6 +38,8 @@ namespace SkreetOs
     internal static class SyncWire
     {
         public const int MaxRecords = 200, MaxBytes = 256 * 1024;
+        // One record, as this program writes it. What arrives larger couldn't be passed on, so it isn't taken either.
+        public const int MaxRecord = SyncRules.MaxMessage - 64 * 1024;
 
         static readonly Dictionary<string, Type> ByName = SyncData.Types.ToDictionary(t => t.Value, t => typeof(SyncRecord<>).MakeGenericType(t.Key));
         static readonly Dictionary<string, Type> DataByName = SyncData.Types.ToDictionary(t => t.Value, t => t.Key);
@@ -50,7 +55,7 @@ namespace SkreetOs
             try
             {
                 var r = (ISyncRecord)e.Deserialize(form, JsonSerializerOptions.Web);
-                return r.Uid != Guid.Empty && r.Owner != Guid.Empty && r.ChangeId != Guid.Empty && r.Rev > 0 ? r : throw new JsonException("A record without its ids.");
+                return r.Uid != Guid.Empty && r.Owner != Guid.Empty && r.ChangeId != Guid.Empty && r.Rev > 0 && Size(r) <= MaxRecord ? r : throw new JsonException("A record without its ids, or too large.");
             }
             catch (Exception ex) when (ex is ArgumentException or FormatException or NotSupportedException or InvalidOperationException) { throw new JsonException("Not a whole record.", ex); }
         }

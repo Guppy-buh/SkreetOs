@@ -342,6 +342,10 @@ in place. This one rule covers a first
 sync, a long absence, a pruned change list, and a `skreetos.db` restored from a backup. In the last case `rev` alone would
 look valid while the history behind it differs.
 
+Records go out as they are when they're read, so they can be newer than the position they're sent with. The sender therefore also says
+which change was its newest by then (`seen`), the receiver keeps that too, and going on needs both to be in the owner's list. Otherwise a
+backup from between the two would look like the same history, and the copy would keep what the owner no longer has.
+
 **Relaying.** The hub saves the change lines it receives next to the replica, and passes one PC's records to another by the
 same rule. After a snapshot from the owner, the old lines are gone, so the next PC gets a snapshot too.
 
@@ -792,8 +796,8 @@ update. After `ready`:
 | Message | Meaning |
 |---|---|
 | `computers {owners[]}` | From the hub: whose records it passes on. The PC deletes copies of anyone else |
-| `have {owners[], keys}` | Where the sender's copies end. From the hub also the highest task number it has seen from this PC, for each prefix |
-| `changes`, `snapshot.begin`, `snapshot.records`, `snapshot.end`, `ack` | As in [7.3](#73-records) |
+| `have {owners[], keys}` | Where the sender's copies end. From the hub also the highest number it knows in this PC's block, for each prefix: from its copies and its own tasks |
+| `changes`, `snapshot.begin`, `snapshot.records`, `snapshot.end`, `ack` | As in [7.3](#73-records). `changes`, `snapshot.end` and `have` also carry `seen` |
 | `synced {owner}` | The sender's own records are all there. Sent after changes, and once a minute |
 | `block {start, end, low}` | From the PC: its block of task numbers, and whether it's nearly used up. The hub answers with a block when the PC needs another |
 | `problem` | The hub couldn't save or read its copy, for example because its disk is full. The PC tries again later |
@@ -801,12 +805,17 @@ update. After `ready`:
 Where this document left something open, or step 3 does less than it says:
 
 - **Pruning** keeps only the newest line older than 30 days, not one for each receiver.
-- **`repo`** is read from git each time the PC connects, not when the remote changes.
+- **`repo`** is read from git in the background each time the PC connects, not when the remote changes.
+- **A project in a folder of the other profile** is sent without its folder and `repo`.
+- **A record over about 1 MB** isn't accepted, because it couldn't be passed on. This version never makes one that large.
 - **Long text** is cut to just under 20,000 characters, and short fields such as names to 1,000.
 - **A record type an older version doesn't know** is skipped, and isn't fetched again after that version is updated. A new type needs a
   fresh snapshot.
-- **Replacing a hub with three or more PCs** can give one PC a block that another had used under the old hub, if that other PC pairs
-  later. Both could then make the same key. Their uids still differ, so nothing is overwritten.
+- **Task numbers after *Replace hub*.** The first PC tells the new hub the highest number it knows of any computer, from its copies. If a PC
+  turns out to have had a block that someone else was given since, the other one moves to a new block. Two PCs that never had each
+  other's copies can still repeat a key made before the second one came. Their uids differ, so nothing is overwritten.
+- **A hub restored from a backup** has forgotten blocks it gave out. Each PC keeps its own when it connects again, and whoever was
+  given the same one meanwhile moves to a new block.
 - **A restored backup**: the hub tells the PC the highest numbers it has seen. Tasks made before the PC reconnects can still repeat one.
 - **The status bar** doesn't show the hub's state; the card in Settings does.
 - **Pausing a cloned PC** (8.3) still isn't built.

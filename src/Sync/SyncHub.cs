@@ -166,12 +166,25 @@ namespace SkreetOs
         // The hub's own changes are listed only while it has a PC to send them to.
         void Track(bool prepare)
         {
+            var me = prepare ? SyncOwner.Describe(version, store.Hub().Block) : null;
             lock (tracking)
             {
                 if (!store.Computers().Any(c => c.Confirmed)) store.StopTracking();
-                else if (prepare) own.Prepare(SyncOwner.Describe(version, store.Hub().Block));
+                else if (prepare) { own.Prepare(me); told = me.KeyBlock; }
             }
         }
+
+        // Blocks of task numbers may change hands here. A PC that has to go on in another one connects again and hears it; the others hear of it
+        // from this hub's own record.
+        T Blocks<T>(string device, Func<T> change)
+        {
+            var before = store.Computers();
+            var result = change();
+            foreach (var c in store.Computers().Where(c => c.DeviceId != device && before.Any(b => b.DeviceId == c.DeviceId && b.Block != c.Block))) End(c.DeviceId);
+            if (told != null && store.Hub().Block != told) Track(true);
+            return result;
+        }
+        SyncKeyBlock told;   // the hub's block, as in its record
 
         // ---------------- for the person at the hub ----------------
         // Works once, for 10 minutes; an earlier link stops working.
@@ -295,7 +308,7 @@ namespace SkreetOs
             Tidy();
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             var name = Util.OneLine(Util.Str(body, "name"), 40);
-            var block = store.AddComputer(pc.DeviceId, string.IsNullOrEmpty(name) ? "PC" : name, Hash(token), Util.Num(body, "highest"), now(), Numbers(body, "blocks"));
+            var block = Blocks(pc.DeviceId, () => store.AddComputer(pc.DeviceId, string.IsNullOrEmpty(name) ? "PC" : name, Hash(token), Util.Num(body, "highest"), now(), Numbers(body, "blocks")));
             End(pc.DeviceId);   // its earlier token is gone
             await c.Response.WriteAsJsonAsync(new
             {
@@ -341,13 +354,16 @@ namespace SkreetOs
                 CheckProfile(ready);
                 if (Util.Str(ready, "type") != "ready") throw SyncRules.Refusal(SyncCode.Malformed);
 
-                End(pc.DeviceId);   // a new session of the same PC replaces the old one
-                sessions[pc.DeviceId] = session;
+                // A new session of the same PC replaces the old one, which can't write any more from here on (Flow).
+                Session old;
+                lock (keeping) { sessions.TryGetValue(pc.DeviceId, out old); sessions[pc.DeviceId] = session; }
+                try { old?.End.Cancel(); } catch (ObjectDisposedException) { }
                 if (Caller(c) == null) throw SyncRules.Refusal(SyncCode.Unpaired);   // removed while it was saying hello
                 store.SawComputer(pc.DeviceId, now());
                 await ws.Send(new { type = "ready", profileId = ProfileId }, end.Token);
                 await Task.Run(() => Track(true));
-                var flow = Flow(pc.DeviceId, m => ws.Send(m, end.Token));
+                own.LookUpRepos(stopping.Token);
+                var flow = Flow(pc.DeviceId, session, m => ws.Send(m, end.Token));
                 await SyncFlow.Session(async stop =>
                 {
                     while (await ws.Receive(stop) is JsonElement message) await Take(ws, flow, pc.DeviceId, message, end.Token);
@@ -375,10 +391,11 @@ namespace SkreetOs
         // The hub couldn't save or read something. The PC says so and tries again.
         Task Trouble(SyncSocket ws, CancellationToken stop) => ws.Send(new { type = "problem", profileId = ProfileId }, stop);
 
-        SyncFlow Flow(string device, Func<object, Task> send) => new(ProfileId, copies, send)
+        SyncFlow Flow(string device, Session session, Func<object, Task> send) => new(ProfileId, copies, send)
         {
             Own = own, Now = now, Every = Every,
-            Keys = () => copies.HighestKeys(IdOf(device)),
+            Keys = () => store.HighestIn(store.Computers().FirstOrDefault(c => c.DeviceId == device)?.Block, copies.Owners().SelectMany(copies.HighestKeys)),
+            AfterOwn = () => { if (store.Hub().Block != told) Track(true); return Task.CompletedTask; },   // it went on in another block
             Relayed = () => store.Computers().Where(c => c.Confirmed && c.DeviceId != device).Select(c => copies.Source(IdOf(c.DeviceId))).ToList(),
             // Only its own records, and only while it's paired.
             Writing = (owners, write) =>
@@ -386,6 +403,7 @@ namespace SkreetOs
                 if (owners.Any(o => o != IdOf(device))) throw SyncRules.Refusal(SyncCode.NotOwner);
                 lock (keeping)
                 {
+                    if (!sessions.TryGetValue(device, out var current) || current != session) throw new OperationCanceledException();
                     if (!Paired(device)) throw SyncRules.Refusal(SyncCode.Unpaired);
                     write();
                 }
@@ -397,8 +415,8 @@ namespace SkreetOs
         {
             lock (keeping)
             {
-                if (store.Computers().FirstOrDefault(c => c.Confirmed && c.DeviceId == device)?.Block is not SyncKeyBlock given) return null;
-                if (Util.Num(m, "start") != given.Start || Util.Num(m, "end") != given.End) return given;
+                if (!Paired(device)) return null;
+                if (Blocks(device, () => store.CheckBlock(device, Util.Num(m, "start"), Util.Num(m, "end"))) is SyncKeyBlock given) return given;
                 return Util.Has(m, "low", out var low) && low.ValueKind == JsonValueKind.True ? store.AnotherBlock(device) : null;
             }
         }

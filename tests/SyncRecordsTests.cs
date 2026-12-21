@@ -21,10 +21,17 @@ static class SyncRecordsTests
 
     static string root;
 
-    public static async Task Run(string temp)
+    // half: 1 or 2, which can run at the same time in two processes. 0: both.
+    public static async Task Run(string temp, int half = 0)
     {
         root = Directory.CreateDirectory(Path.Combine(temp, "sync records")).FullName;
         SyncPairingTests.UseFolder(root);
+        if (half != 2) await First();
+        if (half != 1) await Second();
+    }
+
+    static async Task First()
+    {
         await BrokenLine();
         await ChangedWhileSending();
         await NothingPrivate();
@@ -32,11 +39,25 @@ static class SyncRecordsTests
         await PairedBefore();
         await TwoPcs();
         await RestoredBackup();
+    }
+
+    static async Task Second()
+    {
+        RestoredInTheMiddle();
+        SnapshotAndBatch();
+        await TooMuch();
+        await OneSession();
+        await DamagedWhileIdle();
+        SlowGit();
+        await OtherProfilesFolder();
         await Leaving();
         await ReplaceHub();
         await OlderHub();
         await HubTrouble();
         await MoreNumbers();
+        await HubHadNumbers();
+        await ThreePcsNewHub();
+        await RestoredHub();
         await StaysQuick();
     }
 
@@ -234,6 +255,11 @@ static class SyncRecordsTests
         s.Db.Exec("INSERT INTO schedules(task_id, fire_at, provider, model, effort, permission, created_at) VALUES(?, ?, 'claude', ?, ?, ?, ?)", task, now, marker, marker, marker, now);
         s.SaveChat(new ChatRow(SkreetStore.NewUid(), "claude") { Title = "Chat with " + key, SessionId = marker });
         s.AddOrchestratorMessage("you", "The key is " + key);
+        // SkreetOs's own pairing link, pasted into the wrong box. The code is on screen for 10 minutes.
+        string code = "QWER-TY78", link = SyncLink.Make("100.64.0.10", 8387, Profile.Personal, SkreetStore.NewUid(), new string('E', 64), code);
+        s.AddOrchestratorMessage("you", "Pair it with " + link + " please");
+        s.Rename(s.CreateTask(s.ProjectFor(Path.Combine(DirOf(s), "quiet")), "Link").Id, link);
+        s.SetPrompt(task, (string)s.Db.Scalar("SELECT prompt FROM tasks WHERE id=?", task) + "\nlink: (" + link + ")");
         s.AddNeedsYou(task, marker, "agent", "decision", "Is " + key + " right?");
         s.StartRun(1, marker, marker);
         s.Event(marker, data: marker);
@@ -243,6 +269,7 @@ static class SyncRecordsTests
         {
             Check(!text.Contains(marker), "nothing private in " + where);
             Check(!text.Contains(key) && !text.Contains(new string('F', 20)) && !text.Contains(password), "no key in " + where);
+            Check(!text.Contains(code) && !text.Contains(new string('E', 20)), "no pairing link in " + where);
         }
         Check(Of(hub.Copies, pc.Device).Values.Any(v => v.Contains("go on")), "the text around them is there");
         Check((string)s.Db.Scalar("SELECT title FROM tasks WHERE id=?", task) == "Use " + key, "the PC's own text isn't changed");
@@ -303,7 +330,7 @@ static class SyncRecordsTests
         pc.Store.StopTracking();
         var file = pc.Store.FilePath;
         foreach (var t in new[] { "projects", "tasks", "agents", "schedules", "needs_you", "orchestrator_messages" }) pc.Store.Db.Exec($"UPDATE {t} SET uid=NULL");
-        foreach (var sql in new[] { "ALTER TABLE projects DROP COLUMN repo", "ALTER TABLE sync_binding DROP COLUMN bound_profile_id", "ALTER TABLE sync_binding DROP COLUMN used_to",
+        foreach (var sql in new[] { "ALTER TABLE projects DROP COLUMN repo", "ALTER TABLE sync_binding DROP COLUMN bound_profile_id", "ALTER TABLE sync_binding DROP COLUMN used_to", "ALTER TABLE sync_binding DROP COLUMN known_to",
             "ALTER TABLE sync_binding DROP COLUMN synced_at", "DROP TABLE sync_self", "DROP TABLE sync_keys", "PRAGMA user_version=6" }) pc.Store.Db.Exec(sql);
         pc.Store.Dispose();
         SyncReplica.Delete(SyncReplica.FileFor(pc.Store), Profile.Personal, hub.Sync.ProfileId);
@@ -525,6 +552,301 @@ static class SyncRecordsTests
         Check(pc.Store.CreateTask(pc.Store.ProjectFor(folder), "In the next").Key == "MAN-10001" && hub.Store.Computers().Single().Block == pc.Store.Binding().Block, "both know it");
         await Task.Delay(200);
         Check(hub.Store.Computers().Single().Block.Start == 10001, "only one");
+        await Until(() => Shown(hub.Sync.Copies, pc.Device) == 10001, "its own record shows it without connecting again: " + Shown(hub.Sync.Copies, pc.Device));
+
+        // The hub goes on in another block by itself.
+        hub.Store.CreateTask(hub.Store.ProjectFor(folder), "Hub");
+        hub.Store.Db.Exec("UPDATE projects SET next_number=10000 WHERE prefix='MAN'");
+        Check(hub.Store.CreateTask(hub.Store.ProjectFor(folder), "Hub's next").Key == "MAN-15001", "the hub's next block");
+        using var there = SyncReplica.Open(SyncReplica.FileFor(pc.Store), Profile.Personal, hub.Sync.ProfileId);
+        await Until(() => Shown(there, hub.Device) == 15001, "and the hub's record shows its own: " + Shown(there, hub.Device));
+    }
+
+    static int? Shown(SyncReplica copy, string device) => copy.Records(G(device)).Select(r => r.Body).OfType<SyncComputer>().SingleOrDefault()?.KeyBlock?.Start;
+
+    // ---------------- found in review ----------------
+    // One step of a session: the next batch, or a whole snapshot. False when there was nothing.
+    static bool Step(SyncReplica copy, ISyncSource from)
+    {
+        var o = from.Owner;
+        if (from.After(copy.Position(o), copy.Seen(o)) is SyncBatch batch)
+        {
+            if (batch.To == batch.From) return false;
+            copy.Apply(o, batch, DateTime.UtcNow);
+            return true;
+        }
+        Whole(copy, from);
+        return true;
+    }
+
+    static void Whole(SyncReplica copy, ISyncSource from, Action during = null)
+    {
+        var s = from.Snapshot();
+        var id = SkreetStore.NewUid();
+        copy.BeginSnapshot(from.Owner, id, s.At);
+        during?.Invoke();
+        long n = 0;
+        foreach (var part in s.Parts) { copy.AddToSnapshot(from.Owner, id, part); n += part.Count; }
+        copy.EndSnapshot(from.Owner, id, n, DateTime.UtcNow, s.Seen());
+    }
+
+    // R3 at the worst moment: the copy ends at a change the backup has too, but its records are newer. Also at a PC that has them from the hub.
+    static void RestoredInTheMiddle()
+    {
+        foreach (var snapshot in new[] { false, true })
+            foreach (var relayed in new[] { false, true })
+            {
+                Side pc = NewSide(Profile.Personal), hub = NewSide(Profile.Personal, true), far = NewSide(Profile.Personal);
+                var me = G(pc.Device);
+                var own = new SyncOwner(pc.Store, me);
+                long project = pc.Store.ProjectFor(Path.Combine(root, "middle"));
+                var ids = Enumerable.Range(0, 230).Select(i => pc.Store.CreateTask(project, "Task " + i).Id).ToList();
+                void Pass(bool all) { while (relayed && Step(far.Copies, hub.Copies.Source(me)) && all) { } }
+                while (Step(hub.Copies, own)) { }
+                Pass(true);
+
+                var backup = pc.Store.FilePath + ".backup";
+                void Save() => DbBackup.Run(pc.Store.FilePath, backup, overwrite: false);
+                if (snapshot)
+                {
+                    // Changed and deleted after the snapshot's place, before they were read; the line breaks right after its end.
+                    Save();
+                    Whole(hub.Copies, own, () => { pc.Store.Rename(ids[3], "Newer"); pc.Store.Db.Exec("DELETE FROM tasks WHERE id=?", ids[4]); });
+                }
+                else
+                {
+                    // The first change comes again after 200 others, so the first batch ends before its newest one.
+                    pc.Store.Rename(ids[0], "In the backup");
+                    foreach (var id in ids.Skip(1).Take(200)) pc.Store.Rename(id, "Changed " + id);
+                    Save();
+                    pc.Store.Rename(ids[0], "Newer");
+                    Step(hub.Copies, own);
+                }
+                Pass(false);
+                var file = pc.Store.FilePath;
+                pc.Store.Dispose();
+                foreach (var end in new[] { "-wal", "-shm" }) File.Delete(file + end);
+                File.Copy(backup, file, true);
+                pc.Store = new SkreetStore(file);
+                own = new SyncOwner(pc.Store, me);
+                while (Step(hub.Copies, own)) { }
+                Pass(true);
+                string what = $"after a restore in the middle of {(snapshot ? "a snapshot" : "batches")}";
+                Check(Same(Of(pc.Store, pc.Device), Of(hub.Copies, pc.Device)), what + ": the hub");
+                Check(!relayed || Same(Of(pc.Store, pc.Device), Of(far.Copies, pc.Device)), what + ": the other PC");
+                Close(pc, hub, far);
+            }
+    }
+
+    // A batch in the middle of a snapshot of the same owner: what was saved and acknowledged isn't put back by the snapshot's end.
+    static void SnapshotAndBatch()
+    {
+        Side pc = NewSide(Profile.Personal), hub = NewSide(Profile.Personal, true);
+        var own = new SyncOwner(pc.Store, G(pc.Device));
+        long project = pc.Store.ProjectFor(Path.Combine(root, "mixed"));
+        pc.Store.CreateTask(project, "One");
+        while (Step(hub.Copies, own)) { }
+        bool refused = false;
+        try { Whole(hub.Copies, own, () => { pc.Store.CreateTask(project, "Two"); Step(hub.Copies, own); }); }
+        catch (SyncTroubleException) { refused = true; }
+        Check(refused && Same(Of(pc.Store, pc.Device), Of(hub.Copies, pc.Device)), "the older snapshot doesn't count any more");
+        Close(pc, hub);
+    }
+
+    // What a paired computer may not do to the memory of the other, or to what's passed on.
+    static async Task TooMuch()
+    {
+        Side pc = NewSide(Profile.Personal), hub = NewSide(Profile.Personal, true);
+        var own = new SyncOwner(pc.Store, G(pc.Device));
+        pc.Store.CreateTask(pc.Store.ProjectFor(Path.Combine(root, "much")), "One");
+        Whole(hub.Copies, own);
+        var at = hub.Copies.Position(G(pc.Device));
+        object Place(SyncPosition p) => new { rev = p.Rev, changeId = p.ChangeId };
+        SyncFlow Flow(Func<object, Task> send) => new(LineProfile, hub.Copies, send) { Own = new SyncOwner(hub.Store, G(hub.Device)), Writing = (_, write) => write() };
+        // Compact as it arrives, six times as large when written by this program: it could never be sent on.
+        var to = new SyncPosition(at.Rev + 1, SkreetStore.NewUid());
+        var text = JsonSerializer.Serialize(new { type = "changes", owner = pc.Device, from = Place(at), to = Place(to), records = new[] { new { type = "chat", uid = Guid.NewGuid(), owner = G(pc.Device), rev = to.Rev, changeId = G(to.ChangeId), deleted = false,
+            data = new { name = "LONGNAME", created = DateTime.UtcNow, lastActive = DateTime.UtcNow } } } }, JsonSerializerOptions.Web).Replace("LONGNAME", new string('é', 200_000));
+        var flow = Flow(_ => Task.CompletedTask);
+        string code = null;
+        try { flow.Take(JsonDocument.Parse(text).RootElement.Clone()); } catch (SyncRefusedException ex) { code = ex.Code; }
+        Check(code == SyncCode.Malformed && hub.Copies.Position(G(pc.Device)) == at, "a record that is too large to pass on isn't taken");
+
+        // The same batch over and over, and nobody listens to the answers.
+        var again = JsonSerializer.SerializeToElement(new { type = "changes", owner = pc.Device, from = Place(at), to = Place(at), records = Array.Empty<object>() }, JsonSerializerOptions.Web);
+        code = null;
+        int taken = 0;
+        try { for (; taken < SyncFlow.MostAnswers * 2; taken++) flow.Take(again); } catch (SyncRefusedException ex) { code = ex.Code; }
+        Check(code == SyncCode.Malformed && taken == SyncFlow.MostAnswers, $"answers don't pile up: {code} after {taken}");
+        Close(pc, hub);
+        await Task.CompletedTask;
+    }
+
+    // Many connections of one PC at once: one stays, and removing the PC ends that one too.
+    static async Task OneSession()
+    {
+        await using var hub = await Hub.Start(Profile.Personal);
+        using var pc = new Pc(Profile.Personal);
+        await pc.Join(hub);
+        await pc.Sync.Stop();
+        for (int round = 0; round < 4; round++)
+        {
+            var open = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(async () =>
+            {
+                var ws = await SyncPairingTests.Open(hub, pc.Vault.Token);
+                await ws.Send(SyncPairingTests.Hello(hub, pc.Device), default);
+                await ws.Receive(TimeSpan.FromSeconds(10), default);
+                await ws.Send(new { type = "ready", profileId = hub.Sync.ProfileId }, default);
+                return ws;
+            })));
+            var ended = open.Select(ws => Task.Run(async () => { try { while (await ws.Receive(default) != null) { } } catch (Exception ex) when (ex is WebSocketException or IOException or OperationCanceledException) { } })).ToList();
+            await Until(() => ended.Count(t => t.IsCompleted) == 7, "seven of eight end: " + ended.Count(t => t.IsCompleted));
+            await Task.Delay(50);
+            Check(ended.Count(t => t.IsCompleted) == 7 && hub.Sync.IsConnected(pc.Device), "one stays");
+            if (round < 3) { foreach (var ws in open) ws.Dispose(); continue; }
+            hub.Sync.Remove(pc.Device);
+            await Until(() => ended.All(t => t.IsCompleted), "removing the PC ends the last one");
+            foreach (var ws in open) ws.Dispose();
+        }
+    }
+
+    // The hub's file turns out damaged through one PC. The other one, connected and with nothing new, sends its records again as well.
+    static async Task DamagedWhileIdle()
+    {
+        await using var hub = await Hub.Start(Profile.Personal);
+        using var one = new Pc(Profile.Personal);
+        using var two = new Pc(Profile.Personal);
+        Work(one.Store, new Random(12), 30, "One"); Work(two.Store, new Random(13), 30, "Two");
+        await one.Join(hub); await two.Join(hub);
+        await Copied(one, hub, "one"); await Copied(two, hub, "two");
+        using (var other = new SqliteDb(SyncReplica.FileFor(hub.Store))) other.Exec("UPDATE records SET data='{' WHERE owner=?", one.Device);
+        bool noticed = false;
+        try { hub.Sync.Copies.Records(G(one.Device)); } catch (SyncTroubleException) { noticed = true; }
+        Check(noticed, "the damage is noticed");
+        async Task Back(Pc pc, string what) => await Until(() => Same(Of(pc.Store, pc.Device), Of(hub.Sync.Copies, pc.Device)), what + " is copied again: " + pc.Sync.Status);
+        await Back(one, "one"); await Back(two, "two");
+    }
+
+    // Getting ready to send doesn't wait for git, and looking up addresses can be stopped.
+    static void SlowGit()
+    {
+        var side = NewSide(Profile.Personal);
+        side.Store.ProjectFor(Path.Combine(root, "not there"));
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        bool stopped = false;
+        try { new SyncOwner(side.Store, G(side.Device)).RefreshRepos(stop.Token); } catch (OperationCanceledException) { stopped = true; }
+        Check(stopped, "looking up addresses can be stopped");
+        if (Git.Available)
+        {
+            var repo = Directory.CreateDirectory(Path.Combine(root, "with address")).FullName;
+            Check(Git.Run(repo, "init", "-q").Ok && Git.Run(repo, "remote", "add", "origin", "https://host.test/me/app").Ok, "a repository");
+            long id = side.Store.ProjectFor(repo);
+            var own = new SyncOwner(side.Store, G(side.Device));
+            own.Prepare(new SyncComputer("Test", "windows", "1", null, null));
+            Check(side.Store.Db.Scalar("SELECT repo FROM projects WHERE id=?", id) == null, "getting ready asks git nothing");
+            own.RefreshRepos();
+            Check((string)side.Store.Db.Scalar("SELECT repo FROM projects WHERE id=?", id) == "host.test/me/app", "that's a step of its own");
+        }
+        Close(side);
+    }
+
+    // A project that points into the other profile's folder: neither where it is nor its address is read or sent.
+    static async Task OtherProfilesFolder()
+    {
+        var side = NewSide(Profile.Personal);
+        var foreign = Path.Combine(Platform.DataDirOf(Profiles.Other(Profiles.Current)), "FOREIGNFOLDER");   // only named: nothing is made there
+        long id = side.Store.ProjectFor(Path.Combine(root, "own"));
+        side.Store.Db.Exec("UPDATE projects SET folder=?, repo='host.test/foreign/repo' WHERE id=?", foreign, id);
+        var own = new SyncOwner(side.Store, G(side.Device));
+        string Sent() => string.Join("\n", own.Snapshot().Parts.SelectMany(p => p).Select(SyncWire.Data));
+        Check(!Sent().Contains("FOREIGNFOLDER") && !Sent().Contains("foreign/repo"), "not sent, also when it was looked up earlier");
+        own.RefreshRepos();
+        Check(side.Store.Db.Scalar("SELECT repo FROM projects WHERE id=?", id) == null, "and the address is forgotten");
+        Close(side);
+        await Task.CompletedTask;
+    }
+
+    // The hub had tasks before the first PC came. That PC has the first block, where those numbers are.
+    static async Task HubHadNumbers()
+    {
+        await using var hub = await Hub.Start(Profile.Personal);
+        using var pc = new Pc(Profile.Personal);
+        var folder = Path.Combine(root, "earlier");
+        var keys = Enumerable.Range(0, 3).Select(_ => hub.Store.CreateTask(hub.Store.ProjectFor(folder), "Hub").Key).ToList();
+        await pc.Join(hub);
+        keys.Add(pc.Store.CreateTask(pc.Store.ProjectFor(folder), "PC").Key);
+        keys.Add(hub.Store.CreateTask(hub.Store.ProjectFor(folder), "Hub").Key);
+        Check(keys[3] == "EAR-004" && keys.Distinct().Count() == 5, "the PC goes on above the hub's: " + string.Join(" ", keys));
+    }
+
+    // R11 with three PCs, each making tasks as soon as it has the new hub, in every order.
+    static async Task ThreePcsNewHub()
+    {
+        foreach (var order in new[] { new[] { 0, 1, 2 }, new[] { 0, 2, 1 }, new[] { 1, 0, 2 }, new[] { 1, 2, 0 }, new[] { 2, 0, 1 }, new[] { 2, 1, 0 } })
+        {
+            await using var old = await Hub.Start(Profile.Personal);
+            await using var next = await Hub.Start(Profile.Personal);
+            var pcs = Enumerable.Range(0, 3).Select(_ => new Pc(Profile.Personal)).ToArray();
+            try
+            {
+                var folder = Path.Combine(root, "three");
+                var keys = new List<string>();
+                void Make(params SkreetStore[] stores) { foreach (var s in stores) for (int i = 0; i < 2; i++) keys.Add(s.CreateTask(s.ProjectFor(folder), "x").Key); }
+                foreach (var pc in pcs) await pc.Join(old);
+                Make(pcs.Select(p => p.Store).Append(old.Store).ToArray());
+                foreach (var pc in pcs)
+                    using (var copy = SyncReplica.Open(SyncReplica.FileFor(pc.Store), Profile.Personal, old.Sync.ProfileId))
+                        await Until(() => pcs.Where(p => p != pc).All(p => Same(Of(p.Store, p.Device), Of(copy, p.Device))), "each knows the others");
+                foreach (int i in order)
+                {
+                    await pcs[i].Sync.Pair(next.Link(), replace: true);
+                    await pcs[i].Sync.Confirm();
+                    await Copied(pcs[i], next, "with the new hub");
+                    Make(pcs[i].Store, next.Store);
+                }
+                Make(pcs.Select(p => p.Store).Append(next.Store).ToArray());
+                Check(keys.Distinct().Count() == keys.Count, "no key twice with three PCs: " + string.Join(" ", keys));
+            }
+            finally { foreach (var pc in pcs) pc.Dispose(); }
+        }
+    }
+
+    // The hub's own database put back from a backup: it has forgotten a block it gave out. That one stays its PC's.
+    static async Task RestoredHub()
+    {
+        await using var hub = await Hub.Start(Profile.Personal);
+        using var one = new Pc(Profile.Personal);
+        using var two = new Pc(Profile.Personal);
+        using var three = new Pc(Profile.Personal);
+        var folder = Path.Combine(root, "forgot");
+        var keys = new List<string>();
+        void Make(params Pc[] pcs) { foreach (var pc in pcs) for (int i = 0; i < 2; i++) keys.Add(pc.Store.CreateTask(pc.Store.ProjectFor(folder), "x").Key); }
+        await one.Join(hub); await two.Join(hub);
+        Make(one, two);
+        await Copied(one, hub, "one"); await Copied(two, hub, "two");
+        await one.Sync.Stop(); await two.Sync.Stop();
+        var was = hub.Store.Hub();
+        // As the backup has it: before "one" got a new block.
+        var given = hub.Store.AnotherBlock(one.Device);
+        one.Store.SaveBlock(given);
+        Make(one);
+        hub.Store.Db.Exec("UPDATE sync_hub SET next_block=?", was.NextBlock);
+        hub.Store.Db.Exec("UPDATE sync_computers SET block_start=1, block_end=4999 WHERE device_id=?", one.Device);
+        // "two" gets that same block before "one" is back.
+        var twice = hub.Store.AnotherBlock(two.Device);
+        Check(twice == given, "the restored hub gives it out again");
+        two.Sync.Start();
+        await Copied(two, hub, "two is back");
+        Make(two);   // may repeat one: nobody could know yet
+        keys = keys.Distinct().ToList();
+        one.Sync.Start();
+        await Copied(one, hub, "one is back");
+        await Until(() => two.Store.Binding().Block != given, "two goes on in another block");
+        Check(one.Store.Binding().Block == given && hub.Store.Computers().Single(c => c.DeviceId == one.Device).Block == given, "one keeps its own");
+        await three.Join(hub);
+        Make(one, two, three);
+        Check(keys.Distinct().Count() == keys.Count && new[] { one, two, three }.Select(p => p.Store.Binding().Block.Start).Append(hub.Store.Hub().Block.Start).Distinct().Count() == 4, "no key twice from then on: " + string.Join(" ", keys));
     }
 
     // W3: while a lot is copied, or the hub talks nonsense or not at all, what the window does with the database stays quick.

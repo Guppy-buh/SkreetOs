@@ -10,8 +10,8 @@ namespace SkreetOs
 
     // Bound: a pairing with that profile was confirmed once. Unpairing keeps this, so the PC can only be paired with it again.
     // BoundTo: that profile's id, also while the hub that replaces it isn't confirmed yet. UsedTo: the last number of the highest block this
-    // PC ever had. Synced: when the hub last had everything.
-    internal sealed record SyncBindingRow(SyncBinding Binding, bool Bound, SyncKeyBlock Block, string BoundTo = null, long UsedTo = 0, DateTime? Synced = null)
+    // PC ever had. KnownTo: the highest number that a copy here showed to be another computer's. Synced: when the hub last had everything.
+    internal sealed record SyncBindingRow(SyncBinding Binding, bool Bound, SyncKeyBlock Block, string BoundTo = null, long UsedTo = 0, DateTime? Synced = null, long KnownTo = 0)
     {
         public bool Paired => Binding.HubDeviceId != null;
     }
@@ -37,7 +37,7 @@ namespace SkreetOs
         internal SyncBindingRow Binding() => Db.Query("SELECT * FROM sync_binding").Select(r => new SyncBindingRow(
             new SyncBinding((string)r["profile_id"], (string)r["kind"], (string)r["hub_device_id"], (string)r["hub_key"], (string)r["address"], (long)r["confirmed"] != 0),
             (long)r["bound"] != 0, BlockOf(r), (long)r["bound"] == 0 ? null : r.GetValueOrDefault("bound_profile_id") as string ?? (string)r["profile_id"],
-            r.GetValueOrDefault("used_to") as long? ?? 0, Util.Date(r.GetValueOrDefault("synced_at") as string))).FirstOrDefault();
+            r.GetValueOrDefault("used_to") as long? ?? 0, Util.Date(r.GetValueOrDefault("synced_at") as string), r.GetValueOrDefault("known_to") as long? ?? 0)).FirstOrDefault();
 
         // Bound stays once it's set.
         internal void SaveBinding(SyncBinding b, SyncKeyBlock block) => Db.Exec(
@@ -95,6 +95,7 @@ namespace SkreetOs
             var block = Db.Query("SELECT block_start, block_end FROM sync_computers WHERE device_id=?", deviceId).Select(BlockOf).FirstOrDefault();
             if (block == null) block = NextBlock(above, used);
             else Db.Exec("UPDATE sync_hub SET next_block=MAX(next_block, ?)", above);   // a hub restored from a backup has forgotten blocks it gave out
+            MakeWay(deviceId, used);
             Db.Exec("DELETE FROM sync_computers WHERE device_id=?", deviceId);
             Db.Exec("INSERT INTO sync_computers(device_id, name, token_hash, block_start, block_end, paired_at) VALUES(?,?,?,?,?,?)", deviceId, name, tokenHash, (long)block.Start, (long)block.End, now);
             return block;
@@ -110,13 +111,41 @@ namespace SkreetOs
             if (first || used.Contains(hub.Block.Start / BlockSize))
             {
                 Db.Exec("UPDATE sync_hub SET next_block=MAX(next_block, 1, ?, ?)", above, Above(HighestTaskNumber()));
-                var own = TakeBlock();
-                Db.Exec("UPDATE sync_hub SET block_start=?, block_end=?", (long)own.Start, (long)own.End);
+                TakeHubsBlock();
                 if (first && above == 0) return BlockAt(0);
             }
             Db.Exec("UPDATE sync_hub SET next_block=MAX(next_block, ?)", above);
             return TakeBlock();
         }
+
+        // A computer had numbers in these blocks before this hub knew, so whoever was given one of them since goes on in a new one. Not for
+        // the first block: every computer's numbers from before pairing are in it.
+        void MakeWay(string deviceId, IReadOnlySet<long> used)
+        {
+            bool Taken(SyncKeyBlock b) => b != null && b.Start > BlockSize && used.Contains(b.Start / BlockSize);
+            if (Taken(Hub().Block)) TakeHubsBlock();
+            foreach (var other in Computers().Where(c => c.DeviceId != deviceId && Taken(c.Block))) GiveBlock(other.DeviceId);
+        }
+
+        void TakeHubsBlock()
+        {
+            var own = TakeBlock();
+            Db.Exec("UPDATE sync_hub SET block_start=?, block_end=?", (long)own.Start, (long)own.End);
+        }
+
+        // A PC says which block it's numbering in. Null: that's right. Otherwise the one it should have: the hub gave it a newer one, and it
+        // hasn't heard yet. Blocks only go up, so if the PC's is the newer one, this hub was restored from a backup and has forgotten it.
+        // Then it stays the PC's, also when someone else was given it since.
+        internal SyncKeyBlock CheckBlock(string deviceId, long start, long end) => Db.InTransaction(() =>
+        {
+            if (Computers().FirstOrDefault(c => c.Confirmed && c.DeviceId == deviceId)?.Block is not SyncKeyBlock given || start == given.Start && end == given.End) return null;
+            long index = start / BlockSize;
+            if (start < given.Start || index > HighestNumber / BlockSize || BlockAt(index) != new SyncKeyBlock((int)start, (int)Math.Min(end, int.MaxValue))) return given;
+            Db.Exec("UPDATE sync_hub SET next_block=MAX(next_block, ?)", index + 1);
+            Db.Exec("UPDATE sync_computers SET block_start=?, block_end=? WHERE device_id=?", start, end, deviceId);
+            MakeWay(deviceId, new HashSet<long> { index });
+            return null;
+        });
 
         // The next block nobody has had. Only inside a transaction.
         SyncKeyBlock TakeBlock()
@@ -127,12 +156,14 @@ namespace SkreetOs
         }
 
         // For a PC that has nearly used up its block.
-        internal SyncKeyBlock AnotherBlock(string deviceId) => Db.InTransaction(() =>
+        internal SyncKeyBlock AnotherBlock(string deviceId) => Db.InTransaction(() => GiveBlock(deviceId));
+
+        SyncKeyBlock GiveBlock(string deviceId)
         {
             var block = TakeBlock();
             if (Db.Exec("UPDATE sync_computers SET block_start=?, block_end=? WHERE device_id=?", (long)block.Start, (long)block.End, deviceId) == 0) throw new InvalidOperationException("That PC isn't paired with this hub.");
             return block;
-        });
+        }
 
         internal void ConfirmComputer(string deviceId) => Db.Exec("UPDATE sync_computers SET confirmed=1 WHERE device_id=?", deviceId);
         internal void SawComputer(string deviceId, DateTime now) => Db.Exec("UPDATE sync_computers SET last_seen_at=? WHERE device_id=?", now, deviceId);

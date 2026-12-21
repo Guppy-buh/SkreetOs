@@ -20,6 +20,7 @@ public static partial class SecretFilter
 
     static readonly Regex[] MoreFormats =
     {
+        Strict(@"skreetos-pair:[^\s""'`<>]+"),   // SkreetOs's own pairing link, which holds a one-time code
         Strict(@"(?<![A-Za-z0-9])SG\.[\w\-]{16,}\.[\w\-]{16,}", RegexOptions.None),            // SendGrid
         Strict(@"(?<![A-Za-z0-9])shp(?:at|ca|pa|ss)_[A-Fa-f0-9]{20,}", RegexOptions.None),   // Shopify
     };

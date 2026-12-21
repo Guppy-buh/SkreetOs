@@ -171,6 +171,7 @@ namespace SkreetOs
                 if (row is { Bound: true } && row.Binding.Kind != Profiles.Name(kind) || other && !replace) throw SyncRules.Refusal(SyncCode.ProfileReplaced, kind, kind);
                 if (row is { Paired: true } && !(other && row.Binding.Confirmed)) throw No(SyncCode.AlreadyPaired, "This PC is already paired with a hub. Unpair it first if you want to pair it again.");
 
+                if (row != null) Remember(kind);
                 JsonElement answer;
                 try
                 {
@@ -267,7 +268,16 @@ namespace SkreetOs
         void DeleteCopies(SyncBindingRow row)
         {
             var file = SyncReplica.FileFor(store);
-            if (SyncRules.Kind(row.Binding.Kind) is Profile kind && File.Exists(file)) SyncReplica.Delete(file, kind, row.Binding.ProfileId);
+            if (SyncRules.Kind(row.Binding.Kind) is not Profile kind || !File.Exists(file)) return;
+            Remember(kind);
+            SyncReplica.Delete(file, kind, row.Binding.ProfileId);
+        }
+
+        // The copies show which task numbers the other computers have. A new hub hears it from the first PC that comes, before it gives out any.
+        void Remember(Profile kind)
+        {
+            var file = SyncReplica.FileFor(store);
+            if (File.Exists(file)) store.NoteKnown(SyncReplica.HighestNumber(file, kind));
         }
 
         // For when SkreetOs was closed in the middle of unpairing.
@@ -319,9 +329,11 @@ namespace SkreetOs
             try { pausing?.Cancel(); } catch (ObjectDisposedException) { }
         }
 
+        SyncOwner own;
+
         SyncOwner Prepare(string id)
         {
-            var own = new SyncOwner(store, Guid.ParseExact(id, "N"));
+            own ??= new SyncOwner(store, Guid.ParseExact(id, "N"));
             own.Prepare(SyncOwner.Describe(Version, store.Binding()?.Block));
             return own;
         }
@@ -388,6 +400,7 @@ namespace SkreetOs
                 if (Util.Str(ready, "type") != "ready") throw SyncRules.Refusal(SyncCode.Malformed);
                 bool records = SyncRules.HasRecords(Util.Str(welcome, "protocol"));
                 Set(SyncState.Connected, records ? null : "The hub has an older version that doesn't take copies yet, so nothing is copied until it's updated.");
+                own.LookUpRepos(stop);
                 if (!records) connected();   // otherwise only once everything is there: trouble with the records mustn't be tried again every second
 
                 Guid me = Guid.ParseExact(id, "N");
@@ -416,7 +429,7 @@ namespace SkreetOs
                         if (Util.Str(message, "profileId") != hub.ProfileId) throw SyncRules.OtherProfileInside();
                         if (flow.Take(message)) continue;
                         if (Util.Str(message, "type") == "problem") throw new SyncTroubleException("The hub couldn't save or read its copy. Its disk may be full.");
-                        if (Util.Str(message, "type") == "block") TakeBlock(message);
+                        if (Util.Str(message, "type") == "block") { TakeBlock(message); Prepare(id); }   // the others see the new one in this PC's record
                     }
                 }
                 if (records) await SyncFlow.Session(Receive, async end => { await Numbers(true); await flow.Run(end); }, stop);

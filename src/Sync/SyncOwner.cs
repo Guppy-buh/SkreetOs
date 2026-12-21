@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace SkreetOs
 {
@@ -20,12 +22,11 @@ namespace SkreetOs
         public Guid Owner => owner;
 
         // ---------------- before anything is sent ----------------
-        // Turns tracking on and brings what no table keeps up to date by itself. On a background thread: git may take a while.
+        // Turns tracking on and brings the computer record up to date. On a background thread.
         public void Prepare(SyncComputer me)
         {
             if (!Safely(() => store.RecordsReady)) throw new SyncTroubleException("SkreetOs's database isn't ready to send records yet. SkreetOs tries to bring it up to date each time it starts.");
             Safely(() => { store.StartTracking(); return 0; });
-            RefreshRepos();
             Safely(() =>
             {
                 store.SaveSelf(SyncId.ToDatabase(owner), JsonSerializer.Serialize(me, JsonSerializerOptions.Web));
@@ -38,12 +39,30 @@ namespace SkreetOs
         public static SyncComputer Describe(string version, SyncKeyBlock block) => new(Environment.MachineName, OperatingSystem.IsWindows() ? "Windows" : "Linux", version, block,
             Providers.All.Where(p => p.Availability() == null).Select(p => new SyncInstalledAgent(p.Id, p.Name)).ToArray());
 
+        int looking;
+
+        // Asks git in the background, one round at a time: it may take a while, and nothing waits for it. What it finds is sent as a change.
+        public void LookUpRepos(CancellationToken stop)
+        {
+            if (Interlocked.Exchange(ref looking, 1) != 0) return;
+            _ = Task.Run(() =>
+            {
+                try { RefreshRepos(stop); }
+                catch (Exception) { }   // the next connection tries again
+                finally { Volatile.Write(ref looking, 0); }
+            });
+        }
+
         // Where each project's code comes from. The answer goes through SyncText.Repo before it's stored: a remote can hold a password.
-        void RefreshRepos()
+        // Nothing is read in a folder of the other profile.
+        internal void RefreshRepos(CancellationToken stop = default)
         {
             foreach (var p in Safely(() => store.Db.Query("SELECT id, folder, repo FROM projects")))
             {
-                if (p["folder"] is not string folder || !Directory.Exists(folder)) continue;
+                stop.ThrowIfCancellationRequested();
+                if (p["folder"] is not string folder) continue;
+                if (Profiles.Refusal(folder) != null) { Safely(() => { store.SetRepo((long)p["id"], null); return 0; }); continue; }
+                if (!Directory.Exists(folder)) continue;
                 var said = Git.Run(folder, GitLimit, "remote", "-v");
                 if (!said.Ok) continue;   // no answer: what was known stays
                 var remotes = Regex.Matches(said.Out ?? "", @"^([^\t\r\n]+)\t([^\r\n]*?) \(fetch\)", RegexOptions.Multiline).Select(m => (Name: m.Groups[1].Value, Url: m.Groups[2].Value)).ToList();
@@ -53,12 +72,12 @@ namespace SkreetOs
         }
 
         // ---------------- ISyncSource ----------------
-        public SyncBatch After(SyncPosition p)
+        public SyncBatch After(SyncPosition p, SyncPosition seen = null)
         {
             if (p == null) return null;
             // The lines first and then whether p is still there: lines go from the lowest up, so if it is, none after it was gone.
             var lines = Safely(() => store.ChangesAfter(p.Rev, SyncWire.MaxRecords));
-            if (!Safely(() => store.HasPosition(p))) return null;
+            if (!Safely(() => store.HasPosition(p) && (seen == null || store.HasPosition(seen)))) return null;
             var records = new List<ISyncRecord>();
             var to = p;
             int size = 0;
@@ -73,7 +92,7 @@ namespace SkreetOs
                 }
                 to = new SyncPosition(line.Rev, line.ChangeId);
             }
-            return new SyncBatch(p, to, records);
+            return new SyncBatch(p, to, records, Safely(store.Position));
         }
 
         // Null until Prepare has run.
@@ -81,7 +100,7 @@ namespace SkreetOs
         {
             if (!Safely(() => store.RecordsReady && store.Tracking && store.Self() != null)) return null;
             var at = Safely(store.SnapshotPosition);
-            return new SyncSnapshot(at, Parts(at));
+            return new SyncSnapshot(at, Parts(at), () => Safely(store.Position));
         }
 
         IEnumerable<IReadOnlyList<ISyncRecord>> Parts(SyncPosition at)
@@ -149,7 +168,8 @@ namespace SkreetOs
         static readonly Kind[] Kinds =
         {
             Of("SELECT x.id, x.uid, x.name, x.prefix, x.folder, x.repo FROM projects x",
-                r => new SyncProject(Short(r["name"]), Short(r["prefix"]), Short(r["folder"]), r["repo"] as string)),
+                r => Profiles.Refusal(r["folder"] as string) == null ? new SyncProject(Short(r["name"]), Short(r["prefix"]), Short(r["folder"]), r["repo"] as string)
+                    : new SyncProject(Short(r["name"]), Short(r["prefix"]), null, null)),   // a folder of the other profile: not even where it is
             Of("SELECT x.id, x.uid, p.uid AS project_uid, x.key, x.title, x.summary, x.prompt, x.status, x.priority, x.pinned, x.order_key, x.branch, x.base_branch, " +
                "x.worktree IS NOT NULL AS has_worktree, x.created_at, x.updated_at, x.closed_at FROM tasks x LEFT JOIN projects p ON p.id = x.project_id",
                 r => Id(r["project_uid"]) is not Guid project ? null : new SyncTask(project, Short(r["key"]), r["title"] as string,

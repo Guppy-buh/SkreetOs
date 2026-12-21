@@ -43,17 +43,17 @@ static class SyncStoreTests
     {
         var tables = SkreetStore.Synced.ToDictionary(t => t.Type, t => t.Columns);
         Check(tables.Keys.Append("computer").ToHashSet().SetEquals(SyncData.Types.Values), "the database and the records have the same types");   // a computer has no table
-        // Where a field has another name than its column. repo is asked from git, not stored.
+        // Where a field has another name than its column.
         var names = new Dictionary<string, string>
         {
-            ["project.repo"] = null, ["task.project_uid"] = "project_id", ["task.has_worktree"] = "worktree", ["task.created"] = "created_at", ["task.updated"] = "updated_at", ["task.closed"] = "closed_at",
+            ["task.project_uid"] = "project_id", ["task.has_worktree"] = "worktree", ["task.created"] = "created_at", ["task.updated"] = "updated_at", ["task.closed"] = "closed_at",
             ["agent.task_uid"] = "task_id", ["agent.permission_mode"] = "permission", ["agent.updated"] = "updated_at", ["schedule.task_uid"] = "task_id", ["schedule.next_time"] = "fire_at",
             ["need.task_uid"] = "task_id", ["orchestratorMessage.time"] = "at", ["chat.task_uid"] = "task_id", ["chat.project_uid"] = "project_id", ["chat.created"] = "created_at", ["chat.last_active"] = "active_at", ["chat.closed"] = "closed_at"
         };
         foreach (var (record, type) in SyncData.Types.Where(t => t.Value != "computer"))
         {
             var fields = record.GetProperties().Where(p => p.Name != "EqualityContract").Select(p => System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(p.Name))
-                .Select(f => names.TryGetValue(type + "." + f, out var column) ? column : f).Where(c => c != null);
+                .Select(f => names.GetValueOrDefault(type + "." + f, f));
             Check(fields.ToHashSet().SetEquals(tables[type]), $"a change to any field of a {type}, and to nothing else, is a change: {string.Join(",", fields.Order())} / {string.Join(",", tables[type].Order())}");
         }
 
@@ -93,7 +93,7 @@ static class SyncStoreTests
     // ---------------- the previous build ----------------
     // The statements it writes with, as they were at schema version 4 (commit a2f6cb8). Kept here as text on purpose: they must
     // not follow changes in Store.cs.
-    static class Previous
+    internal static class Previous
     {
         const int Version = 4;
 

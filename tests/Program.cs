@@ -123,6 +123,13 @@ if (args.Contains("--sync-records"))
     return;
 }
 
+if (Array.IndexOf(args, "--sync-phone") is int phone && phone >= 0)
+{
+    using var scratch = new ScratchFolder();
+    await SyncChatsTests.Show(scratch.Path, int.Parse(args[phone + 1]), new RemoteTests.FakeHost());
+    return;
+}
+
 if (args.Contains("--sync-pairing"))
 {
     using var scratch = new ScratchFolder();

@@ -27,7 +27,7 @@ function h(what, props, ...children) {
     else if (k in e) e[k] = v;
     else e.setAttribute(k, v);
   }
-  e.append(...children.flat().filter(c => c != null && c !== false && c !== ''));
+  e.append(...children.flat(Infinity).filter(c => c != null && c !== false && c !== ''));
   return e;
 }
 
@@ -661,7 +661,7 @@ function draw() {
 
   view = { ...next, name, key, draft: next.composer && (name === 'chat' ? 'chat' : key) };
   if (next.composer?.attach) view.attach = { to: next.composer.attach, key: view.draft, box: $('files') };
-  main.replaceChildren(...next.nodes.flat().filter(n => n));
+  main.replaceChildren(...next.nodes.flat(Infinity).filter(n => n));
   if (!same || next.attach) showFiles();   // a form is drawn anew, the composer stays; before the focus is put back
   main.querySelectorAll('details').forEach((d, i) => { if (open[i]) d.open = true; });
   if (focused >= 0) controls()[focused]?.focus({ preventScroll: true });

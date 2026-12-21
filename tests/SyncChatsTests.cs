@@ -540,6 +540,48 @@ static class SyncChatsTests
         Check(s.Computers.Count == 2 && s.Tasks.All(t => t.Owner == two.Device) && s.Chats.All(c => c.Owner == two.Device) && view.Messages(chat) == null, "a removed PC is gone at once");
     }
 
+    // A hub with two made-up PCs, to look at the phone's page in a browser until the process is ended:
+    //   dotnet run --project tests -- --sync-phone 8399
+    public static async Task Show(string temp, int port, IRemoteHost host)
+    {
+        SyncPairingTests.UseFolder(temp);
+        Window a = new(), b = new();
+        await using var hub = await Hub.Start(Profile.Personal);
+        hub.Now = DateTime.UtcNow;
+        using var desk = NewPc(Profile.Personal, a);
+        using var laptop = NewPc(Profile.Personal, b);
+        string Named(string name, string uid) { var pc = name == "desk" ? desk : laptop; pc.Store.SaveChat(new ChatRow(uid, "claude") { Name = name == "desk" ? "Fable 5.2" : "Sonnet 5.5" }); return uid; }
+        var shop = desk.Store.ProjectFor(Path.Combine(temp, "shop"));
+        var (till, _) = desk.Store.CreateTask(shop, "Fix rounding at the till when a customer pays part in cash");
+        desk.Store.SetPrompt(till, "The total is one cent off when part is paid in cash. Find out why, fix it and add a test.");
+        desk.Store.CreateTask(shop, "Print receipts in the customer's language");
+        desk.Store.AddNeedsYou(till, null, "Fable 5.2", "decision", "Round half up, or to even? The old receipts did half up.");
+        var chat = Named("desk", a.Add(desk.Store, "Fix rounding at the till", "The total is one cent off when part is paid in cash.", "I found it: **two** roundings, in `Till.Total` and again in `Receipt`.\n\n- the first rounds each line\n- the second rounds the sum"));
+        desk.Store.SaveChat(new ChatRow(chat, "claude") { TaskId = till, Name = "Fable 5.2" });
+        for (int i = 0; i < 90; i++) a.Write(chat, i % 2 == 0 ? "And line " + i + "?" : "Checked line " + i + ". It's right now.");
+        a.Do(() => a.Open[0].Chat.Messages.Add(Say("I ran the tests.", 1, "dotnet test", "git diff --stat")));
+        for (int i = 0; i < 3; i++) { var old = a.Add(desk.Store, "An earlier question " + i, "Hello"); a.Close(desk.Store, old); }
+        Named("laptop", b.Add(laptop.Store, "Plan the garden", "Where do the beans go?", "By the fence."));
+        await desk.Join(hub);
+        await laptop.Join(hub);
+        await desk.Sync.CopyChatText(true);
+        await Until(() => hub.Sync.Copies.Texts(G(desk.Device)).Count > 0, "copied");
+        await laptop.Sync.Stop();
+        hub.Store.Db.Exec("UPDATE sync_computers SET last_seen_at=? WHERE device_id=?", DateTime.UtcNow.AddHours(-3), laptop.Device);
+        a.Set(chat, c => c with { Tone = "NeedsYou", Working = true, Activity = "Asking permission: Bash · dotnet test", Queued = 1 });
+        a.Ask("ask", chat, ApprovalRisk.High);
+        var auth = new RemoteAuth();
+        var server = new RemoteServer(host, auth, Path.Combine(temp, "uploads"), "personal") { Others = new SyncView(hub.Sync) { Notice = () => "The phone's port isn't held by systemd yet. (An example.)" } };
+        await server.StartAsync(new[] { IPAddress.Loopback }, port, "local");
+        Console.WriteLine($"http://127.0.0.1:{port}/#pair={auth.NewCode()}");
+        for (int i = 1; ; i++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(15));
+            hub.Now = DateTime.UtcNow;
+            a.Write(chat, "Something new, number " + i);
+        }
+    }
+
     // The hub's phone port: the page's requests, with the token in a header.
     static async Task Phone(Func<IRemoteHost> host)
     {

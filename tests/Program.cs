@@ -105,6 +105,17 @@ if (args.Contains("--worktree-restore"))
     return;
 }
 
+if (args.Contains("--sync-store"))
+{
+    using var scratch = new ScratchFolder();
+    SyncTests.Run();
+    SyncStoreTests.Run(scratch.Path);
+    Console.WriteLine("Sync store checks passed.");
+    ChatPaneIdTests.Run(scratch.Path);
+    Console.WriteLine("Chat pane id checks passed.");
+    return;
+}
+
 if (args.Contains("--chat-scroll"))
 {
     ChatScrollTests.Run();
@@ -373,6 +384,8 @@ TerminalE2ETests.Run(temp.Path); Console.WriteLine("Terminal end-to-end checks p
 ApprovalTests.Run(); Console.WriteLine("Approval checks passed.");
 OrchestratorTests.Run(temp.Path); Console.WriteLine("Orchestrator checks passed.");
 DbBackupTests.Run(temp.Path); Console.WriteLine("Database backup checks passed.");
+SyncStoreTests.Run(temp.Path); Console.WriteLine("Sync store checks passed.");
+SyncTests.Run();
 await ProfileTests.Run(temp.Path, () => new RemoteTests.FakeHost()); Console.WriteLine("Profile checks passed.");
 SecretTests.Run(); Console.WriteLine("Secret warning checks passed.");
 ContextTests.Run(temp.Path); Console.WriteLine("Context engine checks passed.");
@@ -667,6 +680,8 @@ if (args.Contains("--live-hooks"))
 
 // Live: Phase 5 approvals and the orchestrator's schema against the real CLIs (tests\LiveApprovals.cs).
 if (args.Contains("--live-approvals")) await LiveApprovals.Run(temp.Path, args.Contains("--orchestrator-only"));
+
+ChatPaneIdTests.Run(temp.Path); Console.WriteLine("Chat pane id checks passed.");
 
 sealed class ScratchFolder : IDisposable
 {

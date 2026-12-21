@@ -39,7 +39,8 @@ On Linux the data folders are `~/.local/share/skreetos[-work]` and `~/.config/sk
 `~/.local/share/skreetos`; SkreetOs reads the record there once and moves it.
 
 Shared by both, because it's the install rather than anyone's data: the verified hook program and the downloaded voices
-(`%LOCALAPPDATA%\SkreetOs\hook`, `voices`), and `%LOCALAPPDATA%\SkreetOs\install-profile.json`, which records the profile.
+(`%LOCALAPPDATA%\SkreetOs\hook`, `voices`), and `%LOCALAPPDATA%\SkreetOs\install-profile.json`, which records the profile
+and this install's random `deviceId`. Sync will use it to tell a profile's computers apart ([SYNC.md](SYNC.md)); it isn't sent anywhere yet.
 
 For Work, SkreetOs sets `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME` on itself, so every agent, helper model and
 terminal it starts uses Work's account folders. Sign in to each CLI once, in a SkreetOs terminal on the Work install.
@@ -81,6 +82,20 @@ The agent CLIs' folders aren't copied either: they hold sign-ins and aren't chan
 
 To go back to the data exactly as it was, quit SkreetOs, put the backup's `data\` contents back in `%USERPROFILE%\.skreetos`
 and delete `%LOCALAPPDATA%\SkreetOs\install-profile.json`. A build from before profiles ignores the marks.
+
+## The backup before the database gets ready for sync
+
+The first start of a version with sync's groundwork changes the layout of `skreetos.db` (schema version 5). Before that, it saves a
+checked copy as `backups\skreetos-before-sync-<date>-<time>-<random>.db` in the profile's data folder. If the copy can't be made, the
+database stays as it was, tasks go on working, SkreetOs says so, and it tries again at the next start. The version before can
+still open the changed database.
+
+Nobody else can write to the database from the start of the backup until the change is complete, and the change happens
+completely or not at all. A database from a much older SkreetOs (before schema version 4) isn't opened without the backup, because
+this version can't work with it unchanged.
+
+To go back, quit SkreetOs, move `skreetos.db`, `skreetos.db-wal` and `skreetos.db-shm` (if they're there) to another folder, and copy the
+backup into their place as `skreetos.db`. Tasks made after the backup aren't in it.
 
 ## Changing a computer's profile
 

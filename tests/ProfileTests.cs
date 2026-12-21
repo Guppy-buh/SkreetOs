@@ -43,6 +43,7 @@ static class ProfileTests
             var personalDb = Migration(home);
             Restart();
             CorruptMarks();
+            DeviceIds();
 
             var linked = Directory.CreateDirectory(Path.Combine(temp, "profiles", "linked pc")).FullName;
             Platform.UseHome(linked);
@@ -187,6 +188,49 @@ static class ProfileTests
         Check(Refused(() => Profiles.Begin(Profile.Work), "--profile work on a Personal install").Contains("set to Personal"), "an install can't change profile");
     }
 
+    // ---------------- which computer this is (docs/SYNC.md 3) ----------------
+    static void DeviceIds()
+    {
+        var record = Profiles.RecordFile;
+        void Start() { Profiles.Reset(); Profiles.Begin(); }
+        Start();
+        var id = Profiles.DeviceId;
+        Check(Guid.TryParseExact(id, "N", out _), "a set-up install has a device id, known before anything else starts: " + id);
+        Profiles.Finish();
+        Start();
+        Check(Profiles.DeviceId == id, "it stays the same");
+
+        // Set up by a build from before device ids. The previous build only reads "profile", so it can read the new record too.
+        File.WriteAllText(record, """{"profile":"personal","since":"2026-12-19T10:00:00Z"}""");
+        Start();
+        Check(Profiles.DeviceId == null && Profiles.Ready, "none yet, and SkreetOs works");
+        Profiles.Finish();
+        var added = Profiles.DeviceId;
+        Start();
+        Check(added != null && added != id && Profiles.DeviceId == added && Profiles.Current == Profile.Personal, "the first start adds one");
+
+        // One that can't be read isn't replaced: this computer would silently become another one.
+        foreach (var bad in new[] { "\"\"", "\"mine\"", "7", "null", "\"" + new string('0', 32) + "\"" })
+        {
+            var text = $"{{\"profile\":\"personal\",\"deviceId\":{bad}}}";
+            File.WriteAllText(record, text);
+            Start();
+            Profiles.Finish();
+            Check(Profiles.DeviceId == null && Profiles.Ready && File.ReadAllText(record) == text, "an unclear device id is no device id: " + bad);
+        }
+
+        // A record that can't be written doesn't stop SkreetOs.
+        File.WriteAllText(record, """{"profile":"personal"}""");
+        Directory.CreateDirectory(record + ".tmp");
+        Start();
+        Profiles.Finish();
+        Check(Profiles.DeviceId == null && Profiles.Ready, "without a place to keep it there is none");
+        Directory.Delete(record + ".tmp");
+        Start();
+        Profiles.Finish();
+        Check(Profiles.DeviceId != null, "and the next start makes it");
+    }
+
     static void CorruptMarks()
     {
         var record = Profiles.RecordFile;
@@ -268,6 +312,27 @@ static class ProfileTests
         using (var store = new SkreetStore(SkreetStore.DefaultPath))
             store.CreateTask(store.ProjectFor(work), "Quarterly report");
         Check(WinSqlite.Query(SkreetStore.DefaultPath, "PRAGMA application_id")[0].Values.Single() == "1399543601", "Work's database says Work");
+
+        // Before the sync migration: Work's backup is Work's, and a Personal database is neither copied nor changed.
+        string Version4(string name, long mark)
+        {
+            var file = Path.Combine(Directory.CreateDirectory(Path.Combine(data, name)).FullName, "skreetos.db");
+            using var db = new SqliteDb(file);
+            foreach (var stmt in SkreetStore.Migrations.Take(4).SelectMany(m => m.Split(';'))) if (stmt.Trim() != "") db.Exec(stmt);
+            db.Exec("PRAGMA user_version=4");
+            db.Exec("PRAGMA application_id=" + mark);
+            return file;
+        }
+        var old = Version4("version 4", 1399543601);
+        using (var store = new SkreetStore(old)) Check(store.SyncReady, "Work's database migrates");
+        var copy = Directory.GetFiles(Path.Combine(Path.GetDirectoryName(old), "backups"), "*.db").Single();
+        Check(WinSqlite.Query(copy, "PRAGMA application_id")[0].Values.Single() == "1399543601", "its backup says Work");
+        foreach (var end in new[] { "", "-wal", "-shm" }) File.Delete(old + end);
+        File.Copy(copy, old);
+        using (var store = new SkreetStore(old)) Check(store.SyncReady, "and can be put back in Work");
+        old = Version4("version 4 personal", 1399541809);
+        Refused(() => new SkreetStore(old).Dispose(), "migrating Personal's database in Work");
+        Check(!Directory.Exists(Path.Combine(Path.GetDirectoryName(old), "backups")) && WinSqlite.Query(old, "PRAGMA user_version")[0].Values.Single() == "4", "it isn't copied or changed");
         var settings = AppConfig.Load();
         Check(settings.ProfileId == "work", "Work's settings are Work's");
         settings.Save();

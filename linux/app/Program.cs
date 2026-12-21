@@ -157,6 +157,7 @@ namespace SkreetOs
                 Console.Error.WriteLine($"SkreetOs couldn't open its database {SkreetStore.DefaultPath}: {WhyNoStore()}");
                 return 1;
             }
+            if (SkreetStore.Shared.HeldBack is string held) Console.Error.WriteLine(held);
             StatusPipe.Start();
 
             using var stop = new CancellationTokenSource();

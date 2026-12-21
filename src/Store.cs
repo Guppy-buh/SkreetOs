@@ -165,7 +165,7 @@ namespace SkreetOs
 
     // SkreetOs's own database (%USERPROFILE%\.skreetos\skreetos.db): projects, tasks, agents, runs and an event log.
     // config.json keeps settings; this keeps history that grows. Schema changes are numbered migrations (PRAGMA user_version).
-    // No agent prompt text is stored here (the orchestrator chat in Store.Attention.cs is the one conversation kept).
+    // Chat text isn't stored here, only each chat's title (Store.Chats.cs). The orchestrator chat in Store.Attention.cs is the one conversation kept.
     public sealed partial class SkreetStore : IDisposable
     {
         public static string DefaultPath => Path.Combine(AppConfig.Dir, "skreetos.db");
@@ -274,11 +274,56 @@ namespace SkreetOs
               created TEXT NOT NULL,
               resolved TEXT);
             CREATE INDEX needs_you_open ON needs_you(resolved, task_id)
+            """,
+            // 5: groundwork for sync (docs/SYNC.md; Store.Sync.cs, Store.Chats.cs): lasting ids, chats, and the list of changes.
+            // A row's uid stays empty until pairing gives it one. Only adds things, so the previous build can still open the
+            // database. chats.sent_load and sent_next: how much of its text the hub last confirmed (7.4).
+            """
+            ALTER TABLE projects ADD COLUMN uid TEXT;
+            ALTER TABLE tasks ADD COLUMN uid TEXT;
+            ALTER TABLE agents ADD COLUMN uid TEXT;
+            ALTER TABLE agents ADD COLUMN chat_uid TEXT;
+            ALTER TABLE schedules ADD COLUMN uid TEXT;
+            ALTER TABLE needs_you ADD COLUMN uid TEXT;
+            ALTER TABLE orchestrator_messages ADD COLUMN uid TEXT;
+            CREATE UNIQUE INDEX projects_uid ON projects(uid);
+            CREATE UNIQUE INDEX tasks_uid ON tasks(uid);
+            CREATE UNIQUE INDEX agents_uid ON agents(uid);
+            CREATE UNIQUE INDEX schedules_uid ON schedules(uid);
+            CREATE UNIQUE INDEX needs_you_uid ON needs_you(uid);
+            CREATE UNIQUE INDEX orchestrator_messages_uid ON orchestrator_messages(uid);
+            CREATE TABLE chats(
+              id INTEGER PRIMARY KEY,
+              uid TEXT NOT NULL UNIQUE,
+              name TEXT,
+              provider TEXT NOT NULL,
+              model TEXT,
+              title TEXT,
+              session_id TEXT,
+              task_id INTEGER REFERENCES tasks(id),
+              project_id INTEGER REFERENCES projects(id),
+              created_at TEXT NOT NULL,
+              active_at TEXT NOT NULL,
+              closed_at TEXT,
+              sent_load TEXT,
+              sent_next INTEGER);
+            CREATE INDEX chats_session ON chats(provider, session_id);
+            CREATE TABLE sync_changes(
+              rev INTEGER PRIMARY KEY AUTOINCREMENT,
+              change_id TEXT NOT NULL,
+              type TEXT NOT NULL,
+              uid TEXT NOT NULL,
+              deleted INTEGER NOT NULL DEFAULT 0,
+              at TEXT NOT NULL);
+            CREATE INDEX sync_changes_record ON sync_changes(type, uid, rev)
             """
         };
 
+        readonly string file;
+
         public SkreetStore(string file)
         {
+            this.file = file;
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             Profiles.Required();
             Db = new SqliteDb(file);
@@ -286,7 +331,8 @@ namespace SkreetOs
             catch { Db.Dispose(); throw; }
             Db.Query("PRAGMA journal_mode=WAL");
             Db.Exec("PRAGMA foreign_keys=ON");
-            Migrate();
+            try { Migrate(); }
+            catch { Db.Dispose(); throw; }
         }
 
         // file: another database (--snapshot uses a throwaway one); null = ~/.skreetos/skreetos.db.
@@ -313,19 +359,68 @@ namespace SkreetOs
 
         void Migrate()
         {
-            for (int v = Version; v < Migrations.Length; v++)
+            int from = Version;
+            // Nothing to lose yet, nothing to do, or the checked backup was made on an earlier start.
+            if (from is 0 or >= SyncSchema) { MigrateTo(Migrations.Length); return; }
+
+            string backup = null;
+            bool locked = false;
+            try
             {
-                var target = v + 1;
-                // Linux tells ~/App and ~/app apart, so two projects may differ only in case.
-                var script = OperatingSystem.IsWindows() ? Migrations[v] : Migrations[v].Replace("UNIQUE COLLATE NOCASE", "UNIQUE");
+                // One write lock from before the backup until the last step is in: nobody can save something in between that the
+                // backup would miss, and a second SkreetOs waits here. All steps together or none.
                 Db.InTransaction(() =>
                 {
-                    foreach (var stmt in script.Split(';'))
-                        if (stmt.Trim() != "") Db.Exec(stmt);
-                    Db.Exec("PRAGMA user_version=" + target);
+                    locked = true;
+                    from = Version;
+                    if (from >= SyncSchema) return 0;   // another SkreetOs just did it
+                    try { backup = BackUpBeforeSync(); }
+                    catch (Exception ex) when (ex is not ProfileException) { throw new NoBackupException(ex); }
+                    for (int v = from; v < Migrations.Length; v++) Apply(v);
                     return 0;
                 });
             }
+            catch (Exception ex) when (from == SyncSchema - 1 && (ex is NoBackupException || !locked))
+            {
+                // Only sync needs the new version, so everything else goes on with this one.
+                HeldBack = (locked ? "SkreetOs couldn't make a checked backup of its database, " : "SkreetOs's database was busy, ")
+                    + "so it left the database as it was and tries again at the next start. " + ex.Message;
+            }
+            catch
+            {
+                // Rolled back: the database itself is what the backup would hold, and the next start makes another. If that
+                // can't be seen for certain, the backup stays.
+                if (backup != null && StillAt(from)) DeleteQuietly(backup);
+                throw;
+            }
+            if (HeldBack != null)
+                try { Event("migration.held", data: HeldBack); } catch (InvalidOperationException) { }   // still busy
+        }
+
+        sealed class NoBackupException(Exception why) : IOException("There is no checked backup: " + why.Message, why);
+
+        bool StillAt(int version)
+        {
+            try { return Version == version; } catch (InvalidOperationException) { return false; }
+        }
+
+        void MigrateTo(int last)
+        {
+            for (int v = Version; v < last; v++)
+            {
+                int step = v;
+                Db.InTransaction(() => { if (Version == step) Apply(step); return 0; });   // else another SkreetOs just did it
+            }
+        }
+
+        // Takes the database from version v to the next. Only inside a transaction.
+        void Apply(int v)
+        {
+            // Linux tells ~/App and ~/app apart, so two projects may differ only in case.
+            var script = OperatingSystem.IsWindows() ? Migrations[v] : Migrations[v].Replace("UNIQUE COLLATE NOCASE", "UNIQUE");
+            foreach (var stmt in script.Split(';'))   // so no trigger bodies here (StartTracking)
+                if (stmt.Trim() != "") Db.Exec(stmt);
+            Db.Exec("PRAGMA user_version=" + (v + 1));
         }
 
         public void Prune(TimeSpan keep)
@@ -377,21 +472,22 @@ namespace SkreetOs
             });
         }
 
-        // Creates a task with the project's next key (APP-001, APP-002 …), placed after the project's last task.
+        // Creates a task with its prefix's next key (APP-001, APP-002 …), placed after the project's last task. Keys are unique in
+        // the whole database and projects can share a prefix (app, apple), so numbers are counted per prefix, not per project.
         public (long Id, string Key) CreateTask(long project, string title, string priority = "medium", string summary = null)
         {
             if (Array.IndexOf(Domain.Priorities, priority) < 0) priority = "medium";
             return Db.InTransaction(() =>
             {
-                var row = Db.Query("SELECT prefix, next_number FROM projects WHERE id=?", project);
-                if (row.Count == 0) throw new ArgumentException("No such project.");
-                var number = (long)row[0]["next_number"];
-                var key = $"{row[0]["prefix"]}-{number:000}";
+                if (Db.Scalar("SELECT prefix FROM projects WHERE id=?", project) is not string prefix) throw new ArgumentException("No such project.");
+                var number = (long)Db.Scalar("SELECT MAX(next_number) FROM projects WHERE prefix=?", prefix);
+                string key;
+                while (Db.Scalar("SELECT 1 FROM tasks WHERE key=?", key = $"{prefix}-{number:000}") != null) number++;
                 var last = Db.Scalar("SELECT MAX(order_key) FROM tasks WHERE project_id=?", project) as string;
                 var now = DateTime.UtcNow;
                 var id = Db.Insert("INSERT INTO tasks(project_id, key, title, summary, status, priority, order_key, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
                                    project, key, Util.OneLine(title, 160), summary, TaskState.Backlog.ToString(), priority, OrderKey.Between(last, null), now, now);
-                Db.Exec("UPDATE projects SET next_number=? WHERE id=?", number + 1, project);
+                Db.Exec("UPDATE projects SET next_number=? WHERE prefix=?", number + 1, prefix);
                 return (id, key);
             });
         }

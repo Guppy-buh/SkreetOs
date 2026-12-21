@@ -320,7 +320,7 @@ namespace SkreetOs
         public PaneState GetState() => new PaneState
         {
             Tool = Tool, SessionId = Chat.SessionId ?? pendingSessionId, Folder = Folder, Permission = Permission, Model = Model,
-            AgentName = Chat.AgentName, Effort = effort, Name = CustomName,
+            ChatId = ChatUid, AgentName = Chat.AgentName, Effort = effort, Name = CustomName,
             ExtraDirs = chips.Where(c => c.IsFolder).Select(c => c.Path).ToList(),
             TaskId = TaskId, AgentId = TaskAgentId,
             Scale = Math.Abs(TextScale - 1) < 0.001 ? null : TextScale,
@@ -336,6 +336,7 @@ namespace SkreetOs
             if (!string.IsNullOrWhiteSpace(s.Effort)) effort = s.Effort;
             if (Directory.Exists(s.Folder ?? "")) folder = s.Folder;
             foreach (var d in s.ExtraDirs ?? new List<string>()) if (Directory.Exists(d)) AddChip(d, true);
+            if (s.ChatId != null || s.SessionId != null) SwitchChat(SkreetStore.ChatUidOf(s));   // neither: a new pane, or a chat it already shows
             pendingSessionId = s.SessionId;
             Chat.AgentName = s.AgentName;
             CustomName = CleanName(s.Name);
@@ -866,6 +867,7 @@ namespace SkreetOs
             forkNext = false; chatFolder = null; Failed = false;
             needsYou = false; finishedAt = null; StatusPhrase = null;
             TaskId = TaskAgentId = null;   // a fresh chat isn't the task's agent any more
+            SwitchChat(SkreetStore.NewUid());
             grantDirs.Clear();
             SetState("New", "New chat. Each message runs the " + ToolName + " CLI with your normal subscription login.");
             choicesSig = "";
@@ -892,6 +894,7 @@ namespace SkreetOs
             chatFolder = Folder;
             // A chat that is open somewhere else right now is continued as a copy, so the two never write over each other.
             forkNext = s.Active && !own;
+            if (!own) SwitchChat(forkNext ? SkreetStore.NewUid() : SkreetStore.ChatUidOf(new PaneState { Tool = s.Source, SessionId = s.Id }));
             Failed = false;
             needsYou = false; finishedAt = null; StatusPhrase = null;
             SetState("Loading", "Loading " + Util.OneLine(s.Title, 60) + "…");

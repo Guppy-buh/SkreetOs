@@ -75,7 +75,7 @@ namespace SkreetOs
                 foreach (var p in pcs)
                 {
                     var owner = SyncId.FromDatabase(p.Row.DeviceId);
-                    read[p.Row.DeviceId] = new Copy(hub.Copies.Summary(owner).Synced, hub.Copies.Records(owner), hub.Copies.TextVersions(owner));
+                    read[p.Row.DeviceId] = new Copy(hub.Copies.Summary(owner).Synced, hub.Copies.Records(owner, read.GetValueOrDefault(p.Row.DeviceId)?.Records), hub.Copies.TextVersions(owner));
                 }
                 readOf = changes;
                 readAt = Environment.TickCount64;

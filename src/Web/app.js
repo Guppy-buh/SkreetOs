@@ -297,6 +297,10 @@ async function loadCopiedDetail(uid) {
   if (copyDetail === want && view.name === 'ptask') redraw();
 }
 
+// Whether the messages on the page aren't the ones the hub has. After a failure only once in a while: every redraw asks.
+const copyRetry = 5000;
+const copyDue = c => copy.rev !== c.rev && !(Date.now() - copy.failed < copyRetry);
+
 // The newest messages again; earlier ones that were opened stay when they're of the same numbering and nothing is missing in between.
 async function loadCopy(c) {
   const want = copy;
@@ -307,8 +311,12 @@ async function loadCopy(c) {
     const before = want.load === load && r.first <= want.first + had.length ? had.slice(0, Math.max(0, r.first - want.first)) : [];
     if (!before.length) Object.assign(want, { first: r.first, earlier: r.earlier });
     Object.assign(want, { load, messages: [...before, ...r.messages], problem: null });
-  } catch (e) { want.problem = e.message; }
-  want.rev = c.rev;
+    want.rev = c.rev;
+  } catch (e) {
+    want.problem = e.message;
+    want.failed = Date.now();
+    setTimeout(() => copy === want && view.name === 'pchat' && redraw(), copyRetry);   // which asks again
+  }
   want.loading = false;
   if (copy === want && view.name === 'pchat') redraw();
 }
@@ -422,7 +430,7 @@ const views = {
     if (!a) return { title: 'Chat', tab: 'agents', back: 'agents', parts: ['otherChats'], nodes: [h('p.empty', null, loaded ? 'The hub has no copy of that chat any more.' : 'Loading…')] };
     if (copy?.uid !== uid) copy = { uid };
     if (!a.rev) copy = { uid };   // turned off meanwhile: what was read goes too
-    else if (copy.rev !== a.rev) loadCopy(a);
+    else if (copyDue(a)) loadCopy(a);
     const working = a.tone === 'Working' || a.tone === 'NeedsYou';
     return {
       title: a.name, tab: 'agents', back: 'agents', parts: ['otherChats', 'otherApprovals', 'computers'], follow: true,
@@ -434,6 +442,7 @@ const views = {
         a.rev && copy.earlier && h('div.row.middle', null, button('', 'Show earlier messages', loadEarlier)),
         a.rev && copy.first > 0 && !copy.earlier && h('p.none', null, 'Older messages are only on that computer.'),
         a.rev && (copy.messages?.map(message) ?? h('p.empty', null, copy.problem || 'Loading…')),
+        a.rev && copy.messages && copy.problem && h('p.note', null, 'The newest messages couldn’t be loaded: ' + copy.problem),
         state.otherApprovals.filter(p => p.chatUid === uid).map(copiedApproval),
         working && h('p.meta', null, h('span', null, a.activity), a.queued > 0 && h('span', null, a.queued + ' queued'))
       ]

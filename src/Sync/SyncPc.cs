@@ -29,7 +29,8 @@ namespace SkreetOs
     // UpToDate: the hub has everything. Synced: when it last did.
     internal sealed record SyncStatus(SyncState State, string Message = null, string Code = null, bool UpToDate = false, DateTime? Synced = null);
 
-    internal sealed record SyncOffer(Profile Kind, string Address, long Projects, long Tasks, long Chats);
+    // OldHubTold: false when this pairing replaces another and that hub couldn't be reached, so it still has its copies.
+    internal sealed record SyncOffer(Profile Kind, string Address, long Projects, long Tasks, long Chats, bool OldHubTold = true);
 
     // The PC's side of sync (docs/SYNC.md 7.2 to 9): pairs with one hub of its own profile, connects to it again after every start,
     // and checks the hub as strictly as the hub checks the PC. Until a hub has passed, nothing is saved here; without a pairing,
@@ -197,7 +198,7 @@ namespace SkreetOs
                 var hub = Util.Str(answer, "hubDeviceId");
                 long from = Util.Num(answer, "blockStart"), to = Util.Num(answer, "blockEnd");
                 var binding = new SyncBinding(link.ProfileId, Profiles.Name(kind), hub, link.HubKey, link.Address, false);
-                bool saving = false;
+                bool saving = false, told = true;
                 try
                 {
                     CheckHub(answer, kind, link.ProfileId, null);
@@ -207,7 +208,7 @@ namespace SkreetOs
                         await Stop();
                         var old = vault.Read();
                         Forget();
-                        await Leave(row.Binding, old, kind, id);
+                        told = await Leave(row.Binding, old, kind, id);
                     }
                     if (row != null) DeleteCopies(row);
                     saving = true;
@@ -223,7 +224,7 @@ namespace SkreetOs
                 }
                 Set(SyncState.Unconfirmed);
                 var (projects, tasks, chats) = store.SyncCounts();
-                return new SyncOffer(kind, link.Address, projects, tasks, chats);
+                return new SyncOffer(kind, link.Address, projects, tasks, chats, told);
             }
             catch (SyncRefusedException ex) { Log(ex.Code); throw; }
             finally { busy.Release(); }
@@ -443,18 +444,19 @@ namespace SkreetOs
                     await ws.Send(new { type = "block", profileId = hub.ProfileId, start = block.Start, end = block.End, low, blocks = store.BlocksInUse() }, stop);
                 }
                 var copied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);   // a first round of records
+                SyncChats.Session talk = null;
                 var flow = new SyncFlow(hub.ProfileId, copies, (m, order) => ws.Send(m, stop, order))
                 {
                     Own = records ? Prepare(id) : null, Every = Every, KeysSeen = store.NoteHighestKeys, AfterOwn = () => Numbers(false),
-                    UpToDate = all => { if (all) { connected(); copied.TrySetResult(); } Reached(all); },
+                    UpToDate = all => { if (all) { copied.TrySetResult(); if (talk == null) connected(); } Reached(all); },
                     Listed = list => { from = list.Where(o => o != me).ToHashSet(); Remember(kind); copies.KeepOnly(from); },
                     Writing = (owners, write) => { if (owners.Any(o => !from.Contains(o))) throw SyncRules.Refusal(SyncCode.NotOwner); write(); }
                 };
-                SyncChats.Session talk = null;
                 if (records && HubTakesChats && Local != null && store.ChatTextReady)
                 {
                     if (chats == null) (chats = new SyncChats(store, Local) { EveryLive = EveryLive, EveryText = Every / 2 }).Changed += () => Changed?.Invoke();
-                    talk = chats.Begin(hub.ProfileId, me, (m, order) => ws.Send(m, stop, order));
+                    talk = chats.Begin(hub.ProfileId, me, (m, order, still) => ws.Send(m, stop, order, still),
+                        () => { if (copied.Task.IsCompleted) connected(); });   // the same for trouble with chat messages
                 }
                 async Task Receive(CancellationToken end)
                 {

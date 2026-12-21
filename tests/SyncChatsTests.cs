@@ -30,6 +30,14 @@ static class SyncChatsTests
         await WhileAway();
         await OnlyTheNewest();
         await OldOnesGo();
+        await TwoPanes();
+        await UnreadableHistory();
+        await TroubleWaitsLonger();
+        await ReplacedWhileAway();
+        await NoWhileWaiting();
+        TextInTheFile();
+        OnlyWhatsNew();
+        ALotAtOnce();
         await NothingPrivate();
         await ApprovalFirst();
         await BothProfiles();
@@ -323,6 +331,203 @@ static class SyncChatsTests
         Check(On(hub, pc, chat) == null && !Bytes(hub.Store).Contains("ZEBRAMARK") && hub.Sync.Copies.Records(G(pc.Device)).Count > 0, "gone after 30, without the PC's help, and the records stay");
     }
 
+    // ---------------- found by the review ----------------
+    // The same chat in two panes: it isn't sent over and over, and the pane that's working counts.
+    static async Task TwoPanes()
+    {
+        var w = new Window();
+        await using var hub = await Hub.Start(Profile.Personal);
+        using var pc = NewPc(Profile.Personal, w);
+        var chat = w.Add(pc.Store, "Chat", "one", "two");
+        await pc.Join(hub);
+        await pc.Sync.CopyChatText(true);
+        await Until(() => Whole(hub, pc, w, chat), "copied");
+        var second = new ChatSession { Tool = "claude", SessionId = "session-" + chat };
+        foreach (var t in new[] { "one", "two", "three" }) second.Messages.Add(Say(t, second.Messages.Count));
+        w.Do(() => w.Open.Insert(0, new LocalChat(chat, second, "Idle", null, false, null, 0)));
+        string Version() => hub.Sync.Copies.TextVersions(G(pc.Device))[G(chat)];
+        await Task.Delay(200);
+        var before = Version();
+        await Task.Delay(400);
+        Check(Version() == before && On(hub, pc, chat).Length == 2, "two panes don't take turns");
+        w.Do(() => { w.Open[0] = w.Open[0] with { Working = true }; second.Messages.Add(Say("four", 3)); });
+        await Until(() => On(hub, pc, chat)[^1] == "four", "the one that's working");
+        w.Do(() => w.Open[0] = w.Open[0] with { Working = false });
+        await Task.Delay(200);
+        before = Version();
+        await Task.Delay(300);
+        Check(Version() == before && On(hub, pc, chat).Length == 4, "and it stays that one");
+    }
+
+    // A pane that can't read its chat says so in the chat. That doesn't replace what the hub has.
+    static async Task UnreadableHistory()
+    {
+        var w = new Window();
+        await using var hub = await Hub.Start(Profile.Personal);
+        using var pc = NewPc(Profile.Personal, w);
+        var chat = w.Add(pc.Store, "Chat", "one", "two");
+        await pc.Join(hub);
+        await pc.Sync.CopyChatText(true);
+        await Until(() => Whole(hub, pc, w, chat), "copied");
+        var note = new ChatMessage { Role = "assistant", Speaker = "SkreetOs", IsNote = true, Text = "Could not read this chat: PATHMARK", Ts = DateTime.UtcNow };
+        w.Set(chat, c => c with { Chat = new ChatSession { Tool = "claude", SessionId = c.Chat.SessionId, Messages = { note } } });
+        await Task.Delay(300);
+        Check(On(hub, pc, chat).Length == 2 && !Bytes(hub.Store).Contains("PATHMARK"), "the hub keeps the messages");
+    }
+
+    // Records that go well don't make trouble with the messages look like a new start.
+    static async Task TroubleWaitsLonger()
+    {
+        var w = new Window();
+        await using var hub = await Hub.Start(Profile.Personal);
+        using var pc = NewPc(Profile.Personal, w);
+        var chat = w.Add(pc.Store, "Chat", "one");
+        await pc.Join(hub);
+        await Until(() => pc.Sync.Status.UpToDate, "up to date");
+        using (var db = new SqliteDb(SyncReplica.FileFor(hub.Store))) db.Exec("CREATE TRIGGER full BEFORE INSERT ON messages BEGIN SELECT RAISE(FAIL, 'made up'); END");
+        lock (pc.Waits) pc.Waits.Clear();
+        await pc.Sync.CopyChatText(true);
+        bool Longer() { lock (pc.Waits) return pc.Waits.Contains(16); }
+        await Until(Longer, "it waits longer each time");
+        using (var db = new SqliteDb(SyncReplica.FileFor(hub.Store))) db.Exec("DROP TRIGGER full");
+        await Until(() => Whole(hub, pc, w, chat), "and goes on once the hub can save again");
+        await Task.Delay(100);
+        lock (pc.Waits) pc.Waits.Clear();
+        await hub.Restart(hub.Sync.Port);
+        await Until(() => { lock (pc.Waits) return pc.Waits.Count > 0; }, "the next break");
+        lock (pc.Waits) Check(pc.Waits[0] == 1, "starts from one second again: " + pc.Waits[0]);
+    }
+
+    static async Task ReplacedWhileAway()
+    {
+        var w = new Window();
+        var old = await Hub.Start(Profile.Personal);
+        await using var next = await Hub.Start(Profile.Personal);
+        using var pc = NewPc(Profile.Personal, w);
+        await pc.Join(old);
+        await old.DisposeAsync();
+        Check(!(await pc.Sync.Pair(next.Link(), replace: true)).OldHubTold, "Replace hub says that the old one couldn't be told");
+    }
+
+    // A no while a message waits for its turn: it doesn't go out any more.
+    static async Task NoWhileWaiting()
+    {
+        using var stream = new MemoryStream();
+        using var ws = new SyncSocket(System.Net.WebSockets.WebSocket.CreateFromStream(stream, new System.Net.WebSockets.WebSocketCreationOptions { IsServer = true }));
+        Check(!await ws.Send(new { type = "x" }, default, SyncOrder.Text, () => false) && stream.Length == 0, "nothing goes out after a no");
+        Check(await ws.Send(new { type = "x" }, default, SyncOrder.Text, () => true) && stream.Length > 0, "and the next one can");
+
+        var store = SyncPairingTests.PersonalStore();
+        var w = new Window();
+        w.Add(store, "Chat", "one");
+        store.SaveBinding(new SyncBinding(new string('b', 32), "Personal", new string('c', 32), new string('D', 64), "127.0.0.1:1", true), new SyncKeyBlock(1, 4999));
+        store.SetChatText(ChatTextAnswer.Yes);
+        SyncChats.Session session = null;
+        int sent = 0, off = 0;
+        session = new SyncChats(store, w) { EveryText = TimeSpan.FromMilliseconds(5) }.Begin("p", Guid.NewGuid(), (m, order, still) =>
+        {
+            var e = JsonSerializer.SerializeToElement(m, JsonSerializerOptions.Web);
+            if (Util.Str(e, "type") == "chat.text")
+            {
+                store.SetChatText(ChatTextAnswer.Deleting);   // while it waited
+                if (!still()) return Task.FromResult(false);
+                sent++;
+            }
+            else if (e.GetProperty("on").GetBoolean()) session.Take(JsonSerializer.SerializeToElement(new { type = "chat.have", chats = Array.Empty<object>() }));
+            else { off++; session.Take(JsonSerializer.SerializeToElement(new { type = "chat.copied" })); }
+            return Task.FromResult(true);
+        });
+        using var stop = new CancellationTokenSource();
+        var running = session.Text(Task.CompletedTask, stop.Token);
+        await Until(() => store.ChatText() == ChatTextAnswer.No, "the hub is told");
+        stop.Cancel();
+        try { await running; } catch (OperationCanceledException) { }
+        Check(sent == 0 && off == 1, "no message went out");
+        store.Dispose();
+    }
+
+    static SyncReplica NewCopies(out string folder)
+    {
+        folder = Directory.CreateTempSubdirectory("skreetos-text-").FullName;
+        return SyncReplica.Open(Path.Combine(folder, "sync", "replica.db"), Profile.Personal, new string('b', 32));
+    }
+    static bool InFiles(string folder, string mark) => Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Where(f => !f.EndsWith("-shm")).Any(f =>
+    {
+        using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var bytes = new byte[s.Length];
+        s.ReadExactly(bytes);
+        return Encoding.Latin1.GetString(bytes).Contains(mark);
+    });
+
+    // Half a copy that was dropped with the connection is gone from the file too once the person says no, or after a restart.
+    static void TextInTheFile()
+    {
+        Guid owner = Guid.NewGuid(), chat = Guid.NewGuid(), load = Guid.NewGuid();
+        var some = Enumerable.Range(0, 100).Select(i => new SyncMessage("user", null, "ZEBRAMARK " + new string('q', 900), null, Array.Empty<string>())).ToList();
+        var copies = NewCopies(out var folder);
+        try
+        {
+            copies.SaveText(owner, chat, load, 0, some, true, true, DateTime.UtcNow);
+            Check(InFiles(folder, "ZEBRAMARK"), "half of it is there");
+            copies.DropUnfinishedText(owner);
+            copies.RemoveText(owner);
+            Check(!InFiles(folder, "ZEBRAMARK"), "nothing is left in the file after a no");
+            copies.SaveText(owner, chat, load, 0, some, true, true, DateTime.UtcNow);
+            copies.Dispose();
+            copies = SyncReplica.Open(Path.Combine(folder, "sync", "replica.db"), Profile.Personal, new string('b', 32));
+            Check(!InFiles(folder, "ZEBRAMARK"), "nor after a restart");
+
+            copies.SaveText(owner, chat, load, 0, some, true, false, DateTime.UtcNow);
+            var version = copies.TextVersions(owner)[chat];
+            copies.RemoveText(owner);
+            Thread.Sleep(2);
+            copies.SaveText(owner, chat, load, 0, some, true, false, DateTime.UtcNow);
+            Check(copies.TextVersions(owner)[chat] != version, "a version doesn't come back");
+        }
+        finally { copies.Dispose(); Directory.Delete(folder, true); }
+    }
+
+    // New messages don't make the hub read and filter every record again.
+    static void OnlyWhatsNew()
+    {
+        var store = SyncPairingTests.PersonalStore();
+        var copies = NewCopies(out var folder);
+        try
+        {
+            var project = store.ProjectFor(Path.Combine(folder, "p"));
+            for (int i = 0; i < 300; i++) store.CreateTask(project, "Task " + i);
+            var own = new SyncOwner(store, Guid.NewGuid());
+            own.Prepare(SyncOwner.Describe("1", null));
+            void Copy()
+            {
+                var all = own.Snapshot();
+                var id = SkreetStore.NewUid();
+                var parts = all.Parts.ToList();
+                copies.BeginSnapshot(own.Owner, id, all.At);
+                foreach (var part in parts) copies.AddToSnapshot(own.Owner, id, part);
+                copies.EndSnapshot(own.Owner, id, parts.Sum(p => p.Count), DateTime.UtcNow, all.Seen?.Invoke());
+            }
+            Copy();
+            var first = copies.Records(own.Owner);
+            var again = copies.Records(own.Owner, first);
+            Check(first.Count >= 300 && again.Count == first.Count && again.Zip(first).All(x => ReferenceEquals(x.First, x.Second)), "what was read is used again");
+            store.CreateTask(project, "One more");
+            Copy();
+            var after = copies.Records(own.Owner, first);
+            Check(after.Any(r => r.Body is SyncTask { Title: "One more" }) && JsonSerializer.Serialize(after.Cast<object>()) == JsonSerializer.Serialize(copies.Records(own.Owner).Cast<object>()), "with what's new");
+        }
+        finally { copies.Dispose(); store.Dispose(); Directory.Delete(folder, true); }
+    }
+
+    static void ALotAtOnce()
+    {
+        var many = Enumerable.Range(0, 60).Select(i => new LocalApproval(new ApprovalRequest("a" + i, "t", "s", "Bash", new string('é', 2000), new string('é', 9000), "C:\\x", Array.Empty<string>(), ApprovalRisk.High, new string('é', 900), DateTime.UtcNow, DateTime.UtcNow.AddMinutes(5)), SkreetStore.NewUid(), true)).ToList();
+        var chats = Enumerable.Range(0, 250).Select(i => new LocalChat(SkreetStore.NewUid(), new ChatSession(), "Working", new string('é', 2000), true, Guid.NewGuid(), 1)).ToList();
+        int size = JsonSerializer.SerializeToUtf8Bytes(SyncLive.From(new LocalNow(chats, many, false, false)), JsonSerializerOptions.Web).Length;
+        Check(size < SyncRules.MaxMessage - 1024, "all of it fits in one message: " + size);
+        Check(SyncLive.From(new LocalNow(chats.Take(3).ToList(), many.Take(2).ToList(), false, false)).Approvals[0].Detail.Length > 7000, "and a normal amount isn't cut short");
+    }
+
     // ---------------- nothing private ----------------
     // S2, S3 and S6: everything a session says, as text.
     static async Task NothingPrivate()
@@ -340,7 +545,7 @@ static class SyncChatsTests
         SyncChats.Session session = null;
         int texts = 0;
         // A hub that answers at once and keeps nothing.
-        session = new SyncChats(store, w) { EveryLive = TimeSpan.FromMilliseconds(5), EveryText = TimeSpan.FromMilliseconds(5) }.Begin("p", Guid.NewGuid(), (m, order) =>
+        session = new SyncChats(store, w) { EveryLive = TimeSpan.FromMilliseconds(5), EveryText = TimeSpan.FromMilliseconds(5) }.Begin("p", Guid.NewGuid(), (m, order, still) =>
         {
             var text = JsonSerializer.Serialize(m, JsonSerializerOptions.Web);
             lock (heard) heard.Append(text).Append('\n');
@@ -353,7 +558,7 @@ static class SyncChatsTests
             };
             if (answer != null) session.Take(JsonSerializer.SerializeToElement(answer, JsonSerializerOptions.Web));
             if (Util.Str(e, "type") == "chat.text") Interlocked.Increment(ref texts);
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         });
         using var stop = new CancellationTokenSource();
         var running = new[] { session.Live(stop.Token), session.Text(Task.CompletedTask, stop.Token) };

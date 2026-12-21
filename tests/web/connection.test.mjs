@@ -94,3 +94,32 @@ test('a refused or broken stream ends, a closed one is silent', async () => {
   await new Promise(r => setTimeout(r, 20));
   assert.equal(ended, false);
 });
+
+// loadCopy of app.js: the messages of another computer's chat.
+test('messages that could not be loaded are asked for again, but not all the time', async () => {
+  const app = readFileSync(new URL('../../src/Web/app.js', import.meta.url), 'utf8');
+  const part = app.slice(app.indexOf('const copyRetry'), app.indexOf('async function loadEarlier'));
+  let now = 1000, fail = true, asked = 0;
+  const later = [];
+  const page = vm.createContext({
+    Date: { now: () => now }, setTimeout: f => later.push(f), encodeURIComponent, view: { name: 'pchat' }, redraws: 0, redraw() { page.redraws++; },
+    api: async () => { asked++; if (fail) throw new Error('Offline'); return { first: 0, earlier: false, messages: [{ text: 'a' }] }; }
+  });
+  vm.runInContext('let copy = { uid: "u" };\n' + part + '\nglobalThis.it = { loadCopy, copyDue, copy: () => copy };', page);
+  const c = { uid: 'u', rev: 'abc.1' };
+  assert.equal(page.it.copyDue(c), true);
+  await page.it.loadCopy(c);
+  assert.equal(page.it.copy().problem, 'Offline');
+  assert.equal(page.it.copyDue(c), false);
+  now += 6000;
+  later.shift()();
+  assert.equal(page.redraws, 2);
+  assert.equal(page.it.copyDue(c), true);
+  fail = false;
+  await page.it.loadCopy(c);
+  assert.equal(page.it.copyDue(c), false);
+  assert.equal(page.it.copy().problem, null);
+  assert.equal(page.it.copy().messages.length, 1);
+  assert.equal(asked, 2);
+  assert.equal(page.it.copyDue({ uid: 'u', rev: 'abc.2' }), true);
+});

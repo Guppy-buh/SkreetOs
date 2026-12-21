@@ -918,7 +918,7 @@ namespace SkreetOs
             UpdateChoices(sessions);
         }
 
-        static ChatMessage Note(string text) => new ChatMessage { Role = "assistant", Speaker = "SkreetOs", Text = text, Ts = DateTime.UtcNow };
+        static ChatMessage Note(string text) => new ChatMessage { Role = "assistant", Speaker = "SkreetOs", IsNote = true, Text = text, Ts = DateTime.UtcNow };
 
         readonly LinkedList<string> queued = new();
         public int QueuedCount => queued.Count;

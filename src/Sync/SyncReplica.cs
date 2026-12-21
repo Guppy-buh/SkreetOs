@@ -264,7 +264,7 @@ namespace SkreetOs
                 if (opened.Scalar("PRAGMA quick_check(1)") as string != "ok") throw new DamagedException("Damaged.");
                 if ((long)opened.Scalar("PRAGMA user_version") == 1)
                     opened.InTransaction(() => { foreach (var sql in TextTables.Split(';')) opened.Exec(sql); return opened.Exec("PRAGMA user_version=" + Schema); });
-                opened.Exec(DropUnfinished);
+                if (opened.Exec(DropUnfinished) > 0) opened.Exec("UPDATE stamp SET unclean=1");
                 // Snapshots that were broken off.
                 if (opened.Scalar("SELECT 1 FROM staging LIMIT 1") != null)
                     opened.InTransaction(() => { opened.Exec("DELETE FROM staged"); return opened.Exec("DELETE FROM staging"); });
@@ -372,9 +372,17 @@ namespace SkreetOs
                     (IReadOnlyDictionary<string, long>)counts);
         });
 
-        public IReadOnlyList<ISyncRecord> Records(Guid owner) => Do(CouldNotRead, () =>
-            db.Query("SELECT * FROM records WHERE owner=? ORDER BY type, uid", Id(owner))
-              .Select(r => RecordOf((string)r["type"], (string)r["uid"], owner, (long)r["rev"], (string)r["change_id"], (string)r["data"])).ToList());
+        // had: what this gave before. Only what's new since then is read and filtered again, which is nearly all of the work.
+        public IReadOnlyList<ISyncRecord> Records(Guid owner, IReadOnlyList<ISyncRecord> had = null) => Do(CouldNotRead, () =>
+        {
+            var id = Id(owner);
+            var before = (had ?? Array.Empty<ISyncRecord>()).ToDictionary(r => (r.Type, Id(r.Uid), r.Rev, Id(r.ChangeId)));
+            return db.Query("SELECT type, uid, rev, change_id FROM records WHERE owner=? ORDER BY type, uid", id).Select(r =>
+            {
+                var (type, uid, rev, change) = ((string)r["type"], (string)r["uid"], (long)r["rev"], (string)r["change_id"]);
+                return before.GetValueOrDefault((type, uid, rev, change)) ?? RecordOf(type, uid, owner, rev, change, DataOf(id, type, uid));
+            }).ToList();
+        });
 
         // data: null = deleted.
         static ISyncRecord RecordOf(string type, string uid, Guid owner, long rev, string changeId, string data)
@@ -541,7 +549,7 @@ namespace SkreetOs
         void CleanIfNeeded()
         {
             Interlocked.Increment(ref changes);
-            if ((long)db.Scalar("SELECT unclean FROM stamp") != 0) Clean();
+            if ((long)db.Scalar("SELECT unclean FROM stamp") == 1) Clean();
         }
 
         // ---------------- chat text ----------------
@@ -572,7 +580,8 @@ namespace SkreetOs
                     db.Exec("INSERT OR REPLACE INTO messages(owner, chat, load, n, data) VALUES(?,?,?,?,?)", o, c, l, first + i, JsonSerializer.Serialize(messages[i], JsonSerializerOptions.Web));
                 if (current || !more)
                 {
-                    db.Exec("INSERT INTO texts(owner, chat, load, next, active_at) VALUES(?,?,?,?,?) ON CONFLICT(owner, chat) DO UPDATE SET load=excluded.load, next=excluded.next, edits=edits+1, active_at=excluded.active_at", o, c, l, next, active);
+                    db.Exec("INSERT INTO texts(owner, chat, load, next, active_at, edits) VALUES(?,?,?,?,?,?) ON CONFLICT(owner, chat) DO UPDATE SET load=excluded.load, next=excluded.next, edits=edits+1, active_at=excluded.active_at",
+                        o, c, l, next, active, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());   // so a version never comes back after the text was deleted
                     db.Exec("DELETE FROM messages WHERE owner=? AND chat=? AND (load<>? OR n<?)", o, c, l, next - KeepMessages);
                 }
                 return 0;
@@ -613,7 +622,7 @@ namespace SkreetOs
         {
             db.InTransaction(() =>
             {
-                if (delete() > 0) db.Exec("UPDATE stamp SET unclean=1");
+                db.Exec("UPDATE stamp SET unclean=1 WHERE unclean=2 OR ?", delete() > 0 ? 1 : 0);
                 return 0;
             });
             CleanIfNeeded();
@@ -621,7 +630,9 @@ namespace SkreetOs
         });
 
         // A load that was broken off with the connection.
-        public void DropUnfinishedText(Guid owner) => Save(() => db.Exec(DropUnfinished + " AND owner=?", Id(owner)));
+        // unclean 2: some of it can still be in the file. That's cleaned up with the next text that's deleted, or at the next start: not
+        // now, since that takes a while and the PC is waiting.
+        public void DropUnfinishedText(Guid owner) => Save(() => db.Exec(DropUnfinished + " AND owner=?", Id(owner)) > 0 ? db.Exec("UPDATE stamp SET unclean=2 WHERE unclean=0") : 0);
 
         // secure_delete overwrites what's deleted, but not what SQLite left behind when it moved rows between pages, or what's in the -wal
         // file. So the file is written anew. The records are gone already: if this fails, the next Remove or Open does it.

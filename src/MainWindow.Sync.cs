@@ -167,6 +167,7 @@ namespace SkreetOs
                 // Off the window's thread: it reads the database and may have to end the old pairing first.
                 syncOffer = await Task.Run(() => sync.Pair(link, replace));
                 syncReplacing = false;
+                if (!syncOffer.OldHubTold) syncProblem = "The hub you're replacing couldn't be told, so it still lists this PC and keeps its copies, with any chat messages. Remove it there too (--remove-pc).";
             });
         }
 

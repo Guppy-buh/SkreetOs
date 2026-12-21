@@ -181,12 +181,18 @@ namespace SkreetOs
     {
         readonly SyncTurns turns = new();
 
-        public async Task Send(object message, CancellationToken stop, SyncOrder order = SyncOrder.Live)
+        // still: asked when it's the message's turn. False when it said no, and then nothing was sent.
+        public async Task<bool> Send(object message, CancellationToken stop, SyncOrder order = SyncOrder.Live, Func<bool> still = null)
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(message, JsonSerializerOptions.Web);
             if (bytes.Length > SyncRules.MaxMessage) throw new InvalidOperationException("That sync message is too large.");
             await turns.Enter(order, stop);
-            try { await socket.SendAsync(bytes, WebSocketMessageType.Text, true, stop); }
+            try
+            {
+                if (still?.Invoke() == false) return false;
+                await socket.SendAsync(bytes, WebSocketMessageType.Text, true, stop);
+                return true;
+            }
             finally { turns.Leave(); }
         }
 

@@ -473,7 +473,7 @@ namespace SkreetOs
             c.Request.Headers.Authorization is { Count: 1 } a && a[0].StartsWith("Bearer ", StringComparison.Ordinal) && a[0].Length <= 200 ? a[0].Substring(7) : null;
 
         // What a hub gave out before it took tokens from the header only. Of both profiles: either hub at this address gets the other's cookie too.
-        static readonly string[] OldCookies = { "skreetos-personal", "skreetos-work", "__Host-skreetos-personal", "__Host-skreetos-work" };
+        static readonly string[] OldCookies = { "skreetos", "__Host-skreetos", "skreetos-personal", "skreetos-work", "__Host-skreetos-personal", "__Host-skreetos-work" };
         static void DropCookies(HttpContext c)
         {
             foreach (var name in OldCookies.Where(c.Request.Cookies.ContainsKey))

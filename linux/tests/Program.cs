@@ -453,8 +453,8 @@ async Task Web()
                 Check((await Hub(p, "api/state", cookie: name + "=" + pt)).Status == 401, "A right token in a cookie doesn't count: " + name);
             foreach (var path in new[] { "", "api/session", "api/state" })
             {
-                var (_, _, cookies) = await Hub(p, path, pt, cookie: "skreetos-personal=" + pt + "; skreetos-work=" + wt + "; other=1");
-                Check(cookies.Length == 2 && cookies.All(c => c.Contains("expires=Thu, 01 Jan 1970") && !c.Contains(pt) && !c.Contains(wt)), "Old cookies are deleted at /" + path + ": " + cookies.Length);
+                var (_, _, cookies) = await Hub(p, path, pt, cookie: "skreetos-personal=" + pt + "; skreetos-work=" + wt + "; skreetos=" + pt + "; other=1");
+                Check(cookies.Length == 3 && cookies.All(c => c.Contains("expires=Thu, 01 Jan 1970") && !c.Contains(pt) && !c.Contains(wt)), "Old cookies are deleted at /" + path + ": " + cookies.Length);
             }
             var session = (await Hub(p, "api/session", pt)).Body;
             Check(session.GetProperty("paired").GetBoolean() && session.GetProperty("header").GetBoolean() && !(await Ask("session")).GetProperty("header").GetBoolean(), "The page hears which way to sign in");

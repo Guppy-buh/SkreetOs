@@ -27,14 +27,24 @@ namespace SkreetOs
     {
         const int MostChats = 200, MostApprovals = 50, MostDetail = 8000;
 
-        // Goes through the filter here, before anything is cut.
-        public static SyncLive From(LocalNow now) => new(
-            now.Chats.Take(MostChats).Select(c => new SyncChatState(SyncId.FromDatabase(c.Uid), c.Tone, Short(c.Activity), c.Working, c.TurnId, c.Queued)).ToList(),
-            now.Approvals.Take(MostApprovals).Select(a => new SyncApproval(a.Request.Id, SyncId.FromDatabase(a.ChatUid), Short(a.Request.Tool), Short(a.Request.Summary),
-                Util.Clip(SyncText.Clean(a.Request.Detail ?? ""), MostDetail), Short(a.Request.Folder), a.Request.Risk.ToString(), Short(a.Request.RiskReason), a.CanStop, a.Request.ExpiresUtc)).ToList(),
-            new SyncOrchestratorState(now.OrchestratorBusy, now.OrchestratorWatching));
+        // Goes through the filter here, before anything is cut. All of it has to fit in one message, so a lot of it is cut shorter.
+        public static SyncLive From(LocalNow now)
+        {
+            var live = From(now, MostDetail, 500);
+            return Fits(live) ? live : Fits(live = From(now, 1000, 200)) ? live : From(now, 200, 60);
+        }
 
-        static string Short(string text) => text == null ? null : Util.OneLine(SyncText.Clean(text), 500);
+        static bool Fits(SyncLive live) => JsonSerializer.SerializeToUtf8Bytes(live, JsonSerializerOptions.Web).Length <= SyncRules.MaxMessage / 2;
+
+        static SyncLive From(LocalNow now, int detail, int line)
+        {
+            string Short(string text) => text == null ? null : Util.OneLine(SyncText.Clean(text), line);
+            return new(
+                now.Chats.Take(MostChats).Select(c => new SyncChatState(SyncId.FromDatabase(c.Uid), c.Tone, Short(c.Activity), c.Working, c.TurnId, c.Queued)).ToList(),
+                now.Approvals.Take(MostApprovals).Select(a => new SyncApproval(a.Request.Id, SyncId.FromDatabase(a.ChatUid), Short(a.Request.Tool), Short(a.Request.Summary),
+                    Util.Clip(SyncText.Clean(a.Request.Detail ?? ""), detail), Short(a.Request.Folder), a.Request.Risk.ToString(), Short(a.Request.RiskReason), a.CanStop, a.Request.ExpiresUtc)).ToList(),
+                new SyncOrchestratorState(now.OrchestratorBusy, now.OrchestratorWatching));
+        }
 
         // As it arrived. The types filter it again.
         public static SyncLive Read(JsonElement m)
@@ -113,9 +123,19 @@ namespace SkreetOs
         // doesn't show yet.
         sealed record Part(string Uid, Load Load, Guid Id, long First, bool Start, bool Whole, List<Raw> Messages, long Count, bool Working, DateTime Active, DateTime At);
 
-        public Session Begin(string profileId, Guid me, Func<object, SyncOrder, Task> send) => new(this, profileId, me, send);
+        // The same chat can be open in two panes. The hub gets one of them, and always the same one unless the other is working: they aren't
+        // the same list, so taking turns would send the whole chat again each time.
+        IEnumerable<LocalChat> OnePane(LocalNow now) => now.Chats.Where(c => HasText(c.Chat)).GroupBy(c => c.Uid).Select(g => g
+            .OrderByDescending(c => c.Working).ThenByDescending(c => loads.TryGetValue(c.Uid, out var l) && ReferenceEquals(l.List, c.Chat.Messages)).ThenByDescending(c => c.Chat.Messages.Count).First());
 
-        internal sealed class Session(SyncChats all, string profileId, Guid me, Func<object, SyncOrder, Task> send)
+        // False: still being read, or its history is gone or can't be read, and all there is, is SkreetOs saying so. The hub keeps what it has.
+        static bool HasText(ChatSession chat) => chat.Messages.Any(m => !m.IsNote);
+
+        // send: false when the message wasn't sent, because the last argument said no when its turn came.
+        // settled: said again and again while the hub has all it should have.
+        public Session Begin(string profileId, Guid me, Func<object, SyncOrder, Func<bool>, Task<bool>> send, Action settled = null) => new(this, profileId, me, send, settled);
+
+        internal sealed class Session(SyncChats all, string profileId, Guid me, Func<object, SyncOrder, Func<bool>, Task<bool>> send, Action settled)
         {
             readonly string owner = SyncId.ToDatabase(me);
             readonly object gate = new();
@@ -145,7 +165,7 @@ namespace SkreetOs
                     if (key != said)
                     {
                         var live = SyncLive.From(now);
-                        await send(new { type = "live", profileId, owner, chats = live.Chats, approvals = live.Approvals, orchestrator = live.Orchestrator }, SyncOrder.Live);
+                        await send(new { type = "live", profileId, owner, chats = live.Chats, approvals = live.Approvals, orchestrator = live.Orchestrator }, SyncOrder.Live, null);
                         said = key;
                     }
                     await Task.Delay(all.EveryLive, stop);
@@ -170,6 +190,7 @@ namespace SkreetOs
                         }
                         if (answer == ChatTextAnswer.Yes) await Round(stop);
                         all.SetCopying(false);
+                        settled?.Invoke();
                         await Task.Delay(all.EveryText, stop);
                     }
                 }
@@ -182,7 +203,7 @@ namespace SkreetOs
                 var here = new TaskCompletionSource<Dictionary<string, (Guid, long)>>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var deleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 lock (gate) { have = here; gone = deleted; }
-                await send(new { type = "chat.copy", profileId, owner, on }, SyncOrder.Live);
+                await send(new { type = "chat.copy", profileId, owner, on }, SyncOrder.Live, null);
                 if (on)
                 {
                     theirs = await here.Task.WaitAsync(Answer, stop);
@@ -234,11 +255,10 @@ namespace SkreetOs
             Part Pick(LocalNow now, Dictionary<string, ChatToCopy> chats, HashSet<string> done, out List<(string Uid, Guid Load, long Next, DateTime At)> marks)
             {
                 marks = new();
-                foreach (var c in now.Chats)
+                foreach (var c in all.OnePane(now))
                 {
                     var messages = c.Chat.Messages;
-                    // Nothing in it: still being read, or its history is gone. The hub keeps what it has.
-                    if (messages.Count == 0 || done.Contains(c.Uid) || !chats.TryGetValue(c.Uid, out var row)) continue;
+                    if (done.Contains(c.Uid) || !chats.TryGetValue(c.Uid, out var row)) continue;
                     var load = all.LoadOf(c);
                     long first;
                     bool start = false, whole = false;
@@ -265,11 +285,10 @@ namespace SkreetOs
                 var messages = Fill(p.Messages);
                 long next = p.First + messages.Count;
                 bool more = next < p.Count;
-                if (all.store.ChatText() != ChatTextAnswer.Yes) return null;
-                await Acknowledged(p.Uid, p.Id, next, new
+                if (!await Acknowledged(p.Uid, p.Id, next, new
                 {
                     type = "chat.text", profileId, owner, chat = p.Uid, load = SyncId.ToDatabase(p.Id), first = p.First, start = p.Start, more, active = p.Active, messages
-                }, stop);
+                }, stop)) return null;
                 if (p.Whole && more) halfway[p.Uid] = (p.Id, next);
                 else
                 {
@@ -320,12 +339,14 @@ namespace SkreetOs
                 return true;
             }
 
-            async Task Acknowledged(string chat, Guid load, long next, object message, CancellationToken stop)
+            // False: the person turned it off, also when that was while the message waited for its turn.
+            async Task<bool> Acknowledged(string chat, Guid load, long next, object message, CancellationToken stop)
             {
                 var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 lock (gate) waiting = (chat, load, next, done);
-                await send(message, SyncOrder.Text);
+                if (!await send(message, SyncOrder.Text, () => all.store.ChatText() == ChatTextAnswer.Yes)) return false;
                 await done.Task.WaitAsync(Answer, stop);   // TimeoutException: the connection starts again
+                return true;
             }
 
             // ---------------- what the hub says ----------------

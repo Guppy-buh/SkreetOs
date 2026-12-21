@@ -145,7 +145,7 @@ namespace SkreetOs
 
         static async Task<string> ReadLine(PipeStream pipe, CancellationToken stop)
         {
-            var buffer = new byte[1024];
+            var buffer = new byte[8192];
             int total = 0, n;
             while (total < buffer.Length && (n = await pipe.ReadAsync(buffer.AsMemory(total), stop)) > 0)
             {

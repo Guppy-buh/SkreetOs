@@ -21,16 +21,13 @@ namespace SkreetOs
     // constant time and never logged. Thread-safe.
     public sealed class RemoteAuth
     {
-        public const int MaxTries = 5, MaxDevices = 20;
-        public static readonly TimeSpan CodeLife = TimeSpan.FromMinutes(10), IdleLife = TimeSpan.FromDays(90);
-        const string Alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";   // no 0/O, 1/I/L
+        public const int MaxTries = OneTimeCode.MaxTries, MaxDevices = 20;
+        public static readonly TimeSpan CodeLife = OneTimeCode.Life, IdleLife = TimeSpan.FromDays(90);
 
         readonly object gate = new();
         readonly Func<DateTime> now;
         readonly List<RemoteDevice> devices;
-        byte[] codeHash;
-        DateTime codeExpires;
-        int tries;
+        readonly OneTimeCode code;
 
         // The device list changed (paired, removed, seen): copies, safe to save. Raised on the caller's thread.
         public event Action<List<RemoteDevice>> Changed;
@@ -39,38 +36,26 @@ namespace SkreetOs
         public RemoteAuth(IEnumerable<RemoteDevice> saved = null, Func<DateTime> now = null)
         {
             this.now = now ?? (() => DateTime.UtcNow);
+            code = new OneTimeCode(this.now);
             devices = (saved ?? Enumerable.Empty<RemoteDevice>()).Where(d => d?.Id != null && HashBytes(d.TokenHash) != null).Select(Copy).ToList();
         }
 
         public List<RemoteDevice> Devices { get { lock (gate) return devices.Select(Copy).ToList(); } }
-        public DateTime? CodeExpiresUtc { get { lock (gate) return codeHash != null && now() < codeExpires ? codeExpires : null; } }
+        public DateTime? CodeExpiresUtc => code.ExpiresUtc;
 
         // A new pairing code ("K7QM-2XRT"); any earlier one stops working.
-        public string NewCode()
-        {
-            var code = RandomNumberGenerator.GetString(Alphabet, 8);
-            lock (gate) { codeHash = Hash(code); codeExpires = now() + CodeLife; tries = 0; }
-            return code.Substring(0, 4) + "-" + code.Substring(4);
-        }
-
-        public void CancelCode() { lock (gate) codeHash = null; }
+        public string NewCode() => code.New();
+        public void CancelCode() => code.Cancel();
 
         // Trades the code for a device token, or null when it's wrong, used, expired or had too many wrong tries.
-        public string Pair(string code, string name)
+        public string Pair(string given, string name)
         {
-            var given = Hash(new string((code ?? "").Where(char.IsAsciiLetterOrDigit).Take(64).ToArray()).ToUpperInvariant());
+            if (!code.Use(given)) return null;
             string token;
             RemoteDevice device;
             List<RemoteDevice> copy;
             lock (gate)
             {
-                if (codeHash == null || now() >= codeExpires) { codeHash = null; return null; }
-                if (!CryptographicOperations.FixedTimeEquals(given, codeHash))
-                {
-                    if (++tries >= MaxTries) codeHash = null;
-                    return null;
-                }
-                codeHash = null;   // one use
                 token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
                 name = Util.OneLine(name, 40);
                 device = new RemoteDevice

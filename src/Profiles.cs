@@ -136,7 +136,7 @@ namespace SkreetOs
         }
 
         static string NewDeviceId() => Guid.NewGuid().ToString("N");
-        static bool IsDeviceId(string s) => Guid.TryParseExact(s, "N", out var id) && id != Guid.Empty;
+        internal static bool IsDeviceId(string s) => Guid.TryParseExact(s, "N", out var id) && id != Guid.Empty;
 
         // The record's deviceId as it's written, "" when it's there but isn't text, or null when there is none.
         static string SavedDeviceId()
@@ -273,6 +273,12 @@ namespace SkreetOs
             CheckMark(mark, Convert.ToInt64(db.Scalar("SELECT COUNT(*) FROM sqlite_master")) == 0, file);
             if (mark == 0) db.Exec("PRAGMA application_id=" + (p == Profile.Work ? WorkMark : PersonalMark));
         }
+
+        // The profile a database says it belongs to; null when it's unmarked or says something else.
+        internal static Profile? StampOf(SqliteDb db) => Convert.ToInt64(db.Scalar("PRAGMA application_id") ?? 0L) switch
+        {
+            PersonalMark => Profile.Personal, WorkMark => Profile.Work, _ => null
+        };
 
         // ---------------- folders and launches ----------------
         // The other profile's folders, at their usual places.

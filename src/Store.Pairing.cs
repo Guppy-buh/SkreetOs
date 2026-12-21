@@ -1,0 +1,118 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace SkreetOs
+{
+    // Which hub this PC is paired with. The database's row counts. config.json holds a copy for reading, and sync doesn't start
+    // when the two differ (docs/SYNC.md 8.2). No secret in it: the token is in Windows Credential Manager.
+    public sealed record SyncBinding(string ProfileId, string Kind, string HubDeviceId, string HubKey, string Address, bool Confirmed);
+
+    // Bound: a pairing with that profile was confirmed once. Unpairing keeps this, so the PC can only be paired with it again.
+    internal sealed record SyncBindingRow(SyncBinding Binding, bool Bound, SyncKeyBlock Block)
+    {
+        public bool Paired => Binding.HubDeviceId != null;
+    }
+
+    // The hub's own side: who it is. NextBlock: the first block of task numbers it hasn't handed out.
+    internal sealed record SyncHubRow(string ProfileId, string Kind, string HubKey, SyncKeyBlock Block, long NextBlock);
+
+    // A PC paired with this hub.
+    internal sealed record SyncComputerRow(string DeviceId, string Name, SyncKeyBlock Block, bool Confirmed, DateTime? PairedUtc, DateTime? LastSeenUtc);
+
+    // The database side of pairing (docs/SYNC.md 8; migration 6 in Store.cs). Nothing here touches tasks, chats or their history.
+    public sealed partial class SkreetStore
+    {
+        public const int PairingSchema = 6;
+        public bool PairingReady => Version >= PairingSchema;
+
+        // Whose database this is, from its own stamp (Profiles.cs). Null = unmarked or unknown.
+        internal Profile? StampedFor => Profiles.StampOf(Db);
+
+        static SyncKeyBlock BlockOf(Dictionary<string, object> r) => r["block_start"] is long from && r["block_end"] is long to ? new SyncKeyBlock((int)from, (int)to) : null;
+
+        // ---------------- on a PC ----------------
+        internal SyncBindingRow Binding() => Db.Query("SELECT * FROM sync_binding").Select(r => new SyncBindingRow(
+            new SyncBinding((string)r["profile_id"], (string)r["kind"], (string)r["hub_device_id"], (string)r["hub_key"], (string)r["address"], (long)r["confirmed"] != 0),
+            (long)r["bound"] != 0, BlockOf(r))).FirstOrDefault();
+
+        // Bound stays once it's set.
+        internal void SaveBinding(SyncBinding b, SyncKeyBlock block) => Db.Exec(
+            """
+            INSERT INTO sync_binding(id, profile_id, kind, hub_device_id, hub_key, address, confirmed, bound, block_start, block_end) VALUES(1,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET profile_id=excluded.profile_id, kind=excluded.kind, hub_device_id=excluded.hub_device_id, hub_key=excluded.hub_key,
+              address=excluded.address, confirmed=excluded.confirmed, bound=MAX(bound, excluded.bound), block_start=excluded.block_start, block_end=excluded.block_end
+            """, b.ProfileId, b.Kind, b.HubDeviceId, b.HubKey, b.Address, b.Confirmed, b.Confirmed, (long?)block?.Start, (long?)block?.End);
+
+        // Forgets the hub. Returns what's left: only the profile of a PC that is bound to one, else null.
+        internal SyncBinding ClearBinding() => Db.InTransaction(() =>
+        {
+            Db.Exec("DELETE FROM sync_binding WHERE bound=0");
+            Db.Exec("UPDATE sync_binding SET hub_device_id=NULL, hub_key=NULL, address=NULL, confirmed=0, block_start=NULL, block_end=NULL");
+            return Binding()?.Binding;
+        });
+
+        // The highest number in any task's key, whatever its prefix, or 0.
+        internal long HighestTaskNumber() => Db.Scalar("SELECT MAX(CAST(substr(key, instr(key, '-') + 1) AS INTEGER)) FROM tasks") as long? ?? 0;
+
+        internal (long Projects, long Tasks, long Chats) SyncCounts() =>
+            ((long)Db.Scalar("SELECT COUNT(*) FROM projects"), (long)Db.Scalar("SELECT COUNT(*) FROM tasks"), (long)Db.Scalar("SELECT COUNT(*) FROM chats"));
+
+        // ---------------- on the hub ----------------
+        internal SyncHubRow Hub() => Db.Query("SELECT * FROM sync_hub").Select(r =>
+            new SyncHubRow((string)r["profile_id"], (string)r["kind"], (string)r["hub_key"], BlockOf(r), (long)r["next_block"])).FirstOrDefault();
+
+        internal void CreateHub(string profileId, string kind, string hubKey) =>
+            Db.Exec("INSERT INTO sync_hub(id, profile_id, kind, hub_key) VALUES(1,?,?,?)", profileId, kind, hubKey);
+
+        internal void SetHubKey(string hubKey) => Db.Exec("UPDATE sync_hub SET hub_key=?", hubKey);
+
+        const string ComputerColumns = "SELECT device_id, name, block_start, block_end, confirmed, paired_at, last_seen_at FROM sync_computers";
+
+        static SyncComputerRow ComputerOf(Dictionary<string, object> r) => new((string)r["device_id"], (string)r["name"], BlockOf(r), (long)r["confirmed"] != 0,
+            Util.Date((string)r["paired_at"]), Util.Date((string)r["last_seen_at"]));
+
+        internal List<SyncComputerRow> Computers() => Db.Query(ComputerColumns + " ORDER BY paired_at").Select(ComputerOf).ToList();
+
+        // Looked up by the hash of a random 256-bit token, so how long it takes says nothing useful.
+        internal SyncComputerRow ComputerByToken(string tokenHash) => Db.Query(ComputerColumns + " WHERE token_hash=?", tokenHash).Select(ComputerOf).FirstOrDefault();
+
+        // A new PC, or one that pairs again: that one keeps its block and gets a new token. It isn't confirmed yet.
+        internal SyncKeyBlock AddComputer(string deviceId, string name, string tokenHash, long highest, DateTime now) => Db.InTransaction(() =>
+        {
+            var block = Db.Query("SELECT block_start, block_end FROM sync_computers WHERE device_id=?", deviceId).Select(BlockOf).FirstOrDefault() ?? NextBlock(highest);
+            Db.Exec("DELETE FROM sync_computers WHERE device_id=?", deviceId);
+            Db.Exec("INSERT INTO sync_computers(device_id, name, token_hash, block_start, block_end, paired_at) VALUES(?,?,?,?,?,?)", deviceId, name, tokenHash, (long)block.Start, (long)block.End, now);
+            return block;
+        });
+
+        // Blocks of task numbers (6.3): the first PC gets 1 to 4999, the hub 5001 to 9999, the next PC 10001 to 14999 and so on,
+        // always above every number a new computer reports. None is ever handed out twice.
+        SyncKeyBlock NextBlock(long highest)
+        {
+            const int size = 5000;
+            static long Above(long number) => number < size ? 0 : number / size + 1;
+            static SyncKeyBlock Block(long index) => new((int)(index * size) + 1, (int)(index * size) + size - 1);
+            highest = Math.Clamp(highest, 0, 1_000_000_000);
+            var hub = Hub();
+            long mine = Above(highest), next = hub.NextBlock;
+            if (hub.Block == null)
+            {
+                long own = Math.Max(1, Math.Max(Above(highest), Above(HighestTaskNumber())));
+                Db.Exec("UPDATE sync_hub SET block_start=?, block_end=?", (long)Block(own).Start, (long)Block(own).End);
+                next = own + 1;
+                if (mine != 0) mine = next;
+            }
+            else mine = Math.Max(mine, next);
+            Db.Exec("UPDATE sync_hub SET next_block=?", Math.Max(next, mine + 1));
+            return Block(mine);
+        }
+
+        internal void ConfirmComputer(string deviceId) => Db.Exec("UPDATE sync_computers SET confirmed=1 WHERE device_id=?", deviceId);
+        internal void SawComputer(string deviceId, DateTime now) => Db.Exec("UPDATE sync_computers SET last_seen_at=? WHERE device_id=?", now, deviceId);
+        internal bool RemoveComputer(string deviceId) => Db.Exec("DELETE FROM sync_computers WHERE device_id=?", deviceId) > 0;
+
+        // Pairings nobody confirmed.
+        internal void DropUnconfirmed(DateTime before) => Db.Exec("DELETE FROM sync_computers WHERE confirmed=0 AND paired_at < ?", before);
+    }
+}

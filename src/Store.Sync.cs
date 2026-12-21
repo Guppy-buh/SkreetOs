@@ -13,7 +13,8 @@ namespace SkreetOs
     public sealed record SyncChange(long Rev, string ChangeId, string Type, string Uid, bool Deleted);
 
     // The database side of sync (docs/SYNC.md 6 and 7; migration 5 in Store.cs). There is no network here, and nothing in the
-    // app turns tracking on yet: pairing will. Until then there are no triggers and no change lines, so every write is as before.
+    // app turns tracking on yet, also not pairing (Store.Pairing.cs): sending records will. Until then there are no triggers and no
+    // change lines, so every write is as before.
     public sealed partial class SkreetStore
     {
         // The migration that sync needs. An older database gets a checked backup first, and stays as it is without one.

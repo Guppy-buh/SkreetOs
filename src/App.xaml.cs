@@ -209,6 +209,7 @@ namespace SkreetOs
             _ = System.Threading.Tasks.Task.Run(() => WindowsUpdates.WatchAsync(dockStop.Token));
             _ = window.ServeDockAsync(dockStop.Token);
             window.StartRemote();   // the phone web app, if it's turned on (MainWindow.Remote.cs)
+            window.StartSync();     // the hub, if this PC is paired with one (MainWindow.Sync.cs)
             if (restart >= 0 && e.Args.Contains("--chat-tab")) window.ChatTab.IsSelected = true;
             SessionEnding += (s, a) => window?.SavePanes(force: true); // Windows sign-out / shutdown
             if (!e.Args.Contains("--minimized")) ShowWindow();
@@ -343,6 +344,7 @@ namespace SkreetOs
             VoiceReader.StopAll();
             window?.StopAutomations();
             window?.StopRemote();
+            window?.StopSync();
             window?.SavePanes(force: true);
             if (tray != null) { tray.Visible = false; tray.Dispose(); }
             window?.Close();

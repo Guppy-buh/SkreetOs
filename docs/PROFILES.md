@@ -94,6 +94,8 @@ Nobody else can write to the database from the start of the backup until the cha
 completely or not at all. A database from a much older SkreetOs (before schema version 4) isn't opened without the backup, because
 this version can't work with it unchanged.
 
+Schema version 6 only adds three empty tables for pairing with a hub. A database already at version 5 gets no second backup for that.
+
 To go back, quit SkreetOs, move `skreetos.db`, `skreetos.db-wal` and `skreetos.db-shm` (if they're there) to another folder, and copy the
 backup into their place as `skreetos.db`. Tasks made after the backup aren't in it.
 

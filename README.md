@@ -201,6 +201,7 @@ SkreetOs/
 │  ├─ StatusPipe.cs     Named-pipe server that receives hook events
 │  ├─ Cat/              The pixel cat: CatSprite (art and colors), CatBrain (what it does), CatLayer (the overlay)
 │  ├─ Remote/           iPhone access: the web server, pairing, network rules and task diffs
+│  ├─ Sync/             Pairing a PC with a SkreetOs hub: both sides, and the rules that refuse the wrong one
 │  ├─ Web/              The phone web app (plain HTML, CSS and JavaScript, built into the exe)
 │  └─ Terminal/         ConPTY, VT parser and terminal view
 ├─ hook/                SkreetOs.Hook.exe, the Claude Code hook that reports pane status
@@ -247,6 +248,7 @@ These are a **Personal** install's folders. A **Work** install keeps everything 
 |---|---|
 | Settings, and paired phones (a hash of each phone's token) | `%USERPROFILE%\.skreetos\config.json` |
 | History, tasks, projects | `%USERPROFILE%\.skreetos\skreetos.db` |
+| This PC's key for its SkreetOs hub (if paired) | Windows Credential Manager, `SkreetOs sync (Personal)` or `SkreetOs sync (Work)` |
 | Daily backup of `skreetos.db` (if turned on) | `%USERPROFILE%\.skreetos\backups\skreetos.db` |
 | Facts | `%USERPROFILE%\.skreetos\context\` |
 | Task worktrees | `%USERPROFILE%\.skreetos\worktrees\` |
@@ -278,6 +280,10 @@ To restore it, quit SkreetOs from the tray. In `%USERPROFILE%\.skreetos`, move `
   - For a diff, the phone sends a task and the ID of a file in that task's change list, never a path. Symlinks and junctions in a worktree aren't followed.
   - An uploaded file gets a random ID that works once, for that phone and that agent (a new agent's files wait under a random ID until it starts). The phone never sends a path, and file names are cleaned before they reach the disk or a prompt. Each agent is only given its own folder of uploads.
   - A paired phone can do nearly everything you can: start agents, approve commands and read the changes in task worktrees. Pair only your own, and remove one you lose.
+- **SkreetOs hub** (nothing runs until you pair). The PC connects to the hub; the PC itself opens no port. Pairing copies no tasks or chats yet ([docs/SYNC.md](docs/SYNC.md)).
+  - The hub's link works once, for 10 minutes, and ends after five wrong tries. It carries the fingerprint of the hub's key, and the PC talks to nothing that can't prove it holds that key.
+  - A Personal PC and a Work hub (or the other way round) refuse each other when pairing and on every connection, before anything is sent or changed. A PC that was paired once refuses every other hub.
+  - The PC's random 256-bit token is in Windows Credential Manager. The hub keeps only its SHA-256 hash.
 - **Hook integrity.** Claude never runs the hook from `App\`, because an agent working inside this repo could swap it. `build.ps1` builds the hook's SHA-256 into SkreetOs, and SkreetOs runs a verified, locked copy from `%LOCALAPPDATA%\SkreetOs\hook\`. If that copy doesn't match, SkreetOs replaces it from a matching build, or runs the turn without hooks and says so in the pane (`src\HookGuard.cs`).
 - **Fact screening.** Facts that look like secrets or prompt injection are held back, so a line another program writes into a facts file can't take over later chats.
 - **Secrets in messages.** What you type is checked on your PC before it's sent (`src\SecretWarning.cs`). Known key formats, passwords in addresses, values next to words like "password" or "token", and long random strings ask first. Placeholders, variable names and plain hashes don't. It's a safety net that can miss things: a password that is an ordinary word isn't noticed, and attached files, saved automations and terminals aren't checked. The warning is never logged.
@@ -290,7 +296,8 @@ To restore it, quit SkreetOs from the tray. In `%USERPROFILE%\.skreetos`, move `
 
 1. Under **Settings → Connections**, untick **Start SkreetOs when I sign in** (or delete the `SkreetOs` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
 2. Right-click the tray icon and choose **Quit**.
-3. Delete this folder, `%USERPROFILE%\.skreetos` and `%LOCALAPPDATA%\SkreetOs`.
+3. If this PC is paired with a SkreetOs hub, click **Unpair** under **Settings → Connections → SkreetOs hub** before quitting, or remove `SkreetOs sync (…)` in Windows Credential Manager.
+4. Delete this folder, `%USERPROFILE%\.skreetos` and `%LOCALAPPDATA%\SkreetOs`.
 
 ---
 

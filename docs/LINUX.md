@@ -29,7 +29,8 @@ git worktree remove ~/.local/share/skreetos/worktrees/...     # git worktree lis
 ## Always-on Steam Machine hub (SKR-023)
 
 Use this **instead of steps 1–6** for a dual-profile hub. The desktop instructions below are for
-a single interactive user. No PC sync or automatic account transfer is enabled by these services.
+a single interactive user. These services don't sync with a PC or transfer accounts. Pairing a PC is a
+separate step ([below](#pair-a-pc)), and copies no tasks or chats yet.
 Keep Home on Personal and the work PC on Work. Only pair the phone during this test.
 To redeploy an existing hub (Steam Deck, `~/Projects/SkreetOs`), follow
 [LINUX-DEPLOY-RUNBOOK.md](LINUX-DEPLOY-RUNBOOK.md) instead.
@@ -171,6 +172,53 @@ portable copy can fail before Bash starts because the executable bit is lost. Us
 probe. A noexec mount can block the built executable even when the script is readable.
 Use a fresh user-owned Git checkout on an executable home filesystem.
 
+### Pair a PC
+
+> **Not tried on a real Linux computer yet.** It was tested on Windows only. Do this with no agents running: it restarts
+> both hubs.
+
+A Personal PC pairs with the Personal hub, a Work PC with the Work hub, and nothing else. Until the socket units below are
+installed, the hubs open no port for PCs. The ports are 8387 (Personal) and 8388 (Work). Let your PCs reach them in the
+tailnet policy, and never forward them. systemd opens them on every network the machine is on; SkreetOs itself turns away
+callers from outside the tailnet.
+
+1. Bring each hub user's own checkout to a version that has this, rebuild it and run its checks:
+   [LINUX-DEPLOY-RUNBOOK.md](LINUX-DEPLOY-RUNBOOK.md), 1.8. The program that automatic updates fetch isn't the one these
+   commands start, so an old checkout doesn't know `--pair-pc`.
+2. Install the socket units, from a checkout of that version. A socket can't start while its hub is running, so the hubs
+   stop for a moment:
+
+```bash
+sudo install -m 0644 linux/skreetos@personal.socket linux/skreetos@work.socket /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl stop skreetos@personal.service skreetos@work.service
+sudo systemctl enable --now skreetos@personal.socket skreetos@work.socket
+sudo systemctl start skreetos@personal.service skreetos@work.service
+systemctl is-active skreetos@personal.socket skreetos@work.socket skreetos@personal.service skreetos@work.service
+```
+
+   Expect `active` four times. From now on, stopping a hub's service isn't enough to keep it off: a PC that connects starts
+   it again. Stop the socket too.
+
+3. Print a link for the profile you want, here Personal:
+
+```bash
+sudo -u skreetos-personal env -i HOME=/home/skreetos-personal XDG_RUNTIME_DIR=/run/skreetos-personal PATH=/usr/bin:/bin /home/skreetos-personal/SkreetOs/linux/dist/skreetos --hub personal --pair-pc
+```
+
+4. On the PC, open **Settings → Connections → SkreetOs hub**, paste the link and click **Pair with hub**. Check the profile
+   and address it shows, then click **Pair this PC**. That ties the PC to this hub for good: it refuses every other one.
+
+The same command with `--list-pcs` instead of `--pair-pc` shows the paired PCs and their ids, and `--remove-pc ID` cuts one
+off at once.
+
+To undo the ports:
+
+```bash
+sudo systemctl disable --now skreetos@personal.socket skreetos@work.socket
+sudo systemctl restart skreetos@personal.service skreetos@work.service
+```
+
 ## 1. Make the folder on Windows
 
 In the SkreetOs folder:
@@ -249,6 +297,8 @@ only the browser tab doesn't; start SkreetOs again to get the tab back.
 | `--check` | show the CLIs, Git and Node.js it finds |
 | `--listen tailscale` or `all` | let your phone connect: over Tailscale, or also your home network (remembered; `--listen local` undoes it) |
 | `--pair` | print an address and a code for the phone |
+| `--pair-pc`, `--list-pcs`, `--remove-pc ID` | pair a Windows PC with this SkreetOs, show the paired ones, cut one off |
+| `--sync-port N` | accept PCs on this port, from this computer only: for trying pairing out |
 | `--build`, `--no-build`, `--test` | build only · start the last good build · run the Linux checks |
 
 `SKREETOS_BROWSER=firefox` chooses the browser. Put these three script options first.

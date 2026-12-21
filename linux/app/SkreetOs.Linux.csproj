@@ -69,6 +69,7 @@
     <Compile Include="../../src/ProjectFolders.cs" LinkBase="Engine" />
     <Compile Include="../../src/Providers.cs" LinkBase="Engine" />
     <Compile Include="../../src/SecretWarning.cs" LinkBase="Engine" />
+    <Compile Include="../../src/SyncRecords.cs" LinkBase="Engine" />
     <Compile Include="../../src/Sources.cs" LinkBase="Engine" />
     <Compile Include="../../src/StatusPipe.cs" LinkBase="Engine" />
     <Compile Include="../../src/StatusTone.cs" LinkBase="Engine" />

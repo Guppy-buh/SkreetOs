@@ -59,9 +59,11 @@ namespace SkreetOs
         public const string Advice = "Agents and their providers keep what you send. It's safer to put the key in an environment variable or the tool's own sign-in, and tell the agent its name.";
 
         // The first thing in the text that looks like a key or password, or null.
-        public static SecretHit Find(string text)
+        public static SecretHit Find(string text) => Hits(text).FirstOrDefault();
+
+        static IEnumerable<SecretHit> Hits(string text)
         {
-            if (string.IsNullOrWhiteSpace(text)) return null;
+            if (string.IsNullOrWhiteSpace(text)) yield break;
             foreach (var (pattern, why) in Formats)
                 foreach (Match m in pattern.Matches(text))
                 {
@@ -69,15 +71,15 @@ namespace SkreetOs
                     // The header alone is code or prose about keys: a real one is followed by its body.
                     if (block ? !KeyBody.IsMatch(text.Substring(m.Index + m.Length, Math.Min(2000, text.Length - m.Index - m.Length)))
                               : !m.Value.Any(char.IsDigit) || Placeholder.IsMatch(m.Value)) continue;
-                    return new SecretHit(why, block ? "-----BEGIN … KEY-----" : Mask(m.Value), m.Index, m.Length);
+                    yield return new SecretHit(why, block ? "-----BEGIN … KEY-----" : Mask(m.Value), m.Index, m.Length);
                 }
             foreach (Match m in AddressLogin.Matches(text))
                 if (m.Groups["v"] is var v && !Stock.Contains(v.Value) && !Placeholder.IsMatch(v.Value) && !"$%{[(".Contains(v.Value[0]) && !VariableName.IsMatch(v.Value))
-                    return Hit("it's a web or database address with a password in it", v);
+                    yield return Hit("it's a web or database address with a password in it", v);
             foreach (Match m in Assigned.Matches(text))
-                if (LooksReal(m.Groups["v"].Value, m.Groups["q"].Success, m.Groups["k"].Value)) return Hit("a password or key is written in it", m.Groups["v"]);
+                if (LooksReal(m.Groups["v"].Value, m.Groups["q"].Success, m.Groups["k"].Value)) yield return Hit("a password or key is written in it", m.Groups["v"]);
             foreach (Match m in Said.Matches(text))
-                if (LooksReal(m.Groups["v"].Value, false, m.Groups["k"].Value)) return Hit("a password or key is written in it", m.Groups["v"]);
+                if (LooksReal(m.Groups["v"].Value, false, m.Groups["k"].Value)) yield return Hit("a password or key is written in it", m.Groups["v"]);
             foreach (Match m in LongRun.Matches(text))
             {
                 var s = m.Value.Trim('-', '_', '/', '=');
@@ -88,9 +90,9 @@ namespace SkreetOs
                 if (NotAKeyBefore.IsMatch(line) || HashNearby.IsMatch(line)) continue;
                 bool named = KeyNearby.IsMatch(line);
                 if (named || !hex && Scattered(s))
-                    return new SecretHit("it has a long random-looking string", Mask(s), m.Index, m.Length);
+                    yield return new SecretHit("it has a long random-looking string", Mask(s), m.Index, m.Length);
             }
-            return null;
+            yield break;
         }
 
         static SecretHit Hit(string why, Group v) => new(why, Mask(v.Value), v.Index, v.Length);

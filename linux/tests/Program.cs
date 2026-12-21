@@ -57,6 +57,7 @@ try
     Group("Hub update fetch");
     Paths();
     Group("Path");
+    SyncTests.Run();
     await ProfileTests.Run(temp);
     Group("Profile");
     if (OperatingSystem.IsWindows()) Skip("CLI lookup, nvm and npm links"); else { Clis(); Group("CLI lookup"); }

@@ -373,6 +373,7 @@ TerminalE2ETests.Run(temp.Path); Console.WriteLine("Terminal end-to-end checks p
 ApprovalTests.Run(); Console.WriteLine("Approval checks passed.");
 OrchestratorTests.Run(temp.Path); Console.WriteLine("Orchestrator checks passed.");
 DbBackupTests.Run(temp.Path); Console.WriteLine("Database backup checks passed.");
+SyncTests.Run();
 await ProfileTests.Run(temp.Path, () => new RemoteTests.FakeHost()); Console.WriteLine("Profile checks passed.");
 SecretTests.Run(); Console.WriteLine("Secret warning checks passed.");
 ContextTests.Run(temp.Path); Console.WriteLine("Context engine checks passed.");

@@ -366,6 +366,12 @@ namespace SkreetOs
             CREATE TABLE sync_keys(
               prefix TEXT PRIMARY KEY,
               highest INTEGER NOT NULL)
+            """,
+            // 8: chat text to the hub (docs/SYNC.md 7.4). sync_binding.chat_text: whether the person said yes to it (ChatTextAnswer).
+            // chats.sent_at: when all of a chat was last seen to be on the hub, empty while it isn't.
+            """
+            ALTER TABLE sync_binding ADD COLUMN chat_text TEXT;
+            ALTER TABLE chats ADD COLUMN sent_at TEXT
             """
         };
 

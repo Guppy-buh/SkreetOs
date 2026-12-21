@@ -140,7 +140,7 @@ namespace SkreetOs
             {
                 var reply = RunningCopy.Ask("pair");
                 if (reply == null) { Console.Error.WriteLine("Cannot reach the " + a.Hub + " hub."); return 1; }
-                Console.WriteLine(a.Hub + ": " + reply);
+                Console.WriteLine(a.Hub + ": " + reply.Replace("\t", Environment.NewLine));
                 return 0;
             }
             if (a.Update || a.Worker)
@@ -270,6 +270,11 @@ namespace SkreetOs
             SyncHub sync;   // where PCs of this profile pair and connect; null = off, and syncProblem says why
             string syncProblem = "This SkreetOs doesn't accept PCs. The hub services do (docs/LINUX.md); to try it on one computer, start it with --sync-port 8397.";
 
+            // The phone's port from systemd. Without it the hub opens the port itself, as it did before there were socket units for it.
+            ulong? phoneSocket;
+            string PhoneNotice => profile == null || phoneSocket != null ? null
+                : $"The phone's port isn't held by systemd yet, so another program on this machine could take it while the hub is down. Install linux/skreetos-phone@{profile}.socket as described in docs/LINUX.md.";
+
             string Mode => config.Remote.Enabled ? config.Remote.Listen : "local";
             string Local => $"http://127.0.0.1:{config.Remote.Port}";
 
@@ -295,14 +300,15 @@ namespace SkreetOs
 
             public async Task Start(bool browser, bool pair, CancellationToken stop, Action swap, Action quit)
             {
-                var socket = SystemdSocket.Take("sync");   // before any agent can start
+                var sockets = SystemdSocket.Take("sync", "phone");   // before any agent can start
+                phoneSocket = sockets[1];
                 await Listen();
                 if (swap != null)
                 {
                     if (!HubUpdates.Accept(Local)) { quit(); return; }
                     _ = Task.Run(() => HubUpdates.Commands(loop, host, swap, quit));
                 }
-                await ListenForPcs(socket);
+                await ListenForPcs(sockets[0]);
                 timers.Add(new Timer(_ => loop.Post(host.Tick), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2)));
                 if (Mode != "local") timers.Add(new Timer(_ => loop.Post(() => _ = CheckTailscale()), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15)));
                 _ = RunningCopy.Listen(command => loop.Do(() => command switch
@@ -335,7 +341,7 @@ namespace SkreetOs
                 {
                     var hubHost = server.HubHost;
                     if (string.IsNullOrEmpty(hubHost)) return "Waiting for a separate Tailscale address (Personal IPv4, Work MagicDNS). Try again shortly.";
-                    return $"Open http://{hubHost}:{config.Remote.Port} and enter {auth.NewCode()} once within 10 minutes.";
+                    return $"Open http://{hubHost}:{config.Remote.Port} and enter {auth.NewCode()} once within 10 minutes." + (PhoneNotice is string missing ? "\t" + missing : "");
                 }
                 var name = tailscale.DnsName ?? tailscale.Addresses.FirstOrDefault()?.ToString() ?? (Mode == "all" ? RemoteNetwork.LanAddress() : null);
                 if (name == null) return "This computer has no address for other devices yet. Is Tailscale installed and signed in?";
@@ -358,6 +364,7 @@ namespace SkreetOs
                     hub = new SyncHub(SkreetStore.Shared, Profiles.Current, Profiles.DeviceId, Path.Combine(Platform.DataDir, "sync", "hub-key.p12"), MainUpdates.InstalledRevision ?? "") { Tailscale = tailscale };
                     await Task.Run(() => socket is ulong fd ? hub.StartAsync(fd, config.Remote.Port + 10, "tailscale") : hub.StartAsync(new[] { System.Net.IPAddress.Loopback }, syncPort.Value, "local"));
                     sync = hub;
+                    server.Others = new SyncView(hub) { Notice = () => PhoneNotice };
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ProfileException or InvalidOperationException or System.Net.Sockets.SocketException or System.Security.Cryptography.CryptographicException)
                 {
@@ -378,9 +385,9 @@ namespace SkreetOs
             string ListPcs()
             {
                 var all = SkreetStore.Shared.Computers();
-                return all.Count == 0 ? "No PCs are paired with this hub." : string.Join('\t', all.Select(c =>
+                return (all.Count == 0 ? "No PCs are paired with this hub." : string.Join('\t', all.Select(c =>
                     $"{c.DeviceId}  {c.Name}  {(!c.Confirmed ? "not confirmed" : sync?.IsConnected(c.DeviceId) == true ? "connected" : c.LastSeenUtc is DateTime seen ? $"last seen {seen:yyyy-MM-dd HH:mm} UTC" : "never connected")}" +
-                    (c.Confirmed && sync != null ? "\t    " + Copied(c.DeviceId) : "")));
+                    (c.Confirmed && sync != null ? "\t    " + Copied(c.DeviceId) : "")))) + (PhoneNotice is string missing ? "\t" + missing : "");
             }
 
             string Copied(string id)
@@ -389,8 +396,10 @@ namespace SkreetOs
                 {
                     var (at, counts) = sync.Summary(id);
                     if (at is not DateTime when) return "nothing copied yet";
+                    int texts = sync.Copies.Texts(Guid.ParseExact(id, "N")).Count;
                     return $"last sync {when:yyyy-MM-dd HH:mm} UTC: " + string.Join(", ", new[] { ("project", "projects"), ("task", "tasks"), ("agent", "agents"), ("chat", "chats"), ("schedule", "schedules"),
-                        ("need", "needs"), ("orchestratorMessage", "orchestrator messages") }.Select(t => $"{counts.GetValueOrDefault(t.Item1)} {t.Item2}"));
+                        ("need", "needs"), ("orchestratorMessage", "orchestrator messages") }.Select(t => $"{counts.GetValueOrDefault(t.Item1)} {t.Item2}")) +
+                        (texts > 0 ? $"; the messages of {texts} chats" : "; no chat messages");
                 }
                 catch (IOException ex) { return ex.Message; }
             }
@@ -407,7 +416,7 @@ namespace SkreetOs
                 server.Tailscale = tailscale;
                 if (sync != null) sync.Tailscale = tailscale;
                 var (on, port, mode) = (RemoteNetwork.ListenOn(Mode, tailscale.Addresses), config.Remote.Port, Mode);
-                await Task.Run(() => server.StartAsync(on, port, mode));
+                await Task.Run(() => phoneSocket is ulong fd ? server.StartAsync(fd, port, mode) : server.StartAsync(on, port, mode));
             }
 
             // Tailscale came up, went away or got another address, or couldn't say its name yet: the Work hub only answers to
@@ -419,7 +428,9 @@ namespace SkreetOs
                 try
                 {
                     var now = await Task.Run(RemoteNetwork.TailscaleAddresses);
-                    if (!server.Running || !now.SequenceEqual(tailscale.Addresses)) await Listen();
+                    if (phoneSocket != null)   // it's open on every address already, and it can't be opened a second time
+                        server.Tailscale = tailscale = now.SequenceEqual(tailscale.Addresses) ? await RemoteNetwork.WithName(tailscale, () => RemoteNetwork.Find(config.Remote.Port)) : await RemoteNetwork.Find(config.Remote.Port);
+                    else if (!server.Running || !now.SequenceEqual(tailscale.Addresses)) await Listen();
                     else server.Tailscale = tailscale = await RemoteNetwork.WithName(tailscale, () => RemoteNetwork.Find(config.Remote.Port));
                     if (sync != null) sync.Tailscale = tailscale;
                 }

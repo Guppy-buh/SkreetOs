@@ -72,6 +72,8 @@ try
     Group("Sync copies");
     await SyncRecordsTests.Run(temp);
     Group("Sync records");
+    await SyncChatsTests.Run(temp);
+    Group("Sync chats");
     await SyncPairingTests.Run(temp);
     Group("Sync pairing");
     HandedPort();
@@ -127,6 +129,8 @@ static void HandedPort()
     Check(SystemdSocket.Find("10", "1", "other", 10, 1, "sync") == (1, -1) && SystemdSocket.Find("10", "2", "sync", 10, 1, "sync") == (2, -1), "Not the sync port, or unclear");
     foreach (var count in new[] { null, "", "0", "-1", "x", "99" }) Check(SystemdSocket.Find("10", count, "sync", 10, 1, "sync") == (0, -1), "No sockets: " + count);
     Check(SystemdSocket.Find(null, null, null, 10, 1, "sync") == (0, -1), "Not started by systemd");
+    Check(SystemdSocket.Find("10", "2", "phone:sync", 11, 10, "phone") == (2, 0), "The phone's port beside the sync port");
+    Check(SystemdSocket.Take("sync", "phone") is [null, null], "Without systemd there are none");
 }
 
 void Paths()
@@ -411,7 +415,7 @@ async Task Web()
     {
         await Ask("state", expect: 401);
         await Ask("pair", new { code = auth.NewCode(), name = "Test" });
-        // One browser, three independent sign-ins on the same host. Ports alone don't scope cookies.
+        // P9: one browser, three independent sign-ins on the same host. Ports don't scope cookies, so a hub sets none and takes none.
         var personalAuth = new RemoteAuth();
         var workAuth = new RemoteAuth();
         var personal = new RemoteServer(host, personalAuth, Folder("personal"), "personal");
@@ -421,15 +425,43 @@ async Task Web()
             await personal.StartAsync(new[] { IPAddress.Loopback }, 0, "local");
             await work.StartAsync(new[] { IPAddress.Loopback }, 0, "local");
             string p = "http://127.0.0.1:" + personal.Port, w = "http://127.0.0.1:" + work.Port;
-            await Ask("state", expect: 401, origin: p);
-            await Ask("pair", new { code = personalAuth.NewCode(), name = "Phone" }, origin: p);
-            await Ask("state", expect: 401, origin: w);
-            await Ask("pair", new { code = workAuth.NewCode(), name = "Phone" }, origin: w);
-            await Ask("state", origin: p);
-            await Ask("state", origin: w);
-            await Ask("unpair", new {}, origin: w);
-            await Ask("state", expect: 401, origin: w);
-            await Ask("state", origin: p);
+            // As the page does it: the token from pairing in a header, plus whatever cookies the browser has for this host.
+            async Task<(int Status, JsonElement Body, string[] Cookies)> Hub(string at, string path, string token = null, object body = null, string cookie = null)
+            {
+                using var plain = new HttpClient(new HttpClientHandler { UseCookies = false });
+                using var r = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post, at + "/" + path);
+                if (body != null) { r.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"); r.Headers.Add("Origin", at); }
+                if (token != null) r.Headers.Add("Authorization", "Bearer " + token);
+                if (cookie != null) r.Headers.Add("Cookie", cookie);
+                using var a = await plain.SendAsync(r, HttpCompletionOption.ResponseHeadersRead);
+                var cookies = a.Headers.TryGetValues("Set-Cookie", out var set) ? set.ToArray() : Array.Empty<string>();
+                bool json = a.Content.Headers.ContentType?.MediaType == "application/json";
+                return ((int)a.StatusCode, json ? JsonDocument.Parse(await a.Content.ReadAsStringAsync()).RootElement.Clone() : default, cookies);
+            }
+            async Task<string> PairPhone(string at, RemoteAuth signIns)
+            {
+                var (status, body, cookies) = await Hub(at, "api/pair", body: new { code = signIns.NewCode(), name = "Phone" });
+                Check(status == 200 && cookies.Length == 0, "Pairing with a hub sets no cookie");
+                return body.GetProperty("token").GetString();
+            }
+            var pt = await PairPhone(p, personalAuth);
+            var wt = await PairPhone(w, workAuth);
+            Check((await Hub(p, "api/state", pt)).Status == 200 && (await Hub(w, "api/state", wt)).Status == 200, "Each hub takes its own token");
+            Check((await Hub(p, "api/state")).Status == 401 && (await Hub(p, "api/state", wt)).Status == 401 && (await Hub(w, "api/state", pt)).Status == 401, "and not the other's");
+            foreach (var path in new[] { "api/events", "api/v2/events" }) Check((await Hub(p, path)).Status == 401 && (await Hub(p, path, pt)).Status == 200, path + " takes the header");
+            foreach (var name in new[] { "skreetos-personal", "skreetos-work", "skreetos", "__Host-skreetos-personal" })
+                Check((await Hub(p, "api/state", cookie: name + "=" + pt)).Status == 401, "A right token in a cookie doesn't count: " + name);
+            foreach (var path in new[] { "", "api/session", "api/state" })
+            {
+                var (_, _, cookies) = await Hub(p, path, pt, cookie: "skreetos-personal=" + pt + "; skreetos-work=" + wt + "; skreetos=" + pt + "; other=1");
+                Check(cookies.Length == 3 && cookies.All(c => c.Contains("expires=Thu, 01 Jan 1970") && !c.Contains(pt) && !c.Contains(wt)), "Old cookies are deleted at /" + path + ": " + cookies.Length);
+            }
+            var session = (await Hub(p, "api/session", pt)).Body;
+            Check(session.GetProperty("paired").GetBoolean() && session.GetProperty("header").GetBoolean() && !(await Ask("session")).GetProperty("header").GetBoolean(), "The page hears which way to sign in");
+            Check((await Hub(p, "api/v2/state", pt)).Status == 404 && (await Hub(site, "api/v2/events", pt)).Status == 401, "No other computers without sync");
+            Check((await Hub(w, "api/unpair", wt, new { })).Status == 200 && (await Hub(w, "api/state", wt)).Status == 401 && (await Hub(p, "api/state", pt)).Status == 200, "Unpairing one leaves the other");
+            await Ask("state");   // the cookie of this computer's own page still counts there
+            await Ask("events/none", expect: 404);
             // Dedicated hubs must also refuse the other profile's host before reading cookies.
             var tailnet = new TailscaleInfo(new[] { IPAddress.Parse("100.64.0.1") }, "hub.test.ts.net", null, false);
             personal.Tailscale = work.Tailscale = tailnet;
@@ -439,7 +471,8 @@ async Task Web()
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{hub.Port}/api/session");
                 request.Headers.Host = name;
-                using var response = await http.SendAsync(request);
+                using var other = new HttpClient(new HttpClientHandler { UseCookies = false });   // a hub deletes the sign-in cookie of the page this test goes on with
+                using var response = await other.SendAsync(request);
                 Check(response.StatusCode == expected, $"Hub host {name}: expected {expected}, got {response.StatusCode}");
             }
             await CheckHost(personal, "100.64.0.1", HttpStatusCode.OK);

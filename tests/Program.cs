@@ -123,6 +123,13 @@ if (args.Contains("--sync-records"))
     return;
 }
 
+if (Array.IndexOf(args, "--sync-phone") is int phone && phone >= 0)
+{
+    using var scratch = new ScratchFolder();
+    await SyncChatsTests.Show(scratch.Path, int.Parse(args[phone + 1]), new RemoteTests.FakeHost());
+    return;
+}
+
 if (args.Contains("--sync-pairing"))
 {
     using var scratch = new ScratchFolder();
@@ -704,12 +711,13 @@ if (args.Contains("--live-approvals")) await LiveApprovals.Run(temp.Path, args.C
 
 ChatPaneIdTests.Run(temp.Path); Console.WriteLine("Chat pane id checks passed.");
 
-// part: owner, copies, records1 or records2, which don't depend on each other. Null: all of them.
+// part: owner, copies, records1, records2 or chats, which don't depend on each other. Null: all of them.
 static async Task RecordChecks(string folder, string part = null)
 {
     if (part is null or "owner") { await SyncOwnerTests.Run(folder); Console.WriteLine("Sync owner checks passed."); }
     if (part is null or "copies") { await SyncReplicaTests.Run(folder); Console.WriteLine("Sync copy checks passed."); }
     if (part is null or "records1" or "records2") { await SyncRecordsTests.Run(folder, part == null ? 0 : part[^1] - '0'); Console.WriteLine("Sync record checks passed."); }
+    if (part is null or "chats") { await SyncChatsTests.Run(folder, () => new RemoteTests.FakeHost()); Console.WriteLine("Sync chat checks passed."); }
 }
 
 static async Task PairingChecks(string folder)

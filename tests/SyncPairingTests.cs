@@ -96,7 +96,9 @@ static class SyncPairingTests
         public Profile? Kind;
         public SyncBinding Copy;
         public int Retries;
+        public readonly List<int> Waits = new();   // seconds, before each new try
         public SyncPc Sync;
+        public ILocalChats Local;   // counts from the next Restart
 
         public Pc(Profile kind, Profile? database = null)
         {
@@ -108,7 +110,7 @@ static class SyncPairingTests
         // As after closing and starting SkreetOs again: only what was saved is left. The copy goes through JSON, as config.json does.
         public void Restart(string protocol = SyncRules.Protocol) => Sync = new SyncPc(Store, () => Kind, () => Device, Vault,
             () => JsonSerializer.Deserialize<SyncBinding>(JsonSerializer.Serialize(Copy)), b => Copy = b)
-            { Protocol = protocol, Every = TimeSpan.FromMilliseconds(20), Pause = async (_, stop) => { Retries++; await Task.Delay(20, stop); } };
+            { Protocol = protocol, Every = TimeSpan.FromMilliseconds(20), EveryLive = TimeSpan.FromMilliseconds(20), Local = Local, Pause = async (wait, stop) => { Retries++; lock (Waits) Waits.Add(wait); await Task.Delay(20, stop); } };
 
         public string State => Dump(Store) + Vault.Token + JsonSerializer.Serialize(Copy);
 

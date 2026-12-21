@@ -22,7 +22,7 @@ namespace SkreetOs
         static readonly TimeSpan Answer = TimeSpan.FromMinutes(2), SayAgain = TimeSpan.FromMinutes(1);
 
         readonly string profileId;
-        readonly Func<object, Task> send;
+        readonly Func<object, SyncOrder, Task> send;
         readonly SyncReplica copies;
         // Each side waits for an answer before it sends more, so there are never many.
         readonly Channel<object> answers = Channel.CreateBounded<object>(MostAnswers);
@@ -48,7 +48,7 @@ namespace SkreetOs
         public TimeSpan Every { get; init; } = TimeSpan.FromSeconds(1);
 
         // send: finishes a message once it has begun, whatever else stops.
-        public SyncFlow(string profileId, SyncReplica copies, Func<object, Task> send) => (this.profileId, this.copies, this.send) = (profileId, copies, send);
+        public SyncFlow(string profileId, SyncReplica copies, Func<object, SyncOrder, Task> send) => (this.profileId, this.copies, this.send) = (profileId, copies, send);
 
         // Where a copy ends, and how new its records are.
         readonly record struct Place(SyncPosition At, SyncPosition Seen);
@@ -63,7 +63,7 @@ namespace SkreetOs
 
         async Task Answers(CancellationToken stop)
         {
-            await foreach (var a in answers.Reader.ReadAllAsync(stop)) await send(a);
+            await foreach (var a in answers.Reader.ReadAllAsync(stop)) await send(a, SyncOrder.Live);
         }
 
         async Task Send(CancellationToken stop)
@@ -74,7 +74,7 @@ namespace SkreetOs
             {
                 type = "have", profileId, keys = Keys?.Invoke(),
                 owners = copies.Owners().Select(o => (Owner: o, Seen: copies.Seen(o), At: copies.Position(o))).Where(x => x.At != null).Select(x => new { owner = Id(x.Owner), rev = x.At.Rev, changeId = x.At.ChangeId, seen = Wire(x.Seen) }).ToArray()
-            });
+            }, SyncOrder.Live);
             var at = await have.Task.WaitAsync(stop);   // a version without records never says, and then gets none
             UpToDate?.Invoke(false);
             bool first = true;
@@ -88,7 +88,7 @@ namespace SkreetOs
                 if (sent && AfterOwn != null) await AfterOwn();
                 if (sent || first || Now() - said >= SayAgain || Now() < said)
                 {
-                    await send(new { type = "synced", profileId, owner = Id(Own.Owner) });
+                    await send(new { type = "synced", profileId, owner = Id(Own.Owner) }, SyncOrder.Records);
                     said = Now();
                     UpToDate?.Invoke(true);
                 }
@@ -104,7 +104,7 @@ namespace SkreetOs
             if (Relayed == null) return null;
             var list = Relayed().Select(s => s.Owner).Append(Own.Owner).ToHashSet();
             if (told?.SetEquals(list) == true) return told;
-            await send(new { type = "computers", profileId, owners = list.Select(Id).ToArray() });
+            await send(new { type = "computers", profileId, owners = list.Select(Id).ToArray() }, SyncOrder.Live);
             return list;
         }
 
@@ -122,15 +122,15 @@ namespace SkreetOs
                     if (ReferenceEquals(s, Own)) UpToDate?.Invoke(false);
                     var id = SkreetStore.NewUid();
                     long count = 0;
-                    await send(new { type = "snapshot.begin", profileId, owner, id, rev = all.At.Rev, changeId = all.At.ChangeId });
+                    await send(new { type = "snapshot.begin", profileId, owner, id, rev = all.At.Rev, changeId = all.At.ChangeId }, SyncOrder.Snapshot);
                     foreach (var part in all.Parts)
                     {
                         stop.ThrowIfCancellationRequested();
                         count += part.Count;
-                        await send(new { type = "snapshot.records", profileId, owner, id, records = part.ToArray<object>() });
+                        await send(new { type = "snapshot.records", profileId, owner, id, records = part.ToArray<object>() }, SyncOrder.Snapshot);
                     }
                     var last = all.Seen?.Invoke() ?? all.At;
-                    await Acknowledged(s.Owner, all.At, new { type = "snapshot.end", profileId, owner, id, count, seen = Wire(last) }, stop);
+                    await Acknowledged(s.Owner, all.At, new { type = "snapshot.end", profileId, owner, id, count, seen = Wire(last) }, SyncOrder.Snapshot, stop);
                     at[s.Owner] = new(all.At, last);
                     continue;
                 }
@@ -140,16 +140,16 @@ namespace SkreetOs
                 {
                     type = "changes", profileId, owner, from = Wire(batch.From), to = Wire(batch.To), seen = Wire(batch.Seen ?? batch.To),
                     records = batch.Records.ToArray<object>()
-                }, stop);
+                }, SyncOrder.Records, stop);
                 at[s.Owner] = new(batch.To, batch.Seen ?? batch.To);
             }
         }
 
-        async Task Acknowledged(Guid owner, SyncPosition at, object message, CancellationToken stop)
+        async Task Acknowledged(Guid owner, SyncPosition at, object message, SyncOrder order, CancellationToken stop)
         {
             var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (gate) waiting = (owner, at, done);
-            await send(message);
+            await send(message, order);
             await done.Task.WaitAsync(Answer, stop);   // TimeoutException: the connection starts again
         }
 
@@ -220,10 +220,13 @@ namespace SkreetOs
         // Whose records they are comes before what's in them.
         void Allowed(JsonElement m) => Writing(SyncRules.Owners(m).ToHashSet(), () => { });
         void Write(JsonElement m, Action<Guid> what) => Writing(new[] { Owner(m) }, () => what(Owner(m)));
-        void Ack(JsonElement m, SyncPosition at)
+        void Ack(JsonElement m, SyncPosition at) => Reply(new { type = "ack", profileId, owner = Id(Owner(m)), rev = at.Rev, changeId = at.ChangeId });
+
+        // Goes out by itself, so whoever takes messages never waits for the network.
+        public void Reply(object answer)
         {
             // Someone who keeps sending without listening doesn't get to fill the memory.
-            if (!answers.Writer.TryWrite(new { type = "ack", profileId, owner = Id(Owner(m)), rev = at.Rev, changeId = at.ChangeId })) throw SyncRules.Refusal(SyncCode.Malformed);
+            if (!answers.Writer.TryWrite(answer)) throw SyncRules.Refusal(SyncCode.Malformed);
         }
 
         // The task numbers a hub says are taken, by prefix.
@@ -251,14 +254,16 @@ namespace SkreetOs
         }
 
         // ---------------- a whole session ----------------
-        // Does both until one of them ends or fails; what the first one did is the result.
-        public static async Task Session(Func<CancellationToken, Task> one, Func<CancellationToken, Task> other, CancellationToken stop)
+        public static Task Session(Func<CancellationToken, Task> one, Func<CancellationToken, Task> other, CancellationToken stop) => Session(stop, one, other);
+
+        // Does all of them until one ends or fails; what the first one did is the result.
+        public static async Task Session(CancellationToken stop, params Func<CancellationToken, Task>[] parts)
         {
-            using var both = CancellationTokenSource.CreateLinkedTokenSource(stop);
-            Task a = one(both.Token), b = other(both.Token);
-            var first = await Task.WhenAny(a, b);
-            both.Cancel();
-            try { await Task.WhenAll(a, b); } catch (Exception) { }
+            using var all = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            var running = parts.Select(p => p(all.Token)).ToArray();
+            var first = await Task.WhenAny(running);
+            all.Cancel();
+            try { await Task.WhenAll(running); } catch (Exception) { }
             await first;
         }
     }

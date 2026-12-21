@@ -16,9 +16,9 @@ namespace SkreetOs
     // them, and they send everything again, so a damaged file is thrown away. One lock around every call: any thread may use it.
     internal sealed class SyncReplica : IDisposable
     {
-        // Another number: the file is made again. The name and the profile_id of the stamp table stay the same in every version, and so does
-        // application_id, or a later version couldn't tell whose file it is.
-        const int Schema = 1;
+        // Another number: the file is made again, except that 1 only lacks the chat text. The name and the profile_id of the stamp table stay
+        // the same in every version, and so does application_id, or a later version couldn't tell whose file it is.
+        const int Schema = 2;
         const string Tables = """
             CREATE TABLE stamp(
               id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -71,7 +71,26 @@ namespace SkreetOs
               data TEXT NOT NULL,
               PRIMARY KEY(owner, type, uid))
             """;
-        static readonly string[] OwnerTables = { "owners", "records", "lines", "highest_keys", "staging", "staged" };
+        // The messages of its chats (7.4). texts says which load of a chat is the one to show, and the number after its last message. Messages of
+        // another load are still coming in; they take over in one step.
+        const string TextTables = """
+            CREATE TABLE texts(
+              owner TEXT NOT NULL,
+              chat TEXT NOT NULL,
+              load TEXT NOT NULL,
+              next INTEGER NOT NULL,
+              edits INTEGER NOT NULL DEFAULT 0,
+              active_at TEXT NOT NULL,
+              PRIMARY KEY(owner, chat));
+            CREATE TABLE messages(
+              owner TEXT NOT NULL,
+              chat TEXT NOT NULL,
+              load TEXT NOT NULL,
+              n INTEGER NOT NULL,
+              data TEXT NOT NULL,
+              PRIMARY KEY(owner, chat, load, n))
+            """;
+        static readonly string[] OwnerTables = { "owners", "records", "lines", "highest_keys", "staging", "staged", "texts", "messages" };
 
         static readonly TimeSpan KeepLines = TimeSpan.FromDays(30);
         const string CouldNotSave = "SkreetOs couldn't save the copy; the disk may be full.";
@@ -81,6 +100,10 @@ namespace SkreetOs
         // Another number after the file had to be made again: whoever counted on what was in it has to ask anew.
         public int Generation => Volatile.Read(ref generation);
         int generation;
+
+        // Goes up with everything that's saved or deleted, so whoever shows the copies knows when to read them again.
+        public long Changes => Interlocked.Read(ref changes);
+        long changes;
 
         readonly object gate = new();
         readonly string file, profileId;
@@ -180,7 +203,7 @@ namespace SkreetOs
             {
                 if (!IsKind(file, kind)) return false;
                 if (StampOf(file) != profileId) throw Refuse($"{file} holds copies from another {Profiles.Name(kind)} hub.");
-                return Look(file, "PRAGMA user_version").FirstOrDefault()?.Values.First() == Schema.ToString();
+                return Look(file, "PRAGMA user_version").FirstOrDefault()?.Values.First() is "1" or "2";
             }
             catch (DamagedException) { return false; }
         }
@@ -208,7 +231,7 @@ namespace SkreetOs
                 db.InTransaction(() =>
                 {
                     db.Exec("PRAGMA application_id=" + Mark(kind));
-                    foreach (var sql in Tables.Split(';')) db.Exec(sql);
+                    foreach (var sql in Tables.Split(';').Concat(TextTables.Split(';'))) db.Exec(sql);
                     db.Exec("INSERT INTO stamp(id, profile_id) VALUES(1, ?)", profileId);
                     db.Exec("PRAGMA user_version=" + Schema);
                     return 0;
@@ -239,6 +262,9 @@ namespace SkreetOs
                 opened.Exec("PRAGMA secure_delete=ON");    // what's deleted is overwritten too
                 opened.Exec("PRAGMA temp_store=MEMORY");   // VACUUM would put everything in a temporary file elsewhere
                 if (opened.Scalar("PRAGMA quick_check(1)") as string != "ok") throw new DamagedException("Damaged.");
+                if ((long)opened.Scalar("PRAGMA user_version") == 1)
+                    opened.InTransaction(() => { foreach (var sql in TextTables.Split(';')) opened.Exec(sql); return opened.Exec("PRAGMA user_version=" + Schema); });
+                if (opened.Exec(DropUnfinished) > 0) opened.Exec("UPDATE stamp SET unclean=1");
                 // Snapshots that were broken off.
                 if (opened.Scalar("SELECT 1 FROM staging LIMIT 1") != null)
                     opened.InTransaction(() => { opened.Exec("DELETE FROM staged"); return opened.Exec("DELETE FROM staging"); });
@@ -280,6 +306,7 @@ namespace SkreetOs
             Interlocked.Increment(ref generation);
             db?.Dispose();
             db = null;
+            Interlocked.Increment(ref changes);
             Erase(file);
             Start();
         }
@@ -289,7 +316,11 @@ namespace SkreetOs
             try { action(); } catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or DamagedException or SyncRefusedException) { }
         }
 
-        T Save<T>(Func<T> body) => Do(CouldNotSave, () => db.InTransaction(body));
+        T Save<T>(Func<T> body)
+        {
+            try { return Do(CouldNotSave, () => db.InTransaction(body)); }
+            finally { Interlocked.Increment(ref changes); }
+        }
 
         // ---------------- what's there ----------------
         static string Id(Guid id) => SyncId.ToDatabase(id);
@@ -341,9 +372,17 @@ namespace SkreetOs
                     (IReadOnlyDictionary<string, long>)counts);
         });
 
-        public IReadOnlyList<ISyncRecord> Records(Guid owner) => Do(CouldNotRead, () =>
-            db.Query("SELECT * FROM records WHERE owner=? ORDER BY type, uid", Id(owner))
-              .Select(r => RecordOf((string)r["type"], (string)r["uid"], owner, (long)r["rev"], (string)r["change_id"], (string)r["data"])).ToList());
+        // had: what this gave before. Only what's new since then is read and filtered again, which is nearly all of the work.
+        public IReadOnlyList<ISyncRecord> Records(Guid owner, IReadOnlyList<ISyncRecord> had = null) => Do(CouldNotRead, () =>
+        {
+            var id = Id(owner);
+            var before = (had ?? Array.Empty<ISyncRecord>()).ToDictionary(r => (r.Type, Id(r.Uid), r.Rev, Id(r.ChangeId)));
+            return db.Query("SELECT type, uid, rev, change_id FROM records WHERE owner=? ORDER BY type, uid", id).Select(r =>
+            {
+                var (type, uid, rev, change) = ((string)r["type"], (string)r["uid"], (long)r["rev"], (string)r["change_id"]);
+                return before.GetValueOrDefault((type, uid, rev, change)) ?? RecordOf(type, uid, owner, rev, change, DataOf(id, type, uid));
+            }).ToList();
+        });
 
         // data: null = deleted.
         static ISyncRecord RecordOf(string type, string uid, Guid owner, long rev, string changeId, string data)
@@ -503,9 +542,97 @@ namespace SkreetOs
                 if (gone.Count > 0) db.Exec("UPDATE stamp SET unclean=1");
                 return 0;
             });
-            if ((long)db.Scalar("SELECT unclean FROM stamp") != 0) Clean();
+            CleanIfNeeded();
             return 0;
         });
+
+        void CleanIfNeeded()
+        {
+            Interlocked.Increment(ref changes);
+            if ((long)db.Scalar("SELECT unclean FROM stamp") == 1) Clean();
+        }
+
+        // ---------------- chat text ----------------
+        public const int KeepMessages = 500, MostInOne = 200;
+        public static readonly TimeSpan KeepText = TimeSpan.FromDays(30);   // after the chat was last used
+
+        const string DropUnfinished = "DELETE FROM messages WHERE NOT EXISTS (SELECT 1 FROM texts t WHERE t.owner=messages.owner AND t.chat=messages.chat AND t.load=messages.load)";
+
+        // Messages first, first+1, … of one load of a chat. A message with a number that's there already replaces it. start: the first ones of a
+        // load that's new here; what's shown stays until more is false, and then goes in the same step.
+        public void SaveText(Guid owner, Guid chat, Guid load, long first, IReadOnlyList<SyncMessage> messages, bool start, bool more, DateTime active)
+        {
+            if (owner == Guid.Empty || chat == Guid.Empty || load == Guid.Empty || first < 0 || first > int.MaxValue || messages.Count is 0 or > MostInOne) throw SyncRules.Refusal(SyncCode.Malformed);
+            string o = Id(owner), c = Id(chat), l = Id(load);
+            long next = first + messages.Count;
+            Save(() =>
+            {
+                var shown = db.Query("SELECT load, next FROM texts WHERE owner=? AND chat=?", o, c).Select(r => ((string)r["load"], (long)r["next"])).FirstOrDefault();
+                bool current = shown.Item1 == l;
+                if (current)
+                {
+                    if (first > shown.Item2) throw new SyncTroubleException(NotThere);
+                    next = Math.Max(next, shown.Item2);
+                }
+                else if (start) db.Exec("DELETE FROM messages WHERE owner=? AND chat=? AND load IS NOT ?", o, c, shown.Item1);
+                else if (db.Scalar("SELECT MAX(n) FROM messages WHERE owner=? AND chat=? AND load=?", o, c, l) is not long last || first > last + 1) throw new SyncTroubleException(NotThere);
+                for (int i = 0; i < messages.Count; i++)
+                    db.Exec("INSERT OR REPLACE INTO messages(owner, chat, load, n, data) VALUES(?,?,?,?,?)", o, c, l, first + i, JsonSerializer.Serialize(messages[i], JsonSerializerOptions.Web));
+                if (current || !more)
+                {
+                    db.Exec("INSERT INTO texts(owner, chat, load, next, active_at, edits) VALUES(?,?,?,?,?,?) ON CONFLICT(owner, chat) DO UPDATE SET load=excluded.load, next=excluded.next, edits=edits+1, active_at=excluded.active_at",
+                        o, c, l, next, active, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());   // so a version never comes back after the text was deleted
+                    db.Exec("DELETE FROM messages WHERE owner=? AND chat=? AND (load<>? OR n<?)", o, c, l, next - KeepMessages);
+                }
+                return 0;
+            });
+        }
+
+        // What the owner is told is here: for each chat its load and the number of the message expected next.
+        public IReadOnlyList<(Guid Chat, Guid Load, long Next)> Texts(Guid owner) => Do(CouldNotRead, () =>
+            db.Query("SELECT chat, load, next FROM texts WHERE owner=?", Id(owner)).Select(r => (SyncId.FromDatabase((string)r["chat"]), SyncId.FromDatabase((string)r["load"]), (long)r["next"])).ToList());
+
+        // Another one whenever the chat's messages changed. Only chats that have any.
+        public IReadOnlyDictionary<Guid, string> TextVersions(Guid owner) => Do(CouldNotRead, () =>
+            db.Query("SELECT chat, load, edits FROM texts WHERE owner=?", Id(owner)).ToDictionary(r => SyncId.FromDatabase((string)r["chat"]), r => ((string)r["load"])[..8] + "." + r["edits"]));
+
+        // The newest messages before a number (null = from the end), oldest first, and the number of the first one. Null: there's no text of this chat.
+        public (long First, bool Earlier, IReadOnlyList<SyncMessage> Messages)? Text(Guid owner, Guid chat, int most, long? before = null) => Do(CouldNotRead, () =>
+        {
+            string o = Id(owner), c = Id(chat);
+            if (db.Scalar("SELECT load FROM texts WHERE owner=? AND chat=?", o, c) is not string load) return ((long, bool, IReadOnlyList<SyncMessage>)?)null;
+            var rows = db.Query("SELECT n, data FROM messages WHERE owner=? AND chat=? AND load=? AND n < ? ORDER BY n DESC LIMIT ?", o, c, load, before ?? long.MaxValue, most + 1);
+            bool earlier = rows.Count > most;
+            var shown = rows.Take(most).Reverse().ToList();
+            try { return (shown.Count == 0 ? 0 : (long)shown[0]["n"], earlier, shown.Select(r => JsonSerializer.Deserialize<SyncMessage>((string)r["data"], JsonSerializerOptions.Web)).ToList()); }
+            catch (JsonException ex) { throw new DamagedException("A stored message can't be read.", ex); }
+        });
+
+        // The person turned it off.
+        public void RemoveText(Guid owner) => DeleteText(() =>
+            db.Exec("DELETE FROM messages WHERE owner=?", Id(owner)) + db.Exec("DELETE FROM texts WHERE owner=?", Id(owner)));
+
+        // Chats nobody used for so long. A first copy that's still coming in isn't in texts yet, and stays.
+        public void PruneText(DateTime before) => DeleteText(() =>
+            db.Exec("DELETE FROM messages WHERE EXISTS (SELECT 1 FROM texts t WHERE t.owner=messages.owner AND t.chat=messages.chat AND t.active_at < ?)", before) +
+            db.Exec("DELETE FROM texts WHERE active_at < ?", before));
+
+        // delete: how many rows went.
+        void DeleteText(Func<int> delete) => Do(CouldNotSave, () =>
+        {
+            db.InTransaction(() =>
+            {
+                db.Exec("UPDATE stamp SET unclean=1 WHERE unclean=2 OR ?", delete() > 0 ? 1 : 0);
+                return 0;
+            });
+            CleanIfNeeded();
+            return 0;
+        });
+
+        // A load that was broken off with the connection.
+        // unclean 2: some of it can still be in the file. That's cleaned up with the next text that's deleted, or at the next start: not
+        // now, since that takes a while and the PC is waiting.
+        public void DropUnfinishedText(Guid owner) => Save(() => db.Exec(DropUnfinished + " AND owner=?", Id(owner)) > 0 ? db.Exec("UPDATE stamp SET unclean=2 WHERE unclean=0") : 0);
 
         // secure_delete overwrites what's deleted, but not what SQLite left behind when it moved rows between pages, or what's in the -wal
         // file. So the file is written anew. The records are gone already: if this fails, the next Remove or Open does it.

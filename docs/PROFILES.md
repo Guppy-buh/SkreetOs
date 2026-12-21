@@ -32,7 +32,7 @@ Without a terminal (a service, for example) it refuses until it's told.
 | Claude Code sign-in, settings, chats | `%USERPROFILE%\.claude\`, `.claude.json` | `.skreetos-work\accounts\claude\` |
 | Codex | `%USERPROFILE%\.codex\` | `.skreetos-work\accounts\codex\` |
 | Gemini CLI | `%USERPROFILE%\.gemini\` | `.skreetos-work\accounts\gemini\.gemini\` |
-| Phone sign-in cookie | `skreetos` | `skreetos-work` |
+| Phone sign-in cookie (Windows; a hub uses none) | `skreetos` | `skreetos-work` |
 
 On Linux the data folders are `~/.local/share/skreetos[-work]` and `~/.config/skreetos[-work]`, and the install's own files
 (the hook and `install-profile.json`) are in `~/.local/share/skreetos-install`. Older Linux builds kept them in

@@ -1,15 +1,18 @@
 'use strict';
-// The phone web app. One page: the address after # picks the view, /api/events keeps `state` current, and the view is
-// drawn again when a part it shows changes. Text from SkreetOs only ever enters the page as text, never as HTML.
+// The phone web app. One page: the address after # picks the view, live updates (connection.js) keep `state` current, and the view
+// is drawn again when a part it shows changes. A hub also sends what its PCs told it (computers, other…): to look at only. Text from SkreetOs only ever enters the page as text, never as HTML.
 
 const $ = id => document.getElementById(id);
 const main = $('main'), composer = $('composer'), box = $('text');
-const state = { tasks: [], agents: [], needs: [], approvals: [], orchestrator: { messages: [] }, options: { folders: [], providers: [] } };
+const state = { tasks: [], agents: [], needs: [], approvals: [], orchestrator: { messages: [] }, options: { folders: [], providers: [] },
+  computers: [], otherTasks: [], otherChats: [], otherNeeds: [], otherApprovals: [] };
 const columns = { Backlog: 'Backlog', InProgress: 'In progress', Qa: 'QA', Resolved: 'Resolved', Cancelled: 'Cancelled' };
 const attached = {};          // files added to the unsent message per view (`new` for a new agent), uploading or uploaded
 const drafts = {};            // unsent text per view, so a live update or a tab switch never loses it
 let paired = null, loaded = false, filter = 'Open', view = { parts: [] };
 let chat = null, detail = null;   // the open agent's messages, the open task's prompt
+let copy = null, copyDetail = null;   // the same of another computer
+let hub = false;                  // the page of a hub: signs in with a header
 let changes = null, diff = null;  // a task's changed files, one file's diff
 
 // ---------------- small helpers ----------------
@@ -24,7 +27,7 @@ function h(what, props, ...children) {
     else if (k in e) e[k] = v;
     else e.setAttribute(k, v);
   }
-  e.append(...children.flat().filter(c => c != null && c !== false && c !== ''));
+  e.append(...children.flat(Infinity).filter(c => c != null && c !== false && c !== ''));
   return e;
 }
 
@@ -38,15 +41,15 @@ function toast(text, failed) {
 }
 
 async function api(path, body) {
-  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 60000);   // a dead connection would keep its button disabled for good
+  const token = signIn.token, stop = new AbortController(), timer = setTimeout(() => stop.abort(), 60000);   // a dead connection would keep its button disabled for good
   let r, data;
   try {
-    r = await fetch('/api/' + path, { signal: stop.signal, ...body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } });
+    r = await fetch('/api/' + path, { signal: stop.signal, headers: { ...signIn.headers(), ...body && { 'Content-Type': 'application/json' } }, ...body && { method: 'POST', body: JSON.stringify(body) } });
     data = await r.json().catch(e => { if (stop.signal.aborted) throw e; return {}; });
   } catch {
     throw new Error(body ? "Couldn't reach SkreetOs, so this may not have gone through. Check before trying again." : "Couldn't reach SkreetOs.");
   } finally { clearTimeout(timer); }
-  if (r.status === 401) signedOut();
+  if (r.status === 401) signedOut(token);
   if (!r.ok) throw Object.assign(new Error(data.error || 'SkreetOs answered with an error (' + r.status + ').'), { secret: data.secret });
   return data;
 }
@@ -131,6 +134,12 @@ const time = at => {
   const d = new Date(at), today = new Date().toDateString() === d.toDateString();
   return d.toLocaleString([], today ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 };
+// How long ago, kept current by tick().
+const ago = at => {
+  const s = Math.max(0, (Date.now() - new Date(at)) / 1000);
+  return s < 60 ? 'just now' : s < 3600 ? Math.floor(s / 60) + ' min ago' : s < 86400 ? Math.floor(s / 3600) + ' h ago' : s < 172800 ? 'yesterday' : Math.floor(s / 86400) + ' days ago';
+};
+const agoText = at => { const e = h('span', { title: time(at) }, ago(at)); e.dataset.ago = at; return e; };
 const folderName = f => (f || '').split(/[\\/]/).filter(Boolean).pop() || f;
 
 // ---------------- markdown, as far as chats need it ----------------
@@ -247,6 +256,85 @@ async function loadDiff(id, file) {
   if (diff === want && view.name === 'diff') redraw();
 }
 
+// ---------------- the hub's other computers, to look at only ----------------
+const others = () => state.computers.filter(c => !c.here);
+const computer = uid => state.computers.find(c => c.uid === uid);
+const nameOf = uid => computer(uid)?.name || 'another computer';
+
+// Online, or when it was last seen, and how old the copy is when that's something else.
+function presence(c) {
+  if (c.online) return h('span.end', null, c.copiedUtc ? 'Online' : 'Online · first copy on its way');
+  const old = c.copiedUtc && (!c.lastSeenUtc || new Date(c.lastSeenUtc) - new Date(c.copiedUtc) > 120000);
+  return h('span.end', null, c.lastSeenUtc ? ['Last seen ', agoText(c.lastSeenUtc)] : 'Not connected yet', old && [' · copy from ', agoText(c.copiedUtc)]);
+}
+const computerHead = c => h('h2.computer', null, h('span.dot.' + (c.online ? 'Online' : 'Idle'), null, c.name), presence(c));
+// This hub's own part of a list. Only when there are others, so a page without any looks as it always did.
+const ownHead = () => { const c = state.computers.find(c => c.here); return c && others().length > 0 && h('h2.computer', null, h('span.dot.Online', null, c.name), h('span.end', null, 'This hub')); };
+const lookOnly = uid => h('p.note', null, `This is on ${nameOf(uid)}. You can only look at it here; to change it, use SkreetOs on that computer.`);
+
+const copiedTaskCard = t => h('a.card', { href: '#ptask/' + t.uid }, taskMeta(t), h('h2', null, t.title),
+  t.agents.slice(-2).map(a => h('p.meta', null, h('span.dot.' + (a.tone || 'Idle'), null, a.text))),
+  t.schedule && h('p.meta', null, t.schedule));
+
+const copiedChatCard = c => h('a.card', { href: '#pchat/' + c.uid },
+  h('div.meta', null, h('span.dot.' + (c.tone || 'Idle'), null, c.state), c.taskKey && h('span.mono', null, c.taskKey), h('span.end', null, c.tool)),
+  h('h2', null, c.name), c.title && c.title !== c.name && h('p', null, c.title), c.activity ? h('p.meta', null, c.activity) : !c.tone && h('p.meta', null, 'Used ', agoText(c.lastActiveUtc)));
+
+function copiedApproval(p) {
+  const left = h('span.end.countdown');
+  left.dataset.until = p.expiresUtc;
+  return h('div.card' + (p.risk === 'High' ? '.high' : ''), null,
+    h('div.meta', null, h('span.dot.NeedsYou', null, p.agent + ' asks'), left),
+    h('h3', null, inline(p.summary || p.tool)),
+    p.risk !== 'Low' && h('p' + (p.risk === 'High' ? '.critical' : '.p-high'), null, (p.risk === 'High' ? 'High risk' : 'Check') + (p.riskReason ? ': ' + p.riskReason : '')),
+    p.detail && h('pre.wrap', null, p.detail), p.folder && h('p.meta.mono', null, p.folder),
+    h('p.note', null, `Answer it on ${nameOf(p.owner)}.`));
+}
+
+async function loadCopiedDetail(uid) {
+  const want = copyDetail = { uid };
+  try { want.data = await api('v2/tasks/' + encodeURIComponent(uid)); } catch { return; }
+  if (copyDetail === want && view.name === 'ptask') redraw();
+}
+
+// Whether the messages on the page aren't the ones the hub has. After a failure only once in a while: every redraw asks.
+const copyRetry = 5000;
+const copyDue = c => copy.rev !== c.rev && !(Date.now() - copy.failed < copyRetry);
+
+// The newest messages again; earlier ones that were opened stay when they're of the same numbering and nothing is missing in between.
+async function loadCopy(c) {
+  const want = copy;
+  if (want.loading) return;
+  want.loading = true;
+  try {
+    const r = await api(`v2/chats/${encodeURIComponent(c.uid)}/messages`), had = want.messages || [], load = (c.rev || '').split('.')[0];
+    const before = want.load === load && r.first <= want.first + had.length ? had.slice(0, Math.max(0, r.first - want.first)) : [];
+    if (!before.length) Object.assign(want, { first: r.first, earlier: r.earlier });
+    Object.assign(want, { load, messages: [...before, ...r.messages], problem: null });
+    want.rev = c.rev;
+  } catch (e) {
+    want.problem = e.message;
+    want.failed = Date.now();
+    setTimeout(() => copy === want && view.name === 'pchat' && redraw(), copyRetry);   // which asks again
+  }
+  want.loading = false;
+  if (copy === want && view.name === 'pchat') redraw();
+}
+
+async function loadEarlier(b) {
+  const want = copy, load = want.load;
+  b.disabled = true;
+  try {
+    const r = await api(`v2/chats/${encodeURIComponent(want.uid)}/messages?before=${want.first}`);
+    if (copy !== want || want.load !== load || r.first + r.messages.length !== want.first) return;   // it changed meanwhile
+    const from = main.scrollHeight - main.scrollTop;
+    Object.assign(want, { first: r.first, earlier: r.earlier, messages: [...r.messages, ...want.messages] });
+    draw();
+    main.scrollTop = main.scrollHeight - from;   // what you were reading stays where it is
+  } catch (e) { toast(e.message, true); }
+  finally { b.disabled = false; }
+}
+
 const counts = c => [h('span.added', null, '+' + c.added), h('span.removed', null, '−' + c.removed)];
 const changeMeta = c => h('div.meta', null, h('span.' + c.kind, null, c.kind[0].toUpperCase() + c.kind.slice(1)),
   h('span.end.mono.counts', null, c.note || counts(c)));
@@ -265,17 +353,24 @@ let triedCode = null;   // the pairing code this page has already sent by itself
 const views = {
   tasks() {
     const groups = { Open: t => !closed(t), Backlog: t => t.status === 'Backlog', InProgress: t => t.status === 'InProgress', Qa: t => t.status === 'Qa', Closed: closed };
-    const shown = state.tasks.filter(groups[filter]);
+    const shown = state.tasks.filter(groups[filter]), all = [...state.tasks, ...state.otherTasks];
+    const notice = state.computers.find(c => c.here)?.notice;
     return {
-      title: 'Tasks', tab: 'tasks', parts: ['tasks'],
+      title: 'Tasks', tab: 'tasks', parts: ['tasks', 'computers', 'otherTasks'],
       action: { label: 'New task', run: () => location.hash = 'new' },
       nodes: [
         newAgent(),
         h('div.filters', { role: 'group', 'aria-label': 'Show' }, Object.keys(groups).map(g =>
           h('button', { type: 'button', 'aria-pressed': String(filter === g), onclick: () => { filter = g; draw(); } },
-            (columns[g] || g) + ' ' + state.tasks.filter(groups[g]).length))),
+            (columns[g] || g) + ' ' + all.filter(groups[g]).length))),
+        notice && h('p.note', null, notice),
+        ownHead(),
         shown.map(taskCard),
-        !shown.length && h('p.empty', null, !loaded ? 'Loading…' : filter === 'Open' ? 'No open tasks. Tap New task to file one.' : 'Nothing here.')
+        !shown.length && h('p.empty', null, !loaded ? 'Loading…' : filter === 'Open' ? 'No open tasks. Tap New task to file one.' : 'Nothing here.'),
+        others().map(c => {
+          const theirs = state.otherTasks.filter(t => t.owner === c.uid && groups[filter](t));
+          return [computerHead(c), theirs.map(copiedTaskCard), !theirs.length && h('p.none', null, c.copiedUtc ? filter === 'Open' ? 'No open tasks.' : 'Nothing here.' : 'Nothing copied yet.')];
+        })
       ]
     };
   },
@@ -306,6 +401,50 @@ const views = {
           confirmButton('launch ' + t.id + p.id, '', p.name, 'Tap again to start ' + p.name, b => act(b, `tasks/${t.id}/launch`, { provider: p.id })))),
         d?.prompt && h('p.section', null, 'Prompt'), d?.prompt && h('pre.wrap', null, d.prompt),
         d?.folder && h('p.section', null, 'Folder'), d?.folder && h('p.mono.meta', null, d.folder)
+      ]
+    };
+  },
+
+  // A task and a chat of another computer.
+  ptask(uid) {
+    const t = state.otherTasks.find(t => t.uid === uid), c = t && computer(t.owner);
+    if (!t) return { title: 'Task', tab: 'tasks', back: 'tasks', parts: ['otherTasks'], nodes: [h('p.empty', null, loaded ? 'The hub has no copy of that task any more.' : 'Loading…')] };
+    if (copyDetail?.uid !== uid) loadCopiedDetail(uid);
+    const d = copyDetail.data;
+    return {
+      title: t.key, tab: 'tasks', back: 'tasks', parts: ['otherTasks', 'computers'],
+      nodes: [
+        c && computerHead(c), h('h2', null, t.title), taskMeta(t), t.schedule && h('p.meta', null, t.schedule), lookOnly(t.owner),
+        d?.summary && h('p.lead', null, d.summary),
+        t.agents.length > 0 && h('p.section', null, 'Agents'),
+        t.agents.map(a => h(a.chatUid ? 'a.card' : 'div.card', { href: a.chatUid && '#pchat/' + a.chatUid }, h('span.dot.' + (a.tone || 'Idle'), null, a.text))),
+        t.branch && h('p.section', null, 'Branch'), t.branch && h('p.mono.meta', null, t.branch),
+        d?.prompt && h('p.section', null, 'Prompt'), d?.prompt && h('pre.wrap', null, d.prompt),
+        d?.folder && h('p.section', null, 'Folder'), d?.folder && h('p.mono.meta', null, d.folder)
+      ]
+    };
+  },
+
+  pchat(uid) {
+    const a = state.otherChats.find(c => c.uid === uid), c = a && computer(a.owner);
+    if (!a) return { title: 'Chat', tab: 'agents', back: 'agents', parts: ['otherChats'], nodes: [h('p.empty', null, loaded ? 'The hub has no copy of that chat any more.' : 'Loading…')] };
+    if (copy?.uid !== uid) copy = { uid };
+    if (!a.rev) copy = { uid };   // turned off meanwhile: what was read goes too
+    else if (copyDue(a)) loadCopy(a);
+    const working = a.tone === 'Working' || a.tone === 'NeedsYou';
+    return {
+      title: a.name, tab: 'agents', back: 'agents', parts: ['otherChats', 'otherApprovals', 'computers'], follow: true,
+      nodes: [
+        c && computerHead(c),
+        h('div.meta', null, h('span.dot.' + (a.tone || 'Idle'), null, a.state), h('span', null, a.tool), a.taskUid && h('a.mono', { href: '#ptask/' + a.taskUid }, a.taskKey || 'Task')),
+        lookOnly(a.owner),
+        !a.rev && h('p.empty', null, !c?.chatText ? `${nameOf(a.owner)} doesn't copy its chat messages. To see them here, turn it on there: Settings → Connections → SkreetOs hub → Also copy chat messages.` : 'No messages of this chat were copied yet.'),
+        a.rev && copy.earlier && h('div.row.middle', null, button('', 'Show earlier messages', loadEarlier)),
+        a.rev && copy.first > 0 && !copy.earlier && h('p.none', null, 'Older messages are only on that computer.'),
+        a.rev && (copy.messages?.map(message) ?? h('p.empty', null, copy.problem || 'Loading…')),
+        a.rev && copy.messages && copy.problem && h('p.note', null, 'The newest messages couldn’t be loaded: ' + copy.problem),
+        state.otherApprovals.filter(p => p.chatUid === uid).map(copiedApproval),
+        working && h('p.meta', null, h('span', null, a.activity), a.queued > 0 && h('span', null, a.queued + ' queued'))
       ]
     };
   },
@@ -401,13 +540,19 @@ const views = {
 
   agents() {
     const rank = { Error: 0, NeedsYou: 1, Review: 2, Working: 3 };
-    const list = [...state.agents].sort((a, b) => (rank[a.tone] ?? 4) - (rank[b.tone] ?? 4));
+    const sorted = list => [...list].sort((a, b) => (rank[a.tone] ?? 4) - (rank[b.tone] ?? 4)), list = sorted(state.agents);
     return {
-      title: 'Agents', tab: 'agents', parts: ['agents'],
-      nodes: [newAgent(), list.map(a => h('a.card', { href: '#agent/' + a.id },
+      title: 'Agents', tab: 'agents', parts: ['agents', 'computers', 'otherChats'],
+      nodes: [newAgent(), ownHead(), list.map(a => h('a.card', { href: '#agent/' + a.id },
         h('div.meta', null, h('span.dot.' + a.tone, null, a.state), a.taskKey && h('span.mono', null, a.taskKey), h('span.end', null, a.tool)),
         h('h2', null, a.name), h('p', null, a.title), a.activity && h('p.meta', null, a.activity))),
-        !list.length && h('p.empty', null, loaded ? 'No agents are open.' : 'Loading…')]
+        !list.length && h('p.empty', null, loaded ? 'No agents are open.' : 'Loading…'),
+        others().map(c => {
+          const theirs = state.otherChats.filter(x => x.owner === c.uid), open = sorted(theirs.filter(x => x.tone || x.state === 'Was working')), rest = theirs.filter(x => !open.includes(x));
+          return [computerHead(c), open.map(copiedChatCard),
+            rest.length > 0 && h('details.more', null, h('summary', null, rest.length === 1 ? '1 chat that isn’t open' : rest.length + ' chats that aren’t open'), rest.map(copiedChatCard)),
+            !theirs.length && h('p.none', null, c.copiedUtc ? 'No chats in the last 30 days.' : 'Nothing copied yet.')];
+        })]
     };
   },
 
@@ -435,7 +580,7 @@ const views = {
 
   needs() {
     return {
-      title: 'Needs you', tab: 'needs', parts: ['needs', 'approvals', 'tasks'],
+      title: 'Needs you', tab: 'needs', parts: ['needs', 'approvals', 'tasks', 'computers', 'otherNeeds', 'otherApprovals'],
       nodes: [
         state.approvals.map(approvalCard),
         state.needs.map(x => h('div.card', null,
@@ -445,7 +590,15 @@ const views = {
             button('.main', 'Reply', () => { drafts.chat = `About ${x.taskKey || '“' + x.text.slice(0, 80) + '”'}: `; location.hash = 'chat'; }),
             state.tasks.some(t => t.id === x.taskId) && button('', 'Open ' + x.taskKey, () => location.hash = 'task/' + x.taskId),
             button('', 'Done', b => act(b, `needs/${x.id}/done`))))),
-        !state.needs.length && !state.approvals.length && h('p.empty', null, loaded ? 'Nothing needs you. Permission requests and decisions show up here.' : 'Loading…')
+        others().map(c => {
+          const asks = state.otherApprovals.filter(p => p.owner === c.uid), needs = state.otherNeeds.filter(x => x.owner === c.uid);
+          return asks.length + needs.length > 0 && [computerHead(c), asks.map(copiedApproval), needs.map(x => h('div.card', null,
+            h('div.meta', null, h('span.dot.NeedsYou', null, x.reason || 'decision'), x.taskKey && h('span.mono', null, x.taskKey), h('span.end', null, time(x.atUtc))),
+            h('p', null, x.text),
+            x.taskUid && h('div.row', null, button('', 'Open ' + (x.taskKey || 'task'), () => location.hash = 'ptask/' + x.taskUid)),
+            h('p.note', null, `Answer it on ${c.name}.`)))];
+        }),
+        !waiting() && h('p.empty', null, loaded ? 'Nothing needs you. Permission requests and decisions show up here.' : 'Loading…')
       ]
     };
   },
@@ -476,7 +629,8 @@ const views = {
     return {
       title: 'Pair with SkreetOs', parts: [],
       nodes: [
-        h('p.lead', null, linux && here ? 'Start SkreetOs again (bash run-linux.sh) while it runs: it opens this page with a new code filled in.'
+        hub && h('p.lead', null, 'On the computer the hub runs on, ask it for a pairing code (its --pair command, docs/LINUX.md) and type the code here. Paired before? This hub was updated and now keeps its sign-in in this app instead of a cookie, so each phone pairs once more.'),
+        !hub && h('p.lead', null, linux && here ? 'Start SkreetOs again (bash run-linux.sh) while it runs: it opens this page with a new code filled in.'
           : 'On your PC, open SkreetOs → Settings → Connections → iPhone access and click Pair a phone. If SkreetOs runs on Linux, run: bash run-linux.sh --pair'),
         !installed && !here && h('div.card', null, h('h2', null, 'Want it on your Home Screen?'),
           h('p', null, "Add it first: tap Share, then Add to Home Screen. Open SkreetOs from there and type the code in the app. The app may not share this browser's pairing, and a code works once.")),
@@ -484,7 +638,11 @@ const views = {
           e.preventDefault();
           const b = e.target.querySelector('button');
           b.disabled = true; problem.textContent = '';
-          try { await api('pair', { code: input.value, name: name.value }); history.replaceState(null, '', '#tasks'); start(); }
+          try {
+            const r = await api('pair', { code: input.value, name: name.value });
+            if (r.token) await signIn.keep(r.token);
+            history.replaceState(null, '', '#tasks'); start();
+          }
           catch (x) { problem.textContent = x.message; b.disabled = false; }
         } },
           h('label.code', null, 'Pairing code', input), h('label', null, 'Name for this device', name),
@@ -504,7 +662,7 @@ function draw() {
   if (!paired) { if (name !== 'pair') [name, rest] = ['pair', []]; }
   else if (name === 'pair' || !Object.hasOwn(views, name)) name = 'tasks';
   const arg = rest.join('/'), key = name + '/' + arg, same = view.key === key;
-  if (!same) { detail = diff = null; if (changes) changes.stale = true; }   // read again each time they're opened
+  if (!same) { detail = diff = copyDetail = null; if (changes) changes.stale = true; }   // read again each time they're opened
   const next = views[name](arg);
   const stick = next.follow && (!same || main.scrollHeight - main.scrollTop - main.clientHeight < 80), top = main.scrollTop;
   const open = same ? [...main.querySelectorAll('details')].map(d => d.open) : [];
@@ -512,7 +670,7 @@ function draw() {
 
   view = { ...next, name, key, draft: next.composer && (name === 'chat' ? 'chat' : key) };
   if (next.composer?.attach) view.attach = { to: next.composer.attach, key: view.draft, box: $('files') };
-  main.replaceChildren(...next.nodes.flat().filter(n => n));
+  main.replaceChildren(...next.nodes.flat(Infinity).filter(n => n));
   if (!same || next.attach) showFiles();   // a form is drawn anew, the composer stays; before the focus is put back
   main.querySelectorAll('details').forEach((d, i) => { if (open[i]) d.open = true; });
   if (focused >= 0) controls()[focused]?.focus({ preventScroll: true });
@@ -546,8 +704,9 @@ addEventListener('pointerdown', () => touching = true, true);
 for (const up of ['pointerup', 'pointercancel']) addEventListener(up, () => setTimeout(() => { touching = false; settle(); }, 60), true);
 document.addEventListener('selectionchange', settle);
 
+const waiting = () => state.needs.length + state.approvals.length + state.otherNeeds.length + state.otherApprovals.length;
 function badge() {
-  const n = state.needs.length + state.approvals.length, b = $('badge');
+  const n = waiting(), b = $('badge');
   b.hidden = !n; b.textContent = n;
   if (navigator.setAppBadge) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
@@ -558,6 +717,7 @@ function tick() {
     const s = Math.max(0, Math.round((new Date(e.dataset.until) - Date.now()) / 1000));
     e.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' left';
   }
+  for (const e of main.querySelectorAll('[data-ago]')) { const t = ago(e.dataset.ago); if (e.textContent !== t) e.textContent = t; }
 }
 setInterval(tick, 1000);
 
@@ -566,22 +726,26 @@ setInterval(tick, 1000);
 // even if the phone hasn't noticed (it slept, or changed network), so it starts over.
 let source, heard = 0, retry, wait = 1000;
 
-function connect() {
+function connect(all) {
   clearTimeout(retry);
   source?.close();
   heard = Date.now();
-  const s = source = new EventSource('/api/events');
-  const on = () => { heard = Date.now(); wait = 1000; $('offline').hidden = true; };
-  s.addEventListener('ping', on);
-  for (const part of Object.keys(state)) s.addEventListener(part, e => {
-    on();
-    state[part] = JSON.parse(e.data);
-    if (part === 'needs' || part === 'approvals') badge();
+  const s = source = listen(all ? '/api/v2/events' : '/api/events', signIn.headers(), (part, data) => {
+    if (s !== source) return;
+    heard = Date.now(); wait = 1000; $('offline').hidden = true;
+    if (!Object.hasOwn(state, part)) return;   // a ping
+    state[part] = JSON.parse(data);
+    if (/needs|approvals/i.test(part)) badge();
     const first = part === 'options' && !loaded;   // options come last in the first batch: everything is here now
     if (first) loaded = true;
-    if (first || view.parts.includes(part)) redraw();
-  });
-  s.onerror = () => { if (s === source) reconnect(); };
+    if (first || view.parts.includes(part)) soon();
+  }, () => { if (s === source) reconnect(); });
+}
+
+// Parts that arrive together are drawn once, and a busy computer doesn't make the page redraw all the time.
+let drawing = null, drawnAt = 0;
+function soon() {
+  drawing ??= setTimeout(() => { drawing = null; drawnAt = Date.now(); redraw(); }, Math.max(0, drawnAt + 250 - Date.now()));
 }
 
 function reconnect() {
@@ -593,7 +757,10 @@ function reconnect() {
   wait = Math.min(wait * 2, 15000);
 }
 
-function signedOut() {
+// refused: the token that wasn't taken.
+function signedOut(refused) {
+  if (refused && signIn.token && refused !== signIn.token) return;   // an answer from before this phone paired again
+  signIn.forget(refused);
   if (paired === false) return;
   paired = false;
   source?.close();
@@ -615,13 +782,16 @@ function showProfile(name) {
 async function start() {
   clearTimeout(retry);
   let r;
+  await signIn.load();
+  const token = signIn.token;
   try { r = await api('session'); } catch { reconnect(); return; }
   showProfile(r.profile);
-  if (!r.paired) { signedOut(); return; }
+  hub = !!r.header;
+  if (!r.paired) { signedOut(token); return; }
   const was = paired;
   paired = true;
   if (!was) draw();
-  connect();
+  connect(r.computers);
 }
 
 const wake = () => { if (paired !== false && !document.hidden && Date.now() - heard > 5000) { wait = 1000; start(); } };
@@ -731,11 +901,12 @@ const startUpload = uploadQueue(async f => {
       else showThumb(f);
     }
     show('0%');
+    f.headers = signIn.headers();
     f.id = await sendFile(f, `/api/agents/${encodeURIComponent(f.agent)}/files?name=${encodeURIComponent(f.file.name)}`, show);
     show(size(f.file.size));
     if (f.removed) discard(f);
   } catch (e) {
-    if (e.status === 401) signedOut();
+    if (e.status === 401) signedOut(f.headers?.Authorization?.slice(7));
     f.failed = true;
     f.retry.hidden = false;
     f.row.classList.add('failed');

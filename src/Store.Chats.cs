@@ -5,6 +5,13 @@ using System.Text.RegularExpressions;
 
 namespace SkreetOs
 {
+    // A chat as sync needs it: whether its text is on the hub, and where to find it again (7.4). SentUtc: when all of it was.
+    internal sealed record ChatToCopy(string Uid, string Provider, string SessionId, DateTime ActiveUtc, string Load, long Next, DateTime? SentUtc)
+    {
+        // The hub had everything after the chat was last used.
+        public bool Complete => SentUtc is DateTime at && at >= ActiveUtc;
+    }
+
     // What the chats table is told about an open chat. Folder is only used to find its project; it isn't stored.
     public sealed record ChatRow(string Uid, string Provider)
     {
@@ -80,6 +87,15 @@ namespace SkreetOs
                 return 0;
             });
         }
+
+        // Every chat used since then, the last used first.
+        internal List<ChatToCopy> ChatsToCopy(DateTime since) => Db.Query("SELECT uid, provider, session_id, active_at, sent_load, sent_next, sent_at FROM chats WHERE active_at >= ? AND uid IS NOT NULL ORDER BY active_at DESC", since)
+            .Select(r => new ChatToCopy((string)r["uid"], (string)r["provider"], r["session_id"] as string, Util.Date((string)r["active_at"]) ?? default, r["sent_load"] as string, r["sent_next"] as long? ?? 0, Util.Date(r["sent_at"] as string))).ToList();
+
+        // all: when it was read, if the hub now has everything of it. Null while more is to come. Only while the person's yes stands: an answer
+        // that comes in after they turned it off mustn't bring the marks back.
+        internal void SentText(string uid, string load, long next, DateTime? all) =>
+            Db.Exec("UPDATE chats SET sent_load=?, sent_next=?, sent_at=? WHERE uid=? AND EXISTS (SELECT 1 FROM sync_binding WHERE chat_text='yes')", load, next, all, uid);
 
         // The chat a CLI session belongs to, or null: reopening it from history continues the same chat.
         public string ChatUidFor(string provider, string sessionId) =>

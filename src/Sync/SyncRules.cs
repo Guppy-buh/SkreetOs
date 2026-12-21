@@ -35,7 +35,7 @@ namespace SkreetOs
 
     internal static class SyncRules
     {
-        public const string Protocol = "1.1";   // 1.1: records
+        public const string Protocol = "1.2";   // 1.1: records. 1.2: live state and chat text
         public const int MaxMessage = 1024 * 1024;
         public const string RefusedHeader = "X-SkreetOs-Refused", OlderHeader = "X-SkreetOs-Older";
         public static readonly TimeSpan Ping = TimeSpan.FromSeconds(15), Silence = TimeSpan.FromSeconds(30);   // 45 seconds in all
@@ -54,6 +54,9 @@ namespace SkreetOs
 
         // Whether that side takes and sends records. 1.0 only knew pairing.
         public static bool HasRecords(string protocol) => Major(protocol) > 1 || Major(protocol) == 1 && protocol != "1.0";
+
+        // Whether that side takes live state and chat text.
+        public static bool HasChats(string protocol) => HasRecords(protocol) && protocol != "1.1";
 
         // Checks 4 to 7 of section 9, in that order. Null when all are fine.
         public static string Check(SyncClaims pc, string protocol, Profile hub, string profileId)
@@ -129,18 +132,68 @@ namespace SkreetOs
         public override string ToString() => $"pairing link for {Address}";
     }
 
+    // What goes first when several messages wait for a busy connection (docs/SYNC.md 7.5).
+    internal enum SyncOrder { Live, Records, Text, Snapshot }
+
+    // Lets one through at a time: whoever has the lowest order, and among those whoever came first.
+    internal sealed class SyncTurns
+    {
+        readonly object gate = new();
+        readonly LinkedList<TaskCompletionSource>[] waiting = Enum.GetValues<SyncOrder>().Select(_ => new LinkedList<TaskCompletionSource>()).ToArray();
+        bool taken;
+
+        public async Task Enter(SyncOrder order, CancellationToken stop)
+        {
+            stop.ThrowIfCancellationRequested();
+            var line = waiting[(int)order];
+            LinkedListNode<TaskCompletionSource> me;
+            lock (gate)
+            {
+                if (!taken) { taken = true; return; }
+                me = line.AddLast(new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            }
+            using var _ = stop.Register(() =>
+            {
+                lock (gate)
+                {
+                    if (me.List == null) return;   // it's their turn already
+                    line.Remove(me);
+                }
+                me.Value.TrySetCanceled(stop);
+            });
+            await me.Value.Task;
+        }
+
+        public void Leave()
+        {
+            TaskCompletionSource next = null;
+            lock (gate)
+            {
+                if (waiting.FirstOrDefault(w => w.Count > 0) is { } line) { next = line.First.Value; line.RemoveFirst(); }
+                else taken = false;
+            }
+            next?.TrySetResult();
+        }
+    }
+
     // One JSON message at a time over a WebSocket, for both sides.
     internal sealed class SyncSocket(WebSocket socket) : IDisposable
     {
-        readonly SemaphoreSlim sending = new(1, 1);
+        readonly SyncTurns turns = new();
 
-        public async Task Send(object message, CancellationToken stop)
+        // still: asked when it's the message's turn. False when it said no, and then nothing was sent.
+        public async Task<bool> Send(object message, CancellationToken stop, SyncOrder order = SyncOrder.Live, Func<bool> still = null)
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(message, JsonSerializerOptions.Web);
             if (bytes.Length > SyncRules.MaxMessage) throw new InvalidOperationException("That sync message is too large.");
-            await sending.WaitAsync(stop);
-            try { await socket.SendAsync(bytes, WebSocketMessageType.Text, true, stop); }
-            finally { sending.Release(); }
+            await turns.Enter(order, stop);
+            try
+            {
+                if (still?.Invoke() == false) return false;
+                await socket.SendAsync(bytes, WebSocketMessageType.Text, true, stop);
+                return true;
+            }
+            finally { turns.Leave(); }
         }
 
         // The next message, always an object; null when the other side has closed. Refuses anything malformed or too large.

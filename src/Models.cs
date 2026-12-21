@@ -21,6 +21,12 @@ namespace SkreetOs
         public string Model { get; set; }
         public string Speaker { get; set; }
 
+        public bool IsNote { get; set; }   // from SkreetOs about the chat, not part of it
+        // What a copy on the hub gets instead of Text (Sync/SyncChats.cs), for text that holds what a tool returned: that never leaves this
+        // computer. "" = nothing. Null: Text itself may go.
+        public string CopyAs { get; set; }
+        public const string ResultStays = "(What a command or helper returned isn't copied.)";
+
         public bool IsUser => Role == "user";
         public bool HasText => !string.IsNullOrWhiteSpace(Text);
         public bool HasTools => Tools.Count > 0;

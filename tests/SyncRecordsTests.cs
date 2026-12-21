@@ -144,7 +144,7 @@ static class SyncRecordsTests
         int said = 0;
         var up = new bool[2];
         var lines = new[] { Channel.CreateUnbounded<string>(), Channel.CreateUnbounded<string>() };
-        SyncFlow Flow(Side me, Side other, int n) => new(LineProfile, me.Copies, m =>
+        SyncFlow Flow(Side me, Side other, int n) => new(LineProfile, me.Copies, (m, _) =>
         {
             var text = JsonSerializer.Serialize(m, JsonSerializerOptions.Web);
             bool twice;
@@ -336,7 +336,7 @@ static class SyncRecordsTests
         var file = pc.Store.FilePath;
         foreach (var t in new[] { "projects", "tasks", "agents", "schedules", "needs_you", "orchestrator_messages" }) pc.Store.Db.Exec($"UPDATE {t} SET uid=NULL");
         foreach (var sql in new[] { "ALTER TABLE projects DROP COLUMN repo", "ALTER TABLE sync_binding DROP COLUMN bound_profile_id", "ALTER TABLE sync_binding DROP COLUMN used_to", "ALTER TABLE sync_binding DROP COLUMN known_to",
-            "ALTER TABLE sync_binding DROP COLUMN synced_at", "DROP TABLE sync_self", "DROP TABLE sync_keys", "PRAGMA user_version=6" }) pc.Store.Db.Exec(sql);
+            "ALTER TABLE sync_binding DROP COLUMN synced_at", "ALTER TABLE sync_binding DROP COLUMN chat_text", "ALTER TABLE chats DROP COLUMN sent_at", "DROP TABLE sync_self", "DROP TABLE sync_keys", "PRAGMA user_version=6" }) pc.Store.Db.Exec(sql);
         pc.Store.Dispose();
         SyncReplica.Delete(SyncReplica.FileFor(pc.Store), Profile.Personal, hub.Sync.ProfileId);
         hub.Sync.Copies.Remove(G(pc.Device));
@@ -747,7 +747,7 @@ static class SyncRecordsTests
         Whole(hub.Copies, own);
         var at = hub.Copies.Position(G(pc.Device));
         object Place(SyncPosition p) => new { rev = p.Rev, changeId = p.ChangeId };
-        SyncFlow Flow(Func<object, Task> send) => new(LineProfile, hub.Copies, send) { Own = new SyncOwner(hub.Store, G(hub.Device)), Writing = (_, write) => write() };
+        SyncFlow Flow(Func<object, Task> send) => new(LineProfile, hub.Copies, (m, _) => send(m)) { Own = new SyncOwner(hub.Store, G(hub.Device)), Writing = (_, write) => write() };
         // Compact as it arrives, six times as large when written by this program: it could never be sent on.
         var to = new SyncPosition(at.Rev + 1, SkreetStore.NewUid());
         var text = JsonSerializer.Serialize(new { type = "changes", owner = pc.Device, from = Place(at), to = Place(to), records = new[] { new { type = "chat", uid = Guid.NewGuid(), owner = G(pc.Device), rev = to.Rev, changeId = G(to.ChangeId), deleted = false,

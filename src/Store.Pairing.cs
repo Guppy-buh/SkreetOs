@@ -16,6 +16,10 @@ namespace SkreetOs
         public bool Paired => Binding.HubDeviceId != null;
     }
 
+    // The person's answer to "Also copy chat messages", for the hub in the binding only. Deleting: no longer, but the hub hasn't said yet
+    // that what it had is gone.
+    internal enum ChatTextAnswer { No, Yes, Deleting }
+
     // The hub's own side: who it is. NextBlock: the first block of task numbers it hasn't handed out.
     internal sealed record SyncHubRow(string ProfileId, string Kind, string HubKey, SyncKeyBlock Block, long NextBlock);
 
@@ -44,16 +48,43 @@ namespace SkreetOs
             """
             INSERT INTO sync_binding(id, profile_id, kind, hub_device_id, hub_key, address, confirmed, bound, block_start, block_end, bound_profile_id, used_to) VALUES(1,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET profile_id=excluded.profile_id, kind=excluded.kind, hub_device_id=excluded.hub_device_id, hub_key=excluded.hub_key,
+              chat_text=CASE WHEN profile_id=excluded.profile_id AND hub_device_id=excluded.hub_device_id AND hub_key=excluded.hub_key THEN chat_text END,
               address=excluded.address, confirmed=excluded.confirmed, bound=MAX(bound, excluded.bound), block_start=excluded.block_start, block_end=excluded.block_end,
               bound_profile_id=COALESCE(excluded.bound_profile_id, bound_profile_id), used_to=MAX(COALESCE(used_to, 0), COALESCE(excluded.used_to, 0))
             """, b.ProfileId, b.Kind, b.HubDeviceId, b.HubKey, b.Address, b.Confirmed, b.Confirmed, (long?)block?.Start, (long?)block?.End,
             b.Confirmed ? b.ProfileId : null, b.Confirmed ? (long?)block?.End : null);
+
+        // Anything but a clear yes is no, also before the question was answered.
+        internal ChatTextAnswer ChatText() => !ChatTextReady ? ChatTextAnswer.No : Db.Scalar("SELECT chat_text FROM sync_binding WHERE confirmed=1 AND hub_device_id IS NOT NULL") switch
+        {
+            "yes" => ChatTextAnswer.Yes, "deleting" => ChatTextAnswer.Deleting, _ => ChatTextAnswer.No
+        };
+
+        internal const int ChatTextSchema = 8;
+        internal bool ChatTextReady => Version >= ChatTextSchema;
+
+        // Only for a hub this PC is paired with. False: there's none.
+        internal bool SetChatText(ChatTextAnswer answer) => ChatTextReady && Db.InTransaction(() =>
+        {
+            if (answer != ChatTextAnswer.Yes) ForgetSentText();
+            return Db.Exec("UPDATE sync_binding SET chat_text=? WHERE confirmed=1 AND hub_device_id IS NOT NULL", answer.ToString().ToLowerInvariant()) > 0;
+        });
+
+        // The hub said its copy is gone. A yes given meanwhile stays.
+        internal void ChatTextDeleted() { if (ChatTextReady) Db.Exec("UPDATE sync_binding SET chat_text='no' WHERE chat_text='deleting'"); }
+
+        void ForgetSentText() => Db.Exec("UPDATE chats SET sent_load=NULL, sent_next=NULL, sent_at=NULL WHERE sent_load IS NOT NULL OR sent_at IS NOT NULL");
 
         internal void SetSynced(DateTime now) => Db.Exec("UPDATE sync_binding SET synced_at=? WHERE hub_device_id IS NOT NULL", now);
 
         // Forgets the hub. Returns what's left: only the profile of a PC that is bound to one, else null.
         internal SyncBinding ClearBinding() => Db.InTransaction(() =>
         {
+            if (ChatTextReady)
+            {
+                Db.Exec("UPDATE sync_binding SET chat_text=NULL");
+                ForgetSentText();
+            }
             Db.Exec("DELETE FROM sync_binding WHERE bound=0");
             Db.Exec("UPDATE sync_binding SET profile_id=COALESCE(bound_profile_id, profile_id), synced_at=NULL, hub_device_id=NULL, hub_key=NULL, address=NULL, confirmed=0, block_start=NULL, block_end=NULL");
             return Binding()?.Binding;

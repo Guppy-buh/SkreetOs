@@ -98,6 +98,16 @@ label.code input { font: 600 24px ui-monospace, Consolas, monospace; letter-spac
 .empty { color: var(--muted); padding: 28px 8px; text-align: center; }
 .section { font-size: 13px; font-weight: 600; color: var(--muted); margin: 18px 0 8px; }
 .problem { color: var(--bad); margin-top: 12px; }
+/* A list by computer: which one, and whether it's there. */
+.computer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 15px; font-weight: 650; margin: 22px 0 10px; overflow-wrap: anywhere; }
+.computer .end { margin-left: auto; font-size: 13px; font-weight: 400; color: var(--muted); }
+.filters + .computer, main > .computer:first-child { margin-top: 6px; }
+.Online::before { background: var(--good); }
+.card h3 { font-size: 16px; font-weight: 600; margin-top: 2px; }
+.note { color: var(--muted); font-size: 14px; margin: 8px 0; overflow-wrap: anywhere; }
+.none { color: var(--muted); font-size: 14px; margin: 0 0 10px; }
+.more { margin-bottom: 10px; } .more summary { color: var(--muted); font-size: 14px; min-height: 44px; padding-top: 11px; }
+.middle { justify-content: center; }
 .lead { color: var(--muted); margin: 8px 0 12px; }
 
 .msg { margin: 14px 0; overflow-wrap: anywhere; }

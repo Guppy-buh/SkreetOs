@@ -20,7 +20,9 @@ namespace SkreetOs
     // Every request passes, in order:
     //   · the caller's address (never a public one), no Tailscale Funnel, and a Host name this PC goes by
     //   · for /api: not from another site, and a change (POST) needs a matching Origin and a JSON body (a file: its bytes)
-    //   · for everything but /api/session and /api/pair: a paired device's cookie (RemoteAuth.cs)
+    //   · for everything but /api/session and /api/pair: a paired device's token (RemoteAuth.cs). On this PC it's in a cookie. A hub takes it
+    //     from the Authorization header only: its two profiles share an address, and cookies don't look at the port (docs/PROFILES.md)
+    // A hub also has /api/v2: the same live updates, plus what its PCs sent it (IRemoteComputers), to look at only.
     // There is no request log, so codes, tokens and chats aren't written anywhere.
     public sealed class RemoteServer
     {
@@ -43,6 +45,22 @@ namespace SkreetOs
         TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public TailscaleInfo Tailscale { get; set; } = TailscaleInfo.None;   // for the Host check
+        // The hub's PCs. null: this isn't a hub, or its sync isn't running (yet).
+        public IRemoteComputers Others
+        {
+            get => others;
+            set
+            {
+                if (others != null) others.Changed -= Look;
+                others = value;
+                if (others != null) others.Changed += Look;
+                Look();
+            }
+        }
+        volatile IRemoteComputers others;
+        bool Hub => hubProfile != null || others != null;
+        (RemoteOthers Of, Dictionary<string, string> Json) otherParts;
+        static readonly TimeSpan BetweenUpdates = TimeSpan.FromMilliseconds(100);   // a PC's chats can change many times a second
         public TimeSpan Tick { get; init; } = TimeSpan.FromSeconds(1);       // how often open streams look for changes
         // An upload that goes silent for this long is let go. Kestrel's own limit looks at the average speed, so a phone that
         // vanished after a few MB would keep its place among MaxUploads for hours. Shorter than the phone's wait (uploads.js).
@@ -68,7 +86,7 @@ namespace SkreetOs
         readonly string cookieSuffix;
         readonly string hubProfile;
 
-        // Ports do not isolate browser cookies. Pair and accept hub API calls on distinct hosts.
+        // Each profile keeps an address of its own as well, so a page of one can never be the page of the other with another port.
         public string HubHost => hubProfile switch
         {
             "personal" => Tailscale.Addresses.FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)?.ToString(),
@@ -77,7 +95,16 @@ namespace SkreetOs
         };
 
         // on: the addresses to listen on, null = every interface. Throws IOException when the port is taken.
-        public async Task StartAsync(IReadOnlyList<IPAddress> on, int port, string mode)
+        public Task StartAsync(IReadOnlyList<IPAddress> on, int port, string mode) => Start(mode, port, k =>
+        {
+            if (on == null) k.ListenAnyIP(port);
+            else foreach (var a in on) k.Listen(a, port);
+        });
+
+        // A port systemd opened and handed over (linux/app/SystemdSocket.cs).
+        public Task StartAsync(ulong socket, int port, string mode) => Start(mode, port, k => k.ListenHandle(socket));
+
+        async Task Start(string mode, int port, Action<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions> listen)
         {
             await StopAsync();
             this.mode = mode;
@@ -88,8 +115,7 @@ namespace SkreetOs
                 k.AddServerHeader = false;
                 k.Limits.MaxRequestBodySize = MaxBody;
                 k.Limits.MaxConcurrentConnections = 100;
-                if (on == null) k.ListenAnyIP(port);
-                else foreach (var a in on) k.Listen(a, port);
+                listen(k);
             });
             var next = builder.Build();
             ((IApplicationBuilder)next).Run(Handle);
@@ -97,7 +123,7 @@ namespace SkreetOs
             try { await next.StartAsync(); }
             catch { await next.DisposeAsync(); throw; }
             app = next;
-            Port = new Uri(next.Urls.First().Replace("[::]", "localhost")).Port;
+            Port = port != 0 ? port : new Uri(next.Urls.First().Replace("[::]", "localhost")).Port;
         }
 
         public async Task StopAsync()
@@ -126,8 +152,12 @@ namespace SkreetOs
                 if (!RemoteNetwork.CallerAllowed(c.Connection.RemoteIpAddress, mode) || c.Request.Headers.ContainsKey(FunnelHeader) ||
                     !RemoteNetwork.HostAllowed(c.Request.Host.Host, Tailscale, Environment.MachineName))
                     await Error(c, 403, "SkreetOs doesn't accept connections from here.");
-                else if (c.Request.Path.StartsWithSegments("/api")) await Api(c);
-                else await Asset(c);
+                else
+                {
+                    if (hubProfile != null) DropCookies(c);
+                    if (c.Request.Path.StartsWithSegments("/api")) await Api(c);
+                    else await Asset(c);
+                }
             }
             catch (OperationCanceledException) { }
             catch (BadHttpRequestException ex) when (!c.Response.HasStarted) { await Error(c, ex.StatusCode, "That request is too large or malformed."); }
@@ -164,17 +194,19 @@ namespace SkreetOs
 
             // "/api/tasks/12/move" → route "POST tasks * move", id "12"
             var path = c.Request.Path.Value.Split('/', StringSplitOptions.RemoveEmptyEntries).Skip(1).ToArray();
-            var route = (post ? "POST " : "GET ") + string.Join(" ", path.Select((p, i) => i == 1 ? "*" : p));
+            bool second = path.FirstOrDefault() == "v2";   // "/api/v2/tasks/<uid>" → "GET v2 tasks *"
+            if (second) path = path.Skip(1).ToArray();
+            var route = (post ? "POST " : "GET ") + (second ? "v2 " : "") + string.Join(" ", path.Select((p, i) => i == 1 ? "*" : p));
             bool upload = route == "POST agents * files";
             if (post && c.Request.ContentType?.Split(';')[0].Trim() != (upload ? "application/octet-stream" : "application/json"))
             { await Error(c, 415, upload ? "Send the file's bytes." : "Send JSON."); return; }
-            var token = c.Request.Cookies[CookieName(c)];
+            var token = hubProfile != null ? Bearer(c) : c.Request.Cookies[CookieName(c)];
             var device = auth.Check(token);
 
             if (route == "GET session")
             {
-                if (device != null) SetCookie(c, token);   // keeps a phone in use signed in
-                await Send(c, 200, new { paired = device != null, profile = Profiles.Name(Profiles.Current) });
+                if (device != null && hubProfile == null) SetCookie(c, token);   // keeps a phone in use signed in
+                await Send(c, 200, new { paired = device != null, profile = Profiles.Name(Profiles.Current), header = hubProfile != null, computers = Hub });
                 return;
             }
             if (device == null && route != "POST pair") { await Error(c, 401, "Pair this phone first."); return; }
@@ -190,6 +222,7 @@ namespace SkreetOs
             {
                 if (auth.Pair(Util.Str(body, "code"), Util.Str(body, "name")) is not string fresh)
                 { await Error(c, 403, "That code is wrong or has expired. Make a new one in SkreetOs under Settings → Connections."); return; }
+                if (hubProfile != null) { await Send(c, 200, new { paired = true, token = fresh }); return; }   // the page keeps it (src\Web\signin.js)
                 SetCookie(c, fresh);
                 await Send(c, 200, new { paired = true });
                 return;
@@ -217,7 +250,16 @@ namespace SkreetOs
 
             switch (route)
             {
-                case "GET events": await Events(c, device); break;
+                case "GET events": await Events(c, device, false); break;
+                case "GET v2 events" when Hub: await Events(c, device, true); break;
+                case "GET v2 state" when others is IRemoteComputers o:
+                    c.Response.ContentType = "application/json; charset=utf-8";
+                    await c.Response.WriteAsync("{" + string.Join(",", OtherParts(o).Select(s => $"\"{s.Key}\":{s.Value}")) + "}", c.RequestAborted);
+                    break;
+                case "GET v2 tasks *" when others is IRemoteComputers o: await Copied(c, o.Task(id)); break;
+                case "GET v2 chats * messages" when others is IRemoteComputers o:   // ?before= the number of the first message the phone has
+                    await Copied(c, o.Messages(id, long.TryParse(c.Request.Query["before"], out var before) ? before : null));
+                    break;
                 case "GET state":
                     c.Response.ContentType = "application/json; charset=utf-8";
                     await c.Response.WriteAsync("{" + string.Join(",", (await Sections()).Select(s => $"\"{s.Key}\":{s.Value}")) + "}", c.RequestAborted);
@@ -233,7 +275,7 @@ namespace SkreetOs
                 case "GET agents * messages": await Found(c, await host.AgentMessages(id)); break;
                 case "POST unpair":
                     auth.Remove(device);
-                    c.Response.Cookies.Delete(CookieName(c), Cookie(c));
+                    if (hubProfile == null) c.Response.Cookies.Delete(CookieName(c), Cookie(c));
                     await Send(c, 200, new { paired = false });
                     break;
                 case "POST tasks":
@@ -318,7 +360,7 @@ namespace SkreetOs
         // ---------------- live updates ----------------
         // One named event per part of the state (tasks, agents, needs…): all of them on connecting, then only what changed.
         // A ping every 15 s lets the phone notice a dead connection and reconnect (src\Web\app.js).
-        async Task Events(HttpContext c, string device)
+        async Task Events(HttpContext c, string device, bool all)
         {
             if (Interlocked.Increment(ref streams) > MaxStreams)
             {
@@ -337,7 +379,9 @@ namespace SkreetOs
                 {
                     var wake = Volatile.Read(ref changed).Task;   // taken before reading, so a change meanwhile isn't missed
                     var text = new StringBuilder();
-                    foreach (var (name, json) in await Sections())
+                    IEnumerable<KeyValuePair<string, string>> parts = await Sections();
+                    if (all && others is IRemoteComputers o) parts = parts.Concat(OtherParts(o));   // from the moment its sync runs
+                    foreach (var (name, json) in parts)
                         if (!sent.TryGetValue(name, out var had) || had != json)
                         {
                             sent[name] = json;
@@ -350,6 +394,7 @@ namespace SkreetOs
                         await c.Response.Body.FlushAsync(ended.Token);
                         lastWrite = Environment.TickCount64;
                     }
+                    if (all) await Task.Delay(BetweenUpdates, ended.Token);
                     await Task.WhenAny(wake, Task.Delay(Tick, ended.Token));
                     ended.Token.ThrowIfCancellationRequested();
                 }
@@ -379,10 +424,32 @@ namespace SkreetOs
             finally { reading.Release(); }
         }
 
+        // What the other computers sent, as JSON. The same answer again is only written out once.
+        Dictionary<string, string> OtherParts(IRemoteComputers from)
+        {
+            var s = from.State();
+            lock (reading)
+            {
+                if (ReferenceEquals(otherParts.Of, s)) return otherParts.Json;
+                string J(object o) => JsonSerializer.Serialize(o, Json);
+                otherParts = (s, new Dictionary<string, string>
+                {
+                    ["computers"] = J(s.Computers), ["otherTasks"] = J(s.Tasks), ["otherChats"] = J(s.Chats), ["otherNeeds"] = J(s.Needs), ["otherApprovals"] = J(s.Approvals)
+                });
+                return otherParts.Json;
+            }
+        }
+
         // Something was just done: open streams look now instead of on their next tick.
         void Wake()
         {
             Interlocked.Increment(ref version);
+            Look();
+        }
+
+        // Something came from another computer: what's shown of this one is still right.
+        void Look()
+        {
             Interlocked.Exchange(ref changed, new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
         }
 
@@ -401,6 +468,18 @@ namespace SkreetOs
             new() { HttpOnly = true, Secure = IsHttps(c), SameSite = SameSiteMode.Strict, Path = "/", MaxAge = RemoteAuth.IdleLife };
         void SetCookie(HttpContext c, string token) => c.Response.Cookies.Append(CookieName(c), token, Cookie(c));
 
+        // "Authorization: Bearer <token>", once.
+        static string Bearer(HttpContext c) =>
+            c.Request.Headers.Authorization is { Count: 1 } a && a[0].StartsWith("Bearer ", StringComparison.Ordinal) && a[0].Length <= 200 ? a[0].Substring(7) : null;
+
+        // What a hub gave out before it took tokens from the header only. Of both profiles: either hub at this address gets the other's cookie too.
+        static readonly string[] OldCookies = { "skreetos", "__Host-skreetos", "skreetos-personal", "skreetos-work", "__Host-skreetos-personal", "__Host-skreetos-work" };
+        static void DropCookies(HttpContext c)
+        {
+            foreach (var name in OldCookies.Where(c.Request.Cookies.ContainsKey))
+                c.Response.Cookies.Delete(name, new CookieOptions { HttpOnly = true, Secure = IsHttps(c), SameSite = SameSiteMode.Strict, Path = "/" });
+        }
+
         static Task Send(HttpContext c, int status, object o)
         {
             c.Response.StatusCode = status;
@@ -409,6 +488,7 @@ namespace SkreetOs
         }
         static Task Error(HttpContext c, int status, string error) => Send(c, status, new { error });
         static Task Found(HttpContext c, object o) => o == null ? Error(c, 404, "That isn't open in SkreetOs any more.") : Send(c, 200, o);
+        static Task Copied(HttpContext c, object o) => o == null ? Error(c, 404, "The hub has no copy of that any more.") : Send(c, 200, o);
         Task Done(HttpContext c, RemoteResult r)
         {
             Wake();

@@ -1,0 +1,10 @@
+[Unit]
+Description=SkreetOs personal hub: the port of the phone's page
+
+[Socket]
+ListenStream=8377
+FileDescriptorName=phone
+Service=skreetos@personal.service
+
+[Install]
+WantedBy=sockets.target

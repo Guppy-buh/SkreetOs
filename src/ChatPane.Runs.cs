@@ -9,6 +9,8 @@ namespace SkreetOs
     public partial class ChatPane
     {
         RunTracker tracker;   // the latest turn's run
+        // This turn's own id for the hub (docs/SYNC.md 7.5); null = none is running.
+        internal Guid? TurnId => Busy ? tracker?.Id : null;
         string hookToken;     // the latest Claude turn's status-hook token (StatusPipe.cs)
 
         // The helper model's short label for the latest prompt ("Fixing tab order in settings"); null = none.

@@ -222,7 +222,7 @@ namespace SkreetOs
                     {
                         string diagnostic;
                         lock (stderr) diagnostic = string.Join("\n", stderr.ToString().Split('\n').TakeLast(4));
-                        Emit(new ChatMessage { Speaker = "SkreetOs", Role = "assistant", Text = "Codex App Server: " + ex.Message + "\n" + diagnostic });
+                        Emit(new ChatMessage { Speaker = "SkreetOs", Role = "assistant", Text = "Codex App Server: " + ex.Message + "\n" + diagnostic, CopyAs = "Codex App Server stopped with an error." });
                     }
                     return 1;
                 }
@@ -259,7 +259,7 @@ namespace SkreetOs
             {
                 string err; lock (stderr) err = stderr.ToString();
                 var lines = err.Split('\n').Select(l => l.TrimEnd()).Where(l => l != "" && !l.Contains(" WARN ") && !l.StartsWith("Reading prompt")).TakeLast(12);
-                onMessage(new ChatMessage { Role = "assistant", Speaker = "SkreetOs", Text = $"{speaker} stopped (exit code {p.ExitCode}).\n" + string.Join("\n", lines) });
+                onMessage(new ChatMessage { Role = "assistant", Speaker = "SkreetOs", Text = $"{speaker} stopped (exit code {p.ExitCode}).\n" + string.Join("\n", lines), CopyAs = $"{speaker} stopped (exit code {p.ExitCode})." });
             }
             return p.ExitCode;
         }
@@ -508,7 +508,7 @@ namespace SkreetOs
                         var exit = Util.Has(item, "exit_code", out var ec) && ec.ValueKind == JsonValueKind.Number ? " (exit " + ec.GetRawText() + ")" : "";
                         emit(new ChatMessage
                         {
-                            Role = "assistant", Ts = DateTime.UtcNow,
+                            Role = "assistant", Ts = DateTime.UtcNow, CopyAs = "",
                             Tools = new List<ToolCall> { new ToolCall { Name = "shell" + exit, Input = Util.OneLine(Util.Str(item, "command"), 200) } },
                             Text = outText.Trim() == "" ? "" : Util.Clip(outText.TrimEnd(), 1500)
                         });

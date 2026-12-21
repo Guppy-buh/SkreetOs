@@ -525,6 +525,14 @@ static class SyncOwnerTests
         Check(odd.Start > 35001 && odd.End > odd.Start && Add(SkreetStore.NewUid(), long.MinValue).Start == odd.Start + 5000, "absurd numbers do no harm");
         var all = hub.Computers().Select(c => c.Block.Start).Append(hub.Hub().Block.Start).ToList();
         Check(all.Distinct().Count() == all.Count, "no block twice: " + string.Join(" ", all));
+
+        // A PC comes to a new hub with numbers in a block that another one was given there. That one moves; the first block never does.
+        using var fresh = NewHub(dir, "blocks taken");
+        SyncKeyBlock Join(string device, long highest, params long[] inUse) => fresh.AddComputer(device, "PC", SkreetStore.NewUid(), highest, Now, inUse);
+        SyncKeyBlock Now2(string device) => fresh.Computers().Single(c => c.DeviceId == device).Block;
+        string x = SkreetStore.NewUid(), y = SkreetStore.NewUid(), z = SkreetStore.NewUid();
+        Check(Join(x, 300, 0).Start == 1 && Join(y, 300, 0).Start == 10001 && Now2(x).Start == 1, "numbers from before pairing move nobody");
+        Check(Join(z, 14999, 2).Start == 15001 && Now2(y).Start == 20001 && Now2(x).Start == 1 && fresh.Hub().Block.Start == 5001, "whoever was given a used block goes on in a new one: " + Now2(y));
     }
 
     static void ReplacedHub(string dir)

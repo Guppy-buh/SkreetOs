@@ -72,6 +72,7 @@ function sendOnce(f, url, show) {
 
     x.open('POST', url);
     x.setRequestHeader('Content-Type', 'application/octet-stream');
+    for (const [name, value] of Object.entries(f.headers || {})) x.setRequestHeader(name, value);   // the sign-in, on a hub
     x.responseType = 'json';
     x.upload.onprogress = e => {
       heard = Date.now();

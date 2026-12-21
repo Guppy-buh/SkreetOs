@@ -1,0 +1,10 @@
+[Unit]
+Description=SkreetOs work hub: the port of the phone's page
+
+[Socket]
+ListenStream=8378
+FileDescriptorName=phone
+Service=skreetos@work.service
+
+[Install]
+WantedBy=sockets.target

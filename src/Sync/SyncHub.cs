@@ -26,7 +26,8 @@ namespace SkreetOs
     //   POST /sync/unpair    the PC leaves
     //   GET  /sync/session   a WebSocket: hello → welcome → ready, then messages
     // Each PC's records are kept as a copy (SyncReplica) and passed on to the profile's other PCs; the hub's own go to all of them
-    // (SyncFlow). Codes, tokens and content are never logged.
+    // (SyncFlow). What a PC's chats are doing is only known while it's connected, and never written down; their messages are kept like records
+    // once the person said yes on the PC (SyncChats). Neither goes to other PCs. Codes, tokens and content are never logged.
     internal sealed class SyncHub : IDisposable
     {
         static readonly TimeSpan Unconfirmed = TimeSpan.FromHours(1), FirstWords = TimeSpan.FromSeconds(10);
@@ -36,7 +37,30 @@ namespace SkreetOs
         {
             public readonly string Id = SkreetStore.NewUid();
             public CancellationTokenSource End;
+            public DateTime Since;
+            public volatile SyncLive Live;
+            public volatile bool Text;   // the PC said that messages may be kept
         }
+
+        // A PC as it is now. Live: null while it isn't connected, or didn't say yet. Worked: chats that were working when it went away.
+        internal sealed record Seen(SyncComputerRow Row, bool Online, DateTime? Since, SyncLive Live, bool Text, IReadOnlySet<Guid> Worked);
+        static readonly IReadOnlySet<Guid> Nobody = new HashSet<Guid>();
+        readonly ConcurrentDictionary<string, IReadOnlySet<Guid>> worked = new();
+        long liveChanges;
+
+        // Goes up with what Now would answer. Changed: that, or a copy, is another one. On any thread, and never while a lock is held.
+        internal long LiveChanges => Interlocked.Read(ref liveChanges);
+        internal event Action Changed;
+        void SayChanged(bool live = false)
+        {
+            if (live) Interlocked.Increment(ref liveChanges);
+            Changed?.Invoke();
+        }
+
+        internal string DeviceId => deviceId;
+        internal DateTime Clock => now();
+        internal IReadOnlyList<Seen> Now() => store.Computers().Where(c => c.Confirmed).Select(c => sessions.TryGetValue(c.DeviceId, out var s)
+            ? new Seen(c, true, s.Since, s.Live, s.Text, Nobody) : new Seen(c, false, null, null, false, worked.GetValueOrDefault(c.DeviceId, Nobody))).ToList();
 
         readonly SkreetStore store;
         readonly Profile kind;
@@ -52,6 +76,7 @@ namespace SkreetOs
         readonly Queue<DateTime> logged = new();
         CancellationTokenSource stopping;
         WebApplication app;
+        Timer pruning;
         string mode = "local";
 
         public string Protocol { get; init; } = SyncRules.Protocol;   // tests try others
@@ -132,6 +157,7 @@ namespace SkreetOs
             try { await next.StartAsync(); }
             catch { await next.DisposeAsync(); throw; }
             app = next;
+            pruning = new Timer(_ => Prune(), null, TimeSpan.Zero, TimeSpan.FromHours(1));
             Port = port != 0 ? port : new Uri(next.Urls.First().Replace("[::]", "localhost")).Port;
         }
 
@@ -141,6 +167,7 @@ namespace SkreetOs
             if (app == null) return;
             var old = app;
             app = null;
+            pruning.Dispose();
             stopping.Cancel();   // ends the open sessions
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             try { await old.StopAsync(limit.Token); } catch (OperationCanceledException) { }
@@ -161,6 +188,21 @@ namespace SkreetOs
                 copies.KeepOnly(store.Computers().Select(c => IdOf(c.DeviceId)).ToList());
             }
             Track(false);
+        }
+
+        // Messages of chats nobody used for 30 days, also of a PC that never comes back, and those that were only half here when it left.
+        internal void Prune()
+        {
+            try
+            {
+                lock (keeping)
+                {
+                    copies.PruneText(now() - SyncReplica.KeepText);
+                    foreach (var c in store.Computers().Where(c => !sessions.ContainsKey(c.DeviceId))) copies.DropUnfinishedText(IdOf(c.DeviceId));
+                }
+                SayChanged();
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { }   // in an hour again; also when the hub just closed
         }
 
         // The hub's own changes are listed only while it has a PC to send them to.
@@ -196,8 +238,10 @@ namespace SkreetOs
         {
             bool known = store.RemoveComputer(device);
             End(device);
+            worked.TryRemove(device, out _);
             lock (keeping) copies.Remove(IdOf(device));
             Track(false);
+            SayChanged(live: true);
             return known;
         }
 
@@ -345,7 +389,8 @@ namespace SkreetOs
             using var end = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token, c.RequestAborted);
             using var ws = new SyncSocket(await c.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext { KeepAliveInterval = SyncRules.Ping, KeepAliveTimeout = SyncRules.Silence }));
             var claims = new SyncClaims(null, null, null, null);
-            var session = new Session { End = end };
+            var session = new Session { End = end, Since = now() };
+            bool began = false;
             try
             {
                 if (await ws.Receive(FirstWords, end.Token) is not JsonElement hello) return;
@@ -362,11 +407,14 @@ namespace SkreetOs
                 lock (keeping) { sessions.TryGetValue(pc.DeviceId, out old); sessions[pc.DeviceId] = session; }
                 try { old?.End.Cancel(); } catch (ObjectDisposedException) { }
                 if (Caller(c) == null) throw SyncRules.Refusal(SyncCode.Unpaired);   // removed while it was saying hello
+                began = true;
                 store.SawComputer(pc.DeviceId, now());
+                worked.TryRemove(pc.DeviceId, out _);
+                SayChanged(live: true);
                 await ws.Send(new { type = "ready", profileId = ProfileId }, end.Token);
                 await Task.Run(() => Track(true));
                 own.LookUpRepos(stopping.Token);
-                var flow = Flow(pc.DeviceId, session, m => ws.Send(m, end.Token));
+                var flow = Flow(pc.DeviceId, session, (m, order) => ws.Send(m, end.Token, order));
                 await SyncFlow.Session(async stop =>
                 {
                     while (await ws.Receive(stop) is JsonElement message) await Take(ws, flow, pc.DeviceId, session, message, end.Token);
@@ -386,7 +434,13 @@ namespace SkreetOs
             catch (TimeoutException) { }
             finally
             {
-                sessions.TryRemove(new KeyValuePair<string, Session>(pc.DeviceId, session));
+                if (sessions.TryRemove(new KeyValuePair<string, Session>(pc.DeviceId, session)) && began)
+                {
+                    if (session.Live is SyncLive last) worked[pc.DeviceId] = last.Chats.Where(c => c.Working).Select(c => c.ChatUid).ToHashSet();
+                    try { store.SawComputer(pc.DeviceId, now()); }
+                    catch (InvalidOperationException) { }   // busy, or closed with the hub
+                    SayChanged(live: true);
+                }
                 await ws.Close();
             }
         }
@@ -394,24 +448,75 @@ namespace SkreetOs
         // The hub couldn't save or read something. The PC says so and tries again.
         Task Trouble(SyncSocket ws, CancellationToken stop) => ws.Send(new { type = "problem", profileId = ProfileId }, stop);
 
-        SyncFlow Flow(string device, Session session, Func<object, Task> send) => new(ProfileId, copies, send)
+        SyncFlow Flow(string device, Session session, Func<object, SyncOrder, Task> send) => new(ProfileId, copies, send)
         {
             Own = own, Now = now, Every = Every,
             Keys = () => TakenNumbers(device),
             AfterOwn = () => { if (store.Hub().Block != told) Track(true); return Task.CompletedTask; },   // it went on in another block
             Relayed = () => store.Computers().Where(c => c.Confirmed && c.DeviceId != device).Select(c => copies.Source(IdOf(c.DeviceId))).ToList(),
-            // Only its own records, and only while it's paired.
-            Writing = (owners, write) =>
+            Writing = (owners, write) => Write(device, session, owners, write)
+        };
+
+        // Only its own copies, and only while it's paired and this is its connection.
+        void Write(string device, Session session, IReadOnlyCollection<Guid> owners, Action write)
+        {
+            if (owners.Any(o => o != IdOf(device))) throw SyncRules.Refusal(SyncCode.NotOwner);
+            lock (keeping)
             {
-                if (owners.Any(o => o != IdOf(device))) throw SyncRules.Refusal(SyncCode.NotOwner);
-                lock (keeping)
+                if (!Current(device, session)) throw new OperationCanceledException();
+                if (!Paired(device)) throw SyncRules.Refusal(SyncCode.Unpaired);
+                write();
+            }
+        }
+
+        // What its chats are doing, and their messages (SyncChats). True when the message was about that.
+        bool TakeChats(SyncFlow flow, string device, Session session, JsonElement m)
+        {
+            var type = Util.Str(m, "type");
+            if (type is not ("live" or "chat.copy" or "chat.text")) return false;
+            var me = IdOf(device);
+            var owner = Guid.TryParse(Util.Str(m, "owner"), out var id) ? id : Guid.Empty;
+            try
+            {
+                switch (type)
                 {
-                    if (!Current(device, session)) throw new OperationCanceledException();
-                    if (!Paired(device)) throw SyncRules.Refusal(SyncCode.Unpaired);
-                    write();
+                    case "live":
+                        if (owner != me) throw SyncRules.Refusal(SyncCode.NotOwner);
+                        var live = SyncLive.Read(m);
+                        Write(device, session, new[] { owner }, () => session.Live = live);
+                        SayChanged(live: true);
+                        return true;
+                    case "chat.copy":
+                        bool on = Util.Bool(m, "on");
+                        object answer = null;
+                        Write(device, session, new[] { owner }, () =>
+                        {
+                            session.Text = on;
+                            if (on) copies.DropUnfinishedText(me); else copies.RemoveText(me);
+                            answer = on ? new { type = "chat.have", profileId = ProfileId, chats = copies.Texts(me).Select(t => new { chat = SyncId.ToDatabase(t.Chat), load = SyncId.ToDatabase(t.Load), next = t.Next }).ToArray() }
+                                : new { type = "chat.copied", profileId = ProfileId, on = false };
+                        });
+                        flow.Reply(answer);
+                        SayChanged(live: true);
+                        return true;
+                    default:
+                        if (!Util.Has(m, "messages", out var list) || list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > SyncReplica.MostInOne) throw new JsonException();
+                        Guid chat = SyncChats.IdOf(m, "chat"), load = SyncChats.IdOf(m, "load");
+                        long first = Util.Num(m, "first");
+                        var messages = list.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Object ? x.Deserialize<SyncMessage>(JsonSerializerOptions.Web) : throw new JsonException()).ToList();
+                        var active = Util.Date(Util.Str(m, "active")) ?? throw new JsonException();
+                        Write(device, session, new[] { owner }, () =>
+                        {
+                            if (!session.Text) throw SyncRules.Refusal(SyncCode.Malformed);   // it never said that messages may be kept
+                            copies.SaveText(me, chat, load, first, messages, Util.Bool(m, "start"), Util.Bool(m, "more"), active < now() ? active : now());
+                        });
+                        flow.Reply(new { type = "chat.ack", profileId = ProfileId, chat = SyncId.ToDatabase(chat), load = SyncId.ToDatabase(load), next = first + messages.Count });
+                        SayChanged();
+                        return true;
                 }
             }
-        };
+            catch (Exception ex) when (ex is JsonException or FormatException or NotSupportedException or ArgumentException) { throw SyncRules.Refusal(SyncCode.Malformed); }
+        }
 
         IReadOnlyDictionary<string, long> TakenNumbers(string device) => store.HighestIn(store.Computers().FirstOrDefault(c => c.DeviceId == device)?.Block, copies.HighestKeys());
 
@@ -436,7 +541,12 @@ namespace SkreetOs
         async Task Take(SyncSocket ws, SyncFlow flow, string device, Session session, JsonElement message, CancellationToken stop)
         {
             CheckProfile(message);
-            if (flow.Take(message)) return;
+            if (flow.Take(message))
+            {
+                if (Util.Str(message, "type") is "changes" or "snapshot.end" or "synced") SayChanged();
+                return;
+            }
+            if (TakeChats(flow, device, session, message)) return;
             switch (Util.Str(message, "type"))
             {
                 case "block":

@@ -75,6 +75,7 @@ namespace SkreetOs
     public sealed class RunTracker
     {
         readonly List<StatusObservation> readings = new();
+        public Guid Id { get; } = Guid.NewGuid();   // the turn, for sync (SyncChatState.TurnId)
         public RunState State { get; private set; } = RunState.Created;
         public DateTime SinceUtc { get; private set; } = DateTime.UtcNow;
         public StatusObservation Latest { get; private set; }

@@ -511,7 +511,19 @@ static class SyncReplicaTests
         MadeAgain("scribbled", Scribble);
         MadeAgain("cut off", f => { using var s = new FileStream(f, FileMode.Open); s.SetLength(s.Length / 2); });
         MadeAgain("later pages", f => { using var s = new FileStream(f, FileMode.Open); s.Position = s.Length / 2; s.Write(new byte[s.Length / 2]); });
-        MadeAgain("newer version", f => { using var db = new SqliteDb(f); db.Exec("PRAGMA user_version=2"); });
+        MadeAgain("newer version", f => { using var db = new SqliteDb(f); db.Exec("PRAGMA user_version=3"); });
+
+        // From the version before chat text: the records stay, and messages fit in.
+        var before = NewFile("version 1");
+        using (var copy = Open(before)) Snapshot(copy, owner);
+        using (var db = new SqliteDb(before)) foreach (var sql in new[] { "DROP TABLE texts", "DROP TABLE messages", "PRAGMA user_version=1" }) db.Exec(sql);
+        using (var copy = Open(before))
+        {
+            Equal(copy, owner, "the records of version 1");
+            var chat = Guid.NewGuid();
+            copy.SaveText(owner.Owner, chat, Guid.NewGuid(), 0, [new SyncMessage("user", null, "Hello", Now, null)], start: true, more: false, Now);
+            Check(copy.Text(owner.Owner, chat, 10) is { First: 0, Messages: [{ Text: "Hello" }] }, "and its messages");
+        }
 
         // Noticed while it's in use: the next session gets a new copy, without a restart.
         var used = NewFile("damaged in use");

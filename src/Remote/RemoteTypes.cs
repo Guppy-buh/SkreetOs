@@ -39,6 +39,34 @@ namespace SkreetOs
     // Folder: the project folder that was made.
     public sealed record RemoteResult(bool Ok, string Message, string AgentId = null, string Folder = null);
 
+    // The phone's second interface, /api/v2 (docs/SYNC.md 7.8): the other computers of a hub's profile, to look at only. Everything is named by
+    // its uid. The hub's own tasks and agents stay in the types above, which is where you can do something with them.
+    // Here: the hub itself. Since: when it connected. CopiedUtc: how new the copy is. ChatText: its messages are copied. Notice: what's missing.
+    public sealed record RemoteComputer(string Uid, string Name, bool Here, bool Online, DateTime? SinceUtc, DateTime? LastSeenUtc, DateTime? CopiedUtc, bool ChatText, string Notice = null);
+    public sealed record RemoteOtherAgent(string Text, string Tone, string ChatUid);
+    public sealed record RemoteOtherTask(string Uid, string Owner, string Key, string Title, string Status, string Priority, bool Pinned, string Project,
+                                         string Branch, string Schedule, IReadOnlyList<RemoteOtherAgent> Agents);
+    public sealed record RemoteOtherTaskDetail(string Uid, string Prompt, string Summary, string Folder);
+    // Rev: null = there are no messages of it here. Tone: null = its computer isn't connected, or the chat isn't open there.
+    public sealed record RemoteOtherChat(string Uid, string Owner, string Name, string Tool, string Title, string Tone, string State, string Activity,
+                                         string TaskUid, string TaskKey, int Queued, string Rev, DateTime LastActiveUtc);
+    // First: the number of the first of these; ask for what's before it when Earlier says there's more.
+    public sealed record RemoteOtherMessages(long First, bool Earlier, IReadOnlyList<RemoteMessage> Messages);
+    public sealed record RemoteOtherNeed(string Uid, string Owner, string TaskUid, string TaskKey, string Agent, string Reason, string Text, DateTime AtUtc);
+    public sealed record RemoteOtherApproval(string Id, string Owner, string ChatUid, string Agent, string Tool, string Summary, string Detail, string Folder,
+                                             string Risk, string RiskReason, DateTime ExpiresUtc);
+    public sealed record RemoteOthers(IReadOnlyList<RemoteComputer> Computers, IReadOnlyList<RemoteOtherTask> Tasks, IReadOnlyList<RemoteOtherChat> Chats,
+                                      IReadOnlyList<RemoteOtherNeed> Needs, IReadOnlyList<RemoteOtherApproval> Approvals);
+
+    // Only a hub has one (Sync\SyncView.cs). Called from server threads.
+    public interface IRemoteComputers
+    {
+        event Action Changed;                                                  // on any thread
+        RemoteOthers State();
+        RemoteOtherTaskDetail Task(string uid);                                // null = no such task
+        RemoteOtherMessages Messages(string chatUid, long? before = null);     // null = no such chat, or no messages of it here
+    }
+
     // MainWindow implements it (MainWindow.Remote.cs), and so does the Linux app (linux/app/WebHost.cs); tests use a fake. Called from server threads: the host marshals.
     public interface IRemoteHost
     {

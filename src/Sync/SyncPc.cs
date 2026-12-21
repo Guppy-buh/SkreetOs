@@ -33,7 +33,8 @@ namespace SkreetOs
 
     // The PC's side of sync (docs/SYNC.md 7.2 to 9): pairs with one hub of its own profile, connects to it again after every start,
     // and checks the hub as strictly as the hub checks the PC. Until a hub has passed, nothing is saved here; without a pairing,
-    // nothing here runs. This PC's records go to the hub, and copies of the profile's other computers come back (SyncFlow).
+    // nothing here runs. This PC's records go to the hub, and copies of the profile's other computers come back (SyncFlow). So does what its
+    // chats are doing, and once the person said yes their messages (SyncChats).
     internal sealed class SyncPc
     {
         static readonly TimeSpan Answer = TimeSpan.FromSeconds(15);
@@ -56,6 +57,15 @@ namespace SkreetOs
         public event Action Changed;   // on any thread
         public TimeSpan Every { get; init; } = TimeSpan.FromSeconds(1);   // how often it looks for something new to send
         CancellationTokenSource pausing;
+
+        // The chats that are open in the app. Without them neither live state nor messages go anywhere.
+        public ILocalChats Local { get; init; }
+        public TimeSpan EveryLive { get; init; } = TimeSpan.FromMilliseconds(250);
+        SyncChats chats;
+        // Messages are on their way right now.
+        public bool CopyingChats => chats?.Copying == true;
+        // Whether the connected hub is new enough for messages. True while that isn't known.
+        public bool HubTakesChats { get; private set; } = true;
 
         // readCopy, writeCopy: config.json's copy of the binding.
         public SyncPc(SkreetStore store, Func<Profile?> profile, Func<string> device, ITokenVault vault, Func<SyncBinding> readCopy, Action<SyncBinding> writeCopy) =>
@@ -258,6 +268,21 @@ namespace SkreetOs
             finally { busy.Release(); }
         }
 
+        // The person's answer on the card. It counts for this hub only: Forget drops it with the pairing (ClearBinding). No: whatever the hub has
+        // is deleted now, or when it's next connected.
+        public async Task CopyChatText(bool on)
+        {
+            await busy.WaitAsync();
+            try
+            {
+                Self();
+                if (store.Binding() is not { Paired: true, Binding.Confirmed: true }) throw SyncRules.Refusal(SyncCode.Unpaired);
+                if (!store.SetChatText(on ? ChatTextAnswer.Yes : ChatTextAnswer.Deleting)) throw No(SyncCode.NotReady, "SkreetOs's database isn't ready for that yet. SkreetOs tries to bring it up to date each time it starts.");
+            }
+            finally { busy.Release(); }
+            Changed?.Invoke();
+        }
+
         void Forget()
         {
             vault.Delete();
@@ -400,6 +425,7 @@ namespace SkreetOs
                 if (Util.Str(ready, "profileId") != hub.ProfileId) throw SyncRules.OtherProfileInside();
                 if (Util.Str(ready, "type") != "ready") throw SyncRules.Refusal(SyncCode.Malformed);
                 bool records = SyncRules.HasRecords(Util.Str(welcome, "protocol"));
+                HubTakesChats = SyncRules.HasChats(Util.Str(welcome, "protocol"));
                 Set(SyncState.Connected, records ? null : "The hub has an older version that doesn't take copies yet, so nothing is copied until it's updated.");
                 own.LookUpRepos(stop);
                 if (!records) connected();   // otherwise only once everything is there: trouble with the records mustn't be tried again every second
@@ -416,24 +442,33 @@ namespace SkreetOs
                     if (low) asked = block;
                     await ws.Send(new { type = "block", profileId = hub.ProfileId, start = block.Start, end = block.End, low, blocks = store.BlocksInUse() }, stop);
                 }
-                var flow = new SyncFlow(hub.ProfileId, copies, m => ws.Send(m, stop))
+                var copied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);   // a first round of records
+                var flow = new SyncFlow(hub.ProfileId, copies, (m, order) => ws.Send(m, stop, order))
                 {
                     Own = records ? Prepare(id) : null, Every = Every, KeysSeen = store.NoteHighestKeys, AfterOwn = () => Numbers(false),
-                    UpToDate = all => { if (all) connected(); Reached(all); },
+                    UpToDate = all => { if (all) { connected(); copied.TrySetResult(); } Reached(all); },
                     Listed = list => { from = list.Where(o => o != me).ToHashSet(); Remember(kind); copies.KeepOnly(from); },
                     Writing = (owners, write) => { if (owners.Any(o => !from.Contains(o))) throw SyncRules.Refusal(SyncCode.NotOwner); write(); }
                 };
+                SyncChats.Session talk = null;
+                if (records && HubTakesChats && Local != null && store.ChatTextReady)
+                {
+                    if (chats == null) (chats = new SyncChats(store, Local) { EveryLive = EveryLive, EveryText = Every / 2 }).Changed += () => Changed?.Invoke();
+                    talk = chats.Begin(hub.ProfileId, me, (m, order) => ws.Send(m, stop, order));
+                }
                 async Task Receive(CancellationToken end)
                 {
                     while (Heard(await ws.Receive(end), kind) is JsonElement message)
                     {
                         if (Util.Str(message, "profileId") != hub.ProfileId) throw SyncRules.OtherProfileInside();
-                        if (flow.Take(message)) continue;
+                        if (flow.Take(message) || talk?.Take(message) == true) continue;
                         if (Util.Str(message, "type") == "problem") throw new SyncTroubleException("The hub couldn't save or read its copy. Its disk may be full.");
                         if (Util.Str(message, "type") == "block") { TakeBlock(message); Prepare(id); }   // the others see the new one in this PC's record
                     }
                 }
-                if (records) await SyncFlow.Session(Receive, async end => { await Numbers(true); await flow.Run(end); }, stop);
+                async Task Records(CancellationToken end) { await Numbers(true); await flow.Run(end); }
+                if (talk != null) await SyncFlow.Session(stop, Receive, Records, talk.Live, end => talk.Text(copied.Task, end));
+                else if (records) await SyncFlow.Session(Receive, Records, stop);
                 else await Receive(stop);
             }
             finally { await ws.Close(); }

@@ -119,7 +119,7 @@ if (args.Contains("--sync-store"))
 if (args.Contains("--sync-records"))
 {
     using var scratch = new ScratchFolder();
-    await RecordChecks(scratch.Path);
+    await RecordChecks(scratch.Path, args.SkipWhile(a => a != "--sync-records").Skip(1).FirstOrDefault());
     return;
 }
 
@@ -704,11 +704,12 @@ if (args.Contains("--live-approvals")) await LiveApprovals.Run(temp.Path, args.C
 
 ChatPaneIdTests.Run(temp.Path); Console.WriteLine("Chat pane id checks passed.");
 
-static async Task RecordChecks(string folder)
+// part: owner, copies or records, which don't depend on each other. Null: all of them.
+static async Task RecordChecks(string folder, string part = null)
 {
-    await SyncOwnerTests.Run(folder); Console.WriteLine("Sync owner checks passed.");
-    await SyncReplicaTests.Run(folder); Console.WriteLine("Sync copy checks passed.");
-    await SyncRecordsTests.Run(folder); Console.WriteLine("Sync record checks passed.");
+    if (part is null or "owner") { await SyncOwnerTests.Run(folder); Console.WriteLine("Sync owner checks passed."); }
+    if (part is null or "copies") { await SyncReplicaTests.Run(folder); Console.WriteLine("Sync copy checks passed."); }
+    if (part is null or "records") { await SyncRecordsTests.Run(folder); Console.WriteLine("Sync record checks passed."); }
 }
 
 static async Task PairingChecks(string folder)

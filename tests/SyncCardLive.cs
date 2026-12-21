@@ -83,7 +83,44 @@ static class SyncCardLive
         Set("syncOffer", new SyncOffer(Profile.Personal, "100.64.0.10:8387", 3, 1204, 1));
         typeof(MainWindow).GetMethod("RenderSync", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(w, null);
         Shoot("question");
-        Check(Named<StackPanel>("SyncAsk").IsVisible && !Named<StackPanel>("SyncLinkRow").IsVisible && Named<TextBlock>("SyncAskText").Text.Contains("1 chat now"), "asks before it pairs");
+        Check(Named<StackPanel>("SyncAsk").IsVisible && !Named<StackPanel>("SyncLinkRow").IsVisible && Named<TextBlock>("SyncAskText").Text is var ask && ask.Contains("1,204 tasks") && ask.Contains("titles of 1 chat ") && ask.Contains("Chat messages"), "says what is copied before it pairs");
+
+        // Paired, in every state a pairing can be in. The database is the made-up one; nothing connects.
+        Set("syncOffer", null);
+        personal.SaveBinding(new SyncBinding(new string('b', 32), "Personal", new string('c', 32), new string('D', 64), "100.64.0.10:8387", true), new SyncKeyBlock(1, 4999));
+        var shared = typeof(SkreetStore).GetProperty("Shared");
+        shared.SetValue(null, personal);
+        App.Snapshot = false;
+        try
+        {
+            var pc = new SyncPc(personal, () => Profile.Personal, () => new string('a', 32), null, () => null, _ => throw new InvalidOperationException("nothing may be saved"));
+            Set("sync", pc);
+            var badge = Named<TextBlock>("SyncBadge");
+            var at = DateTime.UtcNow.Date.AddDays(-2).AddHours(14);
+            foreach (var (name, status, says, text2) in new[]
+            {
+                ("connecting", new SyncStatus(SyncState.Connecting), "Connecting", "Connecting to your Personal hub"),
+                ("syncing", new SyncStatus(SyncState.Connected), "Syncing", "Copying to your Personal hub"),
+                ("up-to-date", new SyncStatus(SyncState.Connected, UpToDate: true, Synced: at), "Up to date", "has a copy of everything"),
+                ("offline", new SyncStatus(SyncState.Offline, "The hub can't be reached right now.", Synced: at), "Offline", "Last synced on"),
+                ("older-hub", new SyncStatus(SyncState.Connected, "The hub has an older version that doesn't take copies yet, so nothing is copied until it's updated."), "Waiting for the hub", "older version"),
+                ("stopped", new SyncStatus(SyncState.Stopped, SyncRules.Say(SyncCode.WrongHub), SyncCode.WrongHub, Synced: at), "Stopped", "isn't the hub")
+            })
+            {
+                typeof(SyncPc).GetProperty("Status").SetValue(pc, status);
+                typeof(MainWindow).GetMethod("RenderSync", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(w, null);
+                Shoot("paired-" + name);
+                Check(badge.IsVisible && badge.Text.EndsWith(says) && text.Text.Contains(text2) && Named<Button>("SyncUnpairBtn").IsVisible, $"{name}: {badge.Text}: {text.Text}");
+                Check(Named<Button>("SyncRetryBtn").IsVisible == (status.State == SyncState.Stopped), "Try again only when it stopped");
+            }
+            Named<Button>("SyncReplaceBtn").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Shoot("replace");
+            Check(Named<StackPanel>("SyncLinkRow").IsVisible && (string)Named<Button>("SyncPairBtn").Content == "Replace hub" && !Named<StackPanel>("SyncPairedRow").IsVisible, "Replace hub asks for the new link");
+            Named<Button>("SyncKeepBtn").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Settle();
+            Check(!Named<StackPanel>("SyncLinkRow").IsVisible && Named<StackPanel>("SyncPairedRow").IsVisible && personal.Binding().Paired, "Cancel leaves everything as it was");
+        }
+        finally { App.Snapshot = true; shared.SetValue(null, null); }
         w.Close();
     }
 }

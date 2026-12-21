@@ -28,19 +28,20 @@ static class SyncPairingTests
         throw new InvalidOperationException("Sync pairing: not refused: " + what);
     }
 
-    static async Task Until(Func<bool> done, string what)
+    internal static async Task Until(Func<bool> done, string what)
     {
         for (var until = DateTime.UtcNow.AddSeconds(20); !done(); await Task.Delay(10))
             if (DateTime.UtcNow > until) throw new TimeoutException("Sync pairing: timed out: " + what);
     }
 
     static string root;
+    internal static void UseFolder(string temp) => root = Directory.CreateDirectory(Path.Combine(temp, "sync pairing")).FullName;
     static int made;
 
     // host: makes a phone web app host, to try a PC's token on the phone's port (null = skip that part).
     public static async Task Run(string temp, Func<IRemoteHost> host = null)
     {
-        root = Directory.CreateDirectory(Path.Combine(temp, "sync pairing")).FullName;
+        UseFolder(temp);
         Links();
         Keys();
         await Pairs();
@@ -62,7 +63,7 @@ static class SyncPairingTests
     }
 
     // ---------------- the two sides ----------------
-    sealed class MemoryVault : ITokenVault
+    internal sealed class MemoryVault : ITokenVault
     {
         public string Token;
         public string Read() => Token;
@@ -71,7 +72,7 @@ static class SyncPairingTests
     }
 
     // A database of that profile with a project, a task and a chat in it.
-    static SkreetStore NewStore(Profile p, out string dir)
+    internal static SkreetStore NewStore(Profile p, out string dir)
     {
         dir = Directory.CreateDirectory(Path.Combine(root, ++made + " " + p)).FullName;
         Profiles.UseForTests(p);
@@ -87,9 +88,9 @@ static class SyncPairingTests
 
     internal static SkreetStore PersonalStore() => NewStore(Profile.Personal, out _);   // for SyncCardLive
 
-    sealed class Pc : IDisposable
+    internal sealed class Pc : IDisposable
     {
-        public readonly SkreetStore Store;
+        public SkreetStore Store;
         public readonly MemoryVault Vault = new();
         public readonly string Device = SkreetStore.NewUid();
         public Profile? Kind;
@@ -107,7 +108,7 @@ static class SyncPairingTests
         // As after closing and starting SkreetOs again: only what was saved is left. The copy goes through JSON, as config.json does.
         public void Restart(string protocol = SyncRules.Protocol) => Sync = new SyncPc(Store, () => Kind, () => Device, Vault,
             () => JsonSerializer.Deserialize<SyncBinding>(JsonSerializer.Serialize(Copy)), b => Copy = b)
-            { Protocol = protocol, Pause = async (_, stop) => { Retries++; await Task.Delay(20, stop); } };
+            { Protocol = protocol, Every = TimeSpan.FromMilliseconds(20), Pause = async (_, stop) => { Retries++; await Task.Delay(20, stop); } };
 
         public string State => Dump(Store) + Vault.Token + JsonSerializer.Serialize(Copy);
 
@@ -135,7 +136,7 @@ static class SyncPairingTests
         public void Dispose() { Sync.Stop().GetAwaiter().GetResult(); Store.Dispose(); }
     }
 
-    sealed class Hub : IAsyncDisposable
+    internal sealed class Hub : IAsyncDisposable
     {
         public readonly SkreetStore Store;
         public readonly string KeyFile, Device = SkreetStore.NewUid();
@@ -157,10 +158,16 @@ static class SyncPairingTests
             return hub;
         }
 
-        public async Task Restart(int port = 0, string protocol = SyncRules.Protocol)
+        // profileId: set up again as another hub, which has no copies.
+        public async Task Restart(int port = 0, string protocol = SyncRules.Protocol, string profileId = null)
         {
             if (Sync != null) { await Sync.StopAsync(); Sync.Dispose(); }
-            Sync = new SyncHub(Store, Kind, Device, KeyFile, "test", () => Now) { Protocol = protocol };
+            if (profileId != null)
+            {
+                SyncReplica.Delete(SyncReplica.FileFor(Store), Kind, Sync.ProfileId);
+                Store.Db.Exec("UPDATE sync_hub SET profile_id=?", profileId);
+            }
+            Sync = new SyncHub(Store, Kind, Device, KeyFile, "test", () => Now) { Protocol = protocol, Every = TimeSpan.FromMilliseconds(20) };
             await Sync.StartAsync(new[] { IPAddress.Loopback }, port, "local");
         }
 
@@ -174,7 +181,9 @@ static class SyncPairingTests
         .Select(t => t["name"] + ": " + JsonSerializer.Serialize(s.Db.Query("SELECT * FROM " + t["name"] + " ORDER BY 1"))))
         + JsonSerializer.Serialize(s.Db.Query("SELECT name, sql FROM sqlite_master ORDER BY name"));
 
-    static string Tasks(SkreetStore s) => JsonSerializer.Serialize(new[] { "projects", "tasks", "chats", "agents", "sync_changes" }.Select(t => s.Db.Query("SELECT * FROM " + t)));
+    // Its own tasks and chats, without what sync adds to a row: its id, and where its repository comes from.
+    static string Tasks(SkreetStore s) => JsonSerializer.Serialize(new[] { "projects", "tasks", "chats", "agents" }.Select(t => s.Db.Query("SELECT * FROM " + t)
+        .Select(r => r.Where(c => t == "chats" || c.Key is not ("uid" or "repo")).ToDictionary(c => c.Key, c => c.Value))));
     static string Log(SkreetStore s) => string.Join("\n", s.Db.Query("SELECT kind, data FROM events").Select(r => r["kind"] + " " + r["data"]));
 
     // Requests as any program could make them, with the hub's certificate accepted unseen.
@@ -199,7 +208,13 @@ static class SyncPairingTests
         return new SyncSocket(web);
     }
 
-    static Task<JsonElement?> Next(SyncSocket ws) => ws.Receive(TimeSpan.FromSeconds(10), default);
+    // Without the hub's first words about records (SyncFlow), which come by themselves.
+    static async Task<JsonElement?> Next(SyncSocket ws)
+    {
+        while (true)
+            if (await ws.Receive(TimeSpan.FromSeconds(10), default) is not JsonElement m) return null;
+            else if (Util.Str(m, "type") is not ("computers" or "have")) return m;
+    }
 
     static object Hello(Hub hub, string device, object kind = null, string profileId = null, string type = "hello") =>
         new { type, protocol = "1.0", kind = kind ?? Profiles.Name(hub.Kind), profileId = profileId ?? hub.Sync.ProfileId, deviceId = device };
@@ -290,7 +305,7 @@ static class SyncPairingTests
         await second.Join(hub);
         Check(second.Store.Binding().Block == new SyncKeyBlock(10001, 14999) && hub.Store.Hub().Block.Start == 5001, "the next PC gets the next block");
         await Until(() => hub.Sync.IsConnected(pc.Device) && hub.Sync.IsConnected(second.Device), "two PCs at once");
-        Check(Tasks(pc.Store) == pcTasks && Tasks(hub.Store) == hubTasks, "pairing copies nothing and changes no task or chat");
+        Check(Tasks(pc.Store) == pcTasks && Tasks(hub.Store) == hubTasks, "pairing changes no task or chat, and adds none");
         Console.WriteLine("  Paired and connected again: a Personal PC with a Personal hub.");
     }
 
@@ -396,14 +411,12 @@ static class SyncPairingTests
 
         // Another Personal hub, set up again with the same key.
         var was = hub.Sync.ProfileId;
-        hub.Store.Db.Exec("UPDATE sync_hub SET profile_id=?", SkreetStore.NewUid());
-        await hub.Restart(port);
+        await hub.Restart(port, profileId: SkreetStore.NewUid());
         string before = pc.State, hubBefore = hub.State;
         var replaced = await pc.Stops(SyncCode.ProfileReplaced, "a different Personal hub");
         Check(replaced.StartsWith("This is a different Personal hub") && pc.State == before && hub.State == hubBefore, replaced);
 
-        hub.Store.Db.Exec("UPDATE sync_hub SET profile_id=?", was);
-        await hub.Restart(port);
+        await hub.Restart(port, profileId: was);
         hubBefore = hub.State;
         // The PC itself was set to Work, or got Work's database: it doesn't connect at all.
         pc.Kind = Profile.Work;
@@ -424,6 +437,7 @@ static class SyncPairingTests
         await pc.Join(hub);
         await pc.Sync.Stop();
         var b = pc.Copy;
+        bool NoCopies(Pc p) { using var copies = SyncReplica.Open(SyncReplica.FileFor(p.Store), Profile.Personal, b.ProfileId); return copies.Owners().All(o => o == Guid.Parse(b.HubDeviceId)); }
         var before = pc.State;
         object Welcome(string protocol = "1.0", string kind = "Personal", string profileId = null, string device = null) =>
             new { type = "welcome", protocol, kind, profileId = profileId ?? b.ProfileId, hubDeviceId = device ?? b.HubDeviceId };
@@ -431,8 +445,6 @@ static class SyncPairingTests
         object Changes(string owner, string profileId = null, string record = null) =>
             new { type = "changes", profileId = profileId ?? b.ProfileId, owner, records = new[] { new { owner = record ?? owner, type = "task" } } };
 
-        int received = 0;
-        pc.Sync.Received += _ => received++;
         foreach (var (what, code, first, later) in new (string, string, object, object[])[]
         {
             ("says it's Work", SyncCode.ProfileMismatch, Welcome(kind: "Work"), null),
@@ -459,18 +471,61 @@ static class SyncPairingTests
             });
             Move(pc, fake.Port);
             await pc.Stops(code, "a hub that " + what);
-            Check(received == 0 && (later != null || !heardReady), "nothing from a hub that " + what);
+            Check(NoCopies(pc) && (later != null || !heardReady), "nothing from a hub that " + what);
         }
         Move(pc, hub.Sync.Port);
         Check(pc.State == before, "none of them changed this PC");
     }
 
     // The hub's address changed, in both places.
-    static void Move(Pc pc, int port)
+    internal static void Move(Pc pc, int port)
     {
         var b = pc.Copy with { Address = "127.0.0.1:" + port };
         pc.Store.SaveBinding(b, pc.Store.Binding().Block);
         pc.Copy = b;
+    }
+
+    // W3: a hub that says nothing at all, and ones that say nonsense at every point. use: what the window does meanwhile.
+    internal static async Task BadHubs(Pc pc, Hub hub, Action use)
+    {
+        await pc.Sync.Stop();
+        var b = pc.Copy;
+        var welcome = new { type = "welcome", protocol = "1.1", kind = "Personal", profileId = b.ProfileId, hubDeviceId = b.HubDeviceId };
+        var ready = new { type = "ready", profileId = b.ProfileId };
+        foreach (var nonsense in new object[]
+        {
+            null, new { type = "have", profileId = b.ProfileId }, new { type = "computers", profileId = b.ProfileId, owners = 7 }, new { type = "changes", profileId = b.ProfileId, owner = b.HubDeviceId, records = new[] { new { owner = b.HubDeviceId } } },
+            new { type = "snapshot.end", profileId = b.ProfileId, owner = b.HubDeviceId, id = SkreetStore.NewUid(), count = 1 }, new { type = "block", profileId = b.ProfileId, start = 9, end = 1 }
+        })
+        {
+            using var over = new CancellationTokenSource();
+            await using var fake = await Fake(hub.KeyFile, async ws =>
+            {
+                try
+                {
+                    await ws.Receive(over.Token);
+                    if (nonsense != null)
+                    {
+                        await ws.Send(welcome, over.Token);
+                        await ws.Receive(over.Token);
+                        await ws.Send(ready, over.Token);
+                        await ws.Send(nonsense, over.Token);
+                    }
+                    await Task.Delay(-1, over.Token);
+                }
+                catch (OperationCanceledException) { }
+            });
+            Move(pc, fake.Port);
+            pc.Sync.Start();
+            if (nonsense != null) await Until(() => { use(); return pc.Sync.Status is { State: SyncState.Stopped, Code: SyncCode.Malformed }; }, "nonsense: " + nonsense + ": " + pc.Sync.Status);
+            else for (int i = 0; i < 50; i++) { use(); await Task.Delay(5); }
+            pc.Store.CreateTask(1, "Work goes on");
+            await pc.Sync.Stop();
+            over.Cancel();
+        }
+        Move(pc, hub.Sync.Port);
+        pc.Sync.Start();
+        await Until(() => pc.Sync.Status.UpToDate, "a good hub again: " + pc.Sync.Status);
     }
 
     sealed class FakeHub(WebApplication app, HubKey key) : IAsyncDisposable
@@ -672,11 +727,10 @@ static class SyncPairingTests
         await using var hub = await Hub.Start(Profile.Personal);
         using var pc = new Pc(Profile.Personal);
         await pc.Join(hub);
+        await Until(() => pc.Sync.Status.UpToDate, "the first copy");
         await pc.Sync.Stop();
         await Until(() => !hub.Sync.IsConnected(pc.Device), "the session to end");
         var before = Tasks(hub.Store);
-        int received = 0;
-        hub.Sync.Received += (_, _) => received++;
 
         async Task<SyncSocket> Ready()
         {
@@ -687,8 +741,14 @@ static class SyncPairingTests
             Check(Util.Str((await Next(ws)).Value, "type") == "ready", "ready");
             return ws;
         }
-        object Record(string owner) => new { owner, type = "task", uid = SkreetStore.NewUid(), data = new { title = "Made up" } };
-        object Batch(string owner, params object[] records) => new { type = "changes", profileId = hub.Sync.ProfileId, owner, records };
+        // Ids inside a record have hyphens. It starts where the hub's copy ends, so only what's wrong with it can be why it's refused.
+        var mine = Guid.ParseExact(pc.Device, "N");
+        var at = hub.Sync.Copies.Position(mine);
+        var to = new { rev = at.Rev + 1, changeId = SkreetStore.NewUid() };
+        object Record(string owner) => new { owner = Guid.Parse(owner), type = "chat", uid = Guid.NewGuid(), to.rev, changeId = Guid.Parse(to.changeId), deleted = false, data = new { name = "Made up", provider = "claude", created = hub.Now, lastActive = hub.Now } };
+        object Batch(string owner, params object[] records) => new { type = "changes", profileId = hub.Sync.ProfileId, owner, from = new { rev = at.Rev, changeId = at.ChangeId }, to, records };
+        int Copied() => hub.Sync.Copies.Records(mine).Count;
+        int had = Copied();
 
         using (var ws = await Ready())
         {
@@ -701,8 +761,11 @@ static class SyncPairingTests
             }
             await ws.Send(new { type = "command", profileId = hub.Sync.ProfileId, id = "2", target = hub.Device }, default);
             Check(Util.Str((await Next(ws)).Value, "code") == "UNKNOWN_COMMAND", "no command works yet");
-            await ws.Send(Batch(Guid.Parse(pc.Device).ToString(), Record(pc.Device)), default);   // records write ids with hyphens
-            await Until(() => received == 1 && hub.Sync.IsConnected(pc.Device), "its own records pass, and the session goes on");
+            await ws.Send(Batch(mine.ToString(), Record(pc.Device)), default);   // records write ids with hyphens
+            var yes = (await Next(ws)).Value;
+            Check(Util.Str(yes, "type") == "ack" && Copied() == had + 1 && hub.Sync.IsConnected(pc.Device), $"its own records pass, and the session goes on: {yes}, {had} and then {Copied()}");
+            at = hub.Sync.Copies.Position(mine);
+            to = new { rev = at.Rev + 1, changeId = SkreetStore.NewUid() };
         }
 
         var foreign = SkreetStore.NewUid();
@@ -715,6 +778,11 @@ static class SyncPairingTests
             ("the hub's records", SyncCode.NotOwner, Batch(hub.Device, Record(hub.Device))),
             ("one foreign record among its own", SyncCode.NotOwner, Batch(pc.Device, Record(pc.Device), Record(foreign))),
             ("a record without an owner", SyncCode.NotOwner, Batch(pc.Device, new { type = "task" })),
+            ("a snapshot of another computer", SyncCode.NotOwner, new { type = "snapshot.begin", profileId = hub.Sync.ProfileId, owner = foreign, id = SkreetStore.NewUid(), rev = 1, changeId = SkreetStore.NewUid() }),
+            ("a snapshot part of another computer", SyncCode.NotOwner, new { type = "snapshot.records", profileId = hub.Sync.ProfileId, owner = foreign, id = SkreetStore.NewUid(), records = new[] { Record(foreign) } }),
+            ("the hub's own time of syncing", SyncCode.NotOwner, new { type = "synced", profileId = hub.Sync.ProfileId, owner = hub.Device }),
+            ("a record that isn't whole", SyncCode.Malformed, Batch(pc.Device, new { owner = pc.Device, type = "chat", uid = "x" })),
+            ("a batch from nowhere", SyncCode.Malformed, new { type = "changes", profileId = hub.Sync.ProfileId, owner = pc.Device, records = new[] { Record(pc.Device) } }),
             ("no records", SyncCode.NotOwner, new { type = "changes", profileId = hub.Sync.ProfileId, owner = pc.Device })
         })
         {
@@ -724,7 +792,7 @@ static class SyncPairingTests
             Check(Util.Str(no, "type") == "refused" && Util.Str(no, "code") == code, $"{what}: {no}");
             Check(await Next(ws) == null, what + " ends the session");
         }
-        Check(received == 1 && Tasks(hub.Store) == before, "nothing of it was kept");
+        Check(Copied() == had + 1 && Tasks(hub.Store) == before, "nothing of it was kept");
         Check(!(Dump(hub.Store) + Log(hub.Store)).Contains("Made up"), "or logged");
     }
 

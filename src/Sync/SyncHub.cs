@@ -25,7 +25,8 @@ namespace SkreetOs
     //   POST /sync/confirm   the person says yes on the PC
     //   POST /sync/unpair    the PC leaves
     //   GET  /sync/session   a WebSocket: hello → welcome → ready, then messages
-    // No records are stored yet: a session only proves who is there. Codes, tokens and content are never logged.
+    // Each PC's records are kept as a copy (SyncReplica) and passed on to the profile's other PCs; the hub's own go to all of them
+    // (SyncFlow). Codes, tokens and content are never logged.
     internal sealed class SyncHub : IDisposable
     {
         static readonly TimeSpan Unconfirmed = TimeSpan.FromHours(1), FirstWords = TimeSpan.FromSeconds(10);
@@ -43,6 +44,10 @@ namespace SkreetOs
         readonly Func<DateTime> now;
         readonly OneTimeCode code;
         readonly HubKey key;
+        readonly SyncReplica copies;
+        readonly SyncOwner own;
+        readonly object keeping = new();    // held while a copy is written, or a PC and its copy are removed: a removed PC can't write
+        readonly object tracking = new();   // the hub's own list of changes
         readonly ConcurrentDictionary<string, Session> sessions = new();
         readonly Queue<DateTime> logged = new();
         CancellationTokenSource stopping;
@@ -57,8 +62,10 @@ namespace SkreetOs
         public bool Running => app != null;
         public bool IsConnected(string device) => sessions.ContainsKey(device);
 
-        // A "changes" message that passed every check, with the sender's id. Nobody listens in this version.
-        public event Action<string, JsonElement> Received;
+        public TimeSpan Every { get; init; } = TimeSpan.FromSeconds(1);   // how often it looks for something new to send
+        internal SyncReplica Copies => copies;
+        // When a PC's records last were all here, and how many there are of each type.
+        public (DateTime? Synced, IReadOnlyDictionary<string, long> Counts) Summary(string device) => copies.Summary(IdOf(device));
 
         // Makes the hub's identity the first time. Throws IOException or ProfileException when it can't be sure who it is.
         public SyncHub(SkreetStore store, Profile kind, string deviceId, string keyFile, string version, Func<DateTime> now = null)
@@ -85,6 +92,10 @@ namespace SkreetOs
                 store.SetHubKey(key.Fingerprint);
             }
             ProfileId = store.Hub().ProfileId;
+            try { copies = SyncReplica.Open(SyncReplica.FileFor(store), kind, ProfileId); }
+            catch (SyncRefusedException ex) { key.Dispose(); throw new IOException(ex.Message, ex); }
+            catch { key.Dispose(); throw; }
+            own = new SyncOwner(store, IdOf(deviceId));
         }
 
         // on: the addresses to listen on, null = every interface. port 0 = any free one. Throws IOException when it's taken.
@@ -101,7 +112,7 @@ namespace SkreetOs
         {
             await StopAsync();
             this.mode = mode;
-            store.DropUnconfirmed(now() - Unconfirmed);
+            Tidy();
             var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
             builder.WebHost.UseKestrelCore().ConfigureKestrel(k =>
             {
@@ -136,17 +147,53 @@ namespace SkreetOs
             await old.DisposeAsync();
         }
 
-        public void Dispose() => key.Dispose();
+        public void Dispose() { key.Dispose(); copies.Dispose(); }
+
+        static Guid IdOf(string device) => Guid.ParseExact(device, "N");
+        bool Paired(string device) => store.Computers().Any(c => c.Confirmed && c.DeviceId == device);
+
+        // Pairings nobody confirmed go, and so do copies of PCs that aren't paired any more.
+        void Tidy()
+        {
+            lock (keeping)
+            {
+                store.DropUnconfirmed(now() - Unconfirmed);
+                copies.KeepOnly(store.Computers().Select(c => IdOf(c.DeviceId)).ToList());
+            }
+            Track(false);
+        }
+
+        // The hub's own changes are listed only while it has a PC to send them to.
+        void Track(bool prepare)
+        {
+            lock (tracking)
+            {
+                if (!store.Computers().Any(c => c.Confirmed)) store.StopTracking();
+                else if (prepare) own.Prepare(SyncOwner.Describe(version, store.Hub().Block));
+            }
+        }
 
         // ---------------- for the person at the hub ----------------
         // Works once, for 10 minutes; an earlier link stops working.
         public string NewLink(string host) => SyncLink.Make(host, Port, kind, ProfileId, key.Fingerprint, code.New());
 
-        // Ends its session at once and forgets its token. The PC's own data isn't touched.
+        // Ends its session at once, forgets its token and deletes its copies here. The PC's own data isn't touched. Throws
+        // SyncTroubleException when the copies couldn't be deleted now; then they go at the next start.
         public bool Remove(string device)
         {
             bool known = store.RemoveComputer(device);
             End(device);
+            lock (keeping) copies.Remove(IdOf(device));
+            Track(false);
+            return known;
+        }
+
+        // The same while PCs can't connect.
+        public static bool Remove(SkreetStore store, string device)
+        {
+            bool known = store.RemoveComputer(device);
+            if (File.Exists(SyncReplica.FileFor(store)) && store.Hub() is SyncHubRow hub && SyncRules.Kind(hub.Kind) is Profile kind)
+                using (var copies = SyncReplica.Open(SyncReplica.FileFor(store), kind, hub.ProfileId)) copies.Remove(IdOf(device));
             return known;
         }
 
@@ -245,10 +292,10 @@ namespace SkreetOs
             if (no == null && !code.Use(Util.Str(body, "code"))) no = SyncCode.PairingCode;
             if (no != null) { await Refuse(c, 403, no, pc); return; }
 
-            store.DropUnconfirmed(now() - Unconfirmed);
+            Tidy();
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             var name = Util.OneLine(Util.Str(body, "name"), 40);
-            var block = store.AddComputer(pc.DeviceId, string.IsNullOrEmpty(name) ? "PC" : name, Hash(token), Util.Num(body, "highest"), now());
+            var block = store.AddComputer(pc.DeviceId, string.IsNullOrEmpty(name) ? "PC" : name, Hash(token), Util.Num(body, "highest"), now(), Numbers(body, "blocks"));
             End(pc.DeviceId);   // its earlier token is gone
             await c.Response.WriteAsJsonAsync(new
             {
@@ -256,13 +303,20 @@ namespace SkreetOs
             }, JsonSerializerOptions.Web, c.RequestAborted);
         }
 
+        static List<long> Numbers(JsonElement e, string name) => Util.Has(e, name, out var list) && list.ValueKind == JsonValueKind.Array
+            ? list.EnumerateArray().Where(n => n.ValueKind == JsonValueKind.Number && n.TryGetInt64(out _)).Select(n => n.GetInt64()).Take(1000).ToList() : null;
+
         // Confirming or leaving: the token first, then the same checks as everywhere.
         async Task Known(HttpContext c, bool confirm)
         {
             if (Caller(c) is not SyncComputerRow pc) { await Refuse(c, 401, SyncCode.Unpaired); return; }
             var claims = SyncClaims.From(await Body(c));
             if (Wrong(claims, pc.DeviceId) is string no) { await Refuse(c, 403, no, claims); return; }
-            if (confirm) store.ConfirmComputer(pc.DeviceId);
+            if (confirm)
+            {
+                store.ConfirmComputer(pc.DeviceId);
+                await Task.Run(() => Track(true));
+            }
             else Remove(pc.DeviceId);
             await c.Response.WriteAsJsonAsync(new { ok = true }, JsonSerializerOptions.Web, c.RequestAborted);
         }
@@ -292,8 +346,18 @@ namespace SkreetOs
                 if (Caller(c) == null) throw SyncRules.Refusal(SyncCode.Unpaired);   // removed while it was saying hello
                 store.SawComputer(pc.DeviceId, now());
                 await ws.Send(new { type = "ready", profileId = ProfileId }, end.Token);
-                while (await ws.Receive(end.Token) is JsonElement message) await Take(ws, pc.DeviceId, message, end.Token);
+                await Task.Run(() => Track(true));
+                var flow = Flow(pc.DeviceId, m => ws.Send(m, end.Token));
+                await SyncFlow.Session(async stop =>
+                {
+                    while (await ws.Receive(stop) is JsonElement message) await Take(ws, flow, pc.DeviceId, message, end.Token);
+                }, async stop =>
+                {
+                    try { await flow.Run(stop); }
+                    catch (SyncTroubleException) { await Trouble(ws, end.Token); throw; }   // before the other half stops, which hangs up
+                }, end.Token);
             }
+            catch (SyncTroubleException) { await Trouble(ws, end.Token); }
             catch (SyncRefusedException ex)
             {
                 Log(ex.Code, pc.DeviceId);
@@ -308,21 +372,51 @@ namespace SkreetOs
             }
         }
 
+        // The hub couldn't save or read something. The PC says so and tries again.
+        Task Trouble(SyncSocket ws, CancellationToken stop) => ws.Send(new { type = "problem", profileId = ProfileId }, stop);
+
+        SyncFlow Flow(string device, Func<object, Task> send) => new(ProfileId, copies, send)
+        {
+            Own = own, Now = now, Every = Every,
+            Keys = () => copies.HighestKeys(IdOf(device)),
+            Relayed = () => store.Computers().Where(c => c.Confirmed && c.DeviceId != device).Select(c => copies.Source(IdOf(c.DeviceId))).ToList(),
+            // Only its own records, and only while it's paired.
+            Writing = (owners, write) =>
+            {
+                if (owners.Any(o => o != IdOf(device))) throw SyncRules.Refusal(SyncCode.NotOwner);
+                lock (keeping)
+                {
+                    if (!Paired(device)) throw SyncRules.Refusal(SyncCode.Unpaired);
+                    write();
+                }
+            }
+        };
+
+        // Null when the PC has the right block of task numbers and enough of it left. Asking again after an answer got lost doesn't use up another.
+        SyncKeyBlock Block(string device, JsonElement m)
+        {
+            lock (keeping)
+            {
+                if (store.Computers().FirstOrDefault(c => c.Confirmed && c.DeviceId == device)?.Block is not SyncKeyBlock given) return null;
+                if (Util.Num(m, "start") != given.Start || Util.Num(m, "end") != given.End) return given;
+                return Util.Has(m, "low", out var low) && low.ValueKind == JsonValueKind.True ? store.AnotherBlock(device) : null;
+            }
+        }
+
         void CheckProfile(JsonElement message)
         {
             if (Util.Str(message, "profileId") != ProfileId) throw SyncRules.OtherProfileInside();
         }
 
         // Every message is checked, whatever it is; the first wrong one ends the session. A type this version doesn't know is ignored.
-        async Task Take(SyncSocket ws, string device, JsonElement message, CancellationToken stop)
+        async Task Take(SyncSocket ws, SyncFlow flow, string device, JsonElement message, CancellationToken stop)
         {
             CheckProfile(message);
+            if (flow.Take(message)) return;
             switch (Util.Str(message, "type"))
             {
-                case "changes":
-                    var sender = Guid.ParseExact(device, "N");
-                    if (SyncRules.Owners(message).Any(o => o != sender)) throw SyncRules.Refusal(SyncCode.NotOwner);
-                    Received?.Invoke(device, message);
+                case "block":
+                    if (Block(device, message) is SyncKeyBlock b) await ws.Send(new { type = "block", profileId = ProfileId, start = b.Start, end = b.End }, stop);
                     break;
                 case "command":   // none can be carried out yet
                     var target = Util.Str(message, "target");

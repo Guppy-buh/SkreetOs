@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -25,13 +26,14 @@ namespace SkreetOs
     internal enum SyncState { Off, Unconfirmed, Connecting, Connected, Offline, Stopped }
 
     // Code: why it stopped (SyncCode), else null.
-    internal sealed record SyncStatus(SyncState State, string Message = null, string Code = null);
+    // UpToDate: the hub has everything. Synced: when it last did.
+    internal sealed record SyncStatus(SyncState State, string Message = null, string Code = null, bool UpToDate = false, DateTime? Synced = null);
 
     internal sealed record SyncOffer(Profile Kind, string Address, long Projects, long Tasks, long Chats);
 
     // The PC's side of sync (docs/SYNC.md 7.2 to 9): pairs with one hub of its own profile, connects to it again after every start,
     // and checks the hub as strictly as the hub checks the PC. Until a hub has passed, nothing is saved here; without a pairing,
-    // nothing here runs. No records are sent yet.
+    // nothing here runs. This PC's records go to the hub, and copies of the profile's other computers come back (SyncFlow).
     internal sealed class SyncPc
     {
         static readonly TimeSpan Answer = TimeSpan.FromSeconds(15);
@@ -52,8 +54,8 @@ namespace SkreetOs
             (seconds, stop) => Task.Delay(TimeSpan.FromSeconds(seconds + Random.Shared.NextDouble()), stop);
         public SyncStatus Status { get; private set; } = new(SyncState.Off);
         public event Action Changed;   // on any thread
-        // A "changes" message that passed every check. Nobody listens in this version.
-        public event Action<JsonElement> Received;
+        public TimeSpan Every { get; init; } = TimeSpan.FromSeconds(1);   // how often it looks for something new to send
+        CancellationTokenSource pausing;
 
         // readCopy, writeCopy: config.json's copy of the binding.
         public SyncPc(SkreetStore store, Func<Profile?> profile, Func<string> device, ITokenVault vault, Func<SyncBinding> readCopy, Action<SyncBinding> writeCopy) =>
@@ -61,7 +63,15 @@ namespace SkreetOs
 
         void Set(SyncState state, string message = null, string code = null)
         {
-            Status = new SyncStatus(state, message, code);
+            Status = new SyncStatus(state, message, code, false, state == SyncState.Off ? null : Status.Synced);
+            Changed?.Invoke();
+        }
+
+        void Reached(bool all)
+        {
+            var at = all ? DateTime.UtcNow : Status.Synced;
+            if (all) store.SetSynced(at.Value);
+            Status = new SyncStatus(SyncState.Connected, null, null, all, at);
             Changed?.Invoke();
         }
 
@@ -72,7 +82,7 @@ namespace SkreetOs
         (Profile Kind, string Device) Self()
         {
             if (profile() is not Profile kind) throw SyncRules.Refusal(SyncCode.ProfileUnset);
-            if (store is not { PairingReady: true }) throw No(SyncCode.NotReady, "SkreetOs's database isn't ready for sync, so this PC can't connect to a hub. " + store?.HeldBack);
+            if (store is not { RecordsReady: true }) throw No(SyncCode.NotReady, "SkreetOs's database isn't ready for sync, so this PC can't connect to a hub. " + store?.HeldBack);
             if (store.StampedFor != kind) throw No(SyncCode.Database, $"SkreetOs's database doesn't belong to {Profiles.Name(kind)}, which is what this PC is set to. Nothing was sent.");
             if (device() is not string id) throw No(SyncCode.NotReady, "SkreetOs couldn't read or write this PC's own id (install-profile.json), so it can't connect to a hub.");
             return (kind, id);
@@ -145,7 +155,9 @@ namespace SkreetOs
         // ---------------- pairing ----------------
         // Trades the link for a token and saves the pairing as unconfirmed. Throws SyncRefusedException, having changed nothing, when
         // anything is wrong, or a network exception when the hub can't be reached.
-        public async Task<SyncOffer> Pair(string text, CancellationToken stop = default)
+        // replace: the person chose Replace hub, so another hub of the same kind is fine. The old pairing and its copies go once the new
+        // hub has answered.
+        public async Task<SyncOffer> Pair(string text, bool replace = false, CancellationToken stop = default)
         {
             await busy.WaitAsync(stop);
             try
@@ -155,8 +167,9 @@ namespace SkreetOs
                 // All of this before anything is sent (docs/SYNC.md 8.1, step 4).
                 if (link.Kind != kind) throw SyncRules.Refusal(SyncCode.ProfileMismatch, kind, link.Kind);
                 var row = store.Binding();
-                if (row is { Bound: true } && (row.Binding.Kind != Profiles.Name(kind) || row.Binding.ProfileId != link.ProfileId)) throw SyncRules.Refusal(SyncCode.ProfileReplaced, kind, kind);
-                if (row is { Paired: true }) throw No(SyncCode.AlreadyPaired, "This PC is already paired with a hub. Unpair it first if you want to pair it again.");
+                bool other = row is { Bound: true } && row.BoundTo != link.ProfileId;
+                if (row is { Bound: true } && row.Binding.Kind != Profiles.Name(kind) || other && !replace) throw SyncRules.Refusal(SyncCode.ProfileReplaced, kind, kind);
+                if (row is { Paired: true } && !(other && row.Binding.Confirmed)) throw No(SyncCode.AlreadyPaired, "This PC is already paired with a hub. Unpair it first if you want to pair it again.");
 
                 JsonElement answer;
                 try
@@ -164,7 +177,7 @@ namespace SkreetOs
                     answer = await Post(link.Address, link.HubKey, "pair", new
                     {
                         protocol = Protocol, kind = Profiles.Name(kind), profileId = link.ProfileId, deviceId = id,
-                        name = Environment.MachineName, code = link.Code, highest = store.HighestTaskNumber()
+                        name = Environment.MachineName, code = link.Code, highest = store.HighestToReport(), blocks = store.BlocksInUse()
                     }, null, kind, stop);
                 }
                 catch (SyncRefusedException ex) when (ex.Code == SyncCode.WrongHub) { throw No(SyncCode.WrongHub, "The computer at that address isn't the hub that made this link. Nothing was sent to it."); }
@@ -178,6 +191,14 @@ namespace SkreetOs
                 {
                     CheckHub(answer, kind, link.ProfileId, null);
                     if (token?.Length != 64 || !token.All(char.IsAsciiHexDigit) || !Profiles.IsDeviceId(hub) || hub == id || from < 1 || to <= from || to > int.MaxValue) throw SyncRules.Refusal(SyncCode.Malformed);
+                    if (row is { Paired: true })
+                    {
+                        await Stop();
+                        var old = vault.Read();
+                        Forget();
+                        await Leave(row.Binding, old, kind, id);
+                    }
+                    if (row != null) DeleteCopies(row);
                     saving = true;
                     vault.Save(token);
                     store.SaveBinding(binding, new SyncKeyBlock((int)from, (int)to));
@@ -223,12 +244,14 @@ namespace SkreetOs
             await busy.WaitAsync();
             try
             {
-                if (store is not { PairingReady: true } || store.Binding() is not { Paired: true, Binding: var b }) { Set(SyncState.Off); return true; }
+                if (store is not { PairingReady: true } || store.Binding() is not { Paired: true, Binding: var b } row) { Set(SyncState.Off); return true; }
                 string token = null;
                 try { token = vault.Read(); } catch (System.ComponentModel.Win32Exception) { }
                 Forget();
                 Set(SyncState.Off);
-                return profile() is Profile kind && device() is string id && await Leave(b, token, kind, id);
+                bool told = profile() is Profile kind && device() is string id && await Leave(b, token, kind, id);
+                DeleteCopies(row);
+                return told;
             }
             finally { busy.Release(); }
         }
@@ -237,6 +260,28 @@ namespace SkreetOs
         {
             vault.Delete();
             writeCopy(store.ClearBinding());
+            store.StopTracking();
+        }
+
+        // The copies of other computers' records. Throws when they're still there.
+        void DeleteCopies(SyncBindingRow row)
+        {
+            var file = SyncReplica.FileFor(store);
+            if (SyncRules.Kind(row.Binding.Kind) is Profile kind && File.Exists(file)) SyncReplica.Delete(file, kind, row.Binding.ProfileId);
+        }
+
+        // For when SkreetOs was closed in the middle of unpairing.
+        async Task CleanUp()
+        {
+            await busy.WaitAsync();
+            try
+            {
+                if (store.Binding() is not { Paired: false } row) return;
+                if (store.Tracking) store.StopTracking();
+                DeleteCopies(row);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or SyncRefusedException) { }   // tried again at the next start
+            finally { busy.Release(); }
         }
 
         // Tells the hub. When it can't be reached, the token hash it still has opens nothing: the token is gone.
@@ -252,8 +297,10 @@ namespace SkreetOs
         // At the app's start, after pairing, and for "Try again". Does nothing without a pairing. One that was never confirmed ends here.
         public void Start()
         {
-            if (store is not { PairingReady: true } || store.Binding() is not { Paired: true } row) return;
+            if (store is not { PairingReady: true } || store.Binding() is not SyncBindingRow row) return;
+            if (!row.Paired) { _ = Task.Run(CleanUp); return; }
             if (!row.Binding.Confirmed) { _ = Task.Run(Unpair); return; }
+            Status = new SyncStatus(SyncState.Connecting, null, null, false, row.Synced);   // an earlier refusal is no answer to this try
             running?.Cancel();
             var stop = running = new CancellationTokenSource();
             var before = loop;
@@ -266,23 +313,44 @@ namespace SkreetOs
             await loop;
         }
 
+        // The network changed, or Windows woke up: no need to wait for the next try.
+        public void Hurry()
+        {
+            try { pausing?.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
+        SyncOwner Prepare(string id)
+        {
+            var own = new SyncOwner(store, Guid.ParseExact(id, "N"));
+            own.Prepare(SyncOwner.Describe(Version, store.Binding()?.Block));
+            return own;
+        }
+
         async Task Run(CancellationToken stop)
         {
             int wait = 1;
+            bool listing = false;
             while (!stop.IsCancellationRequested)
             {
                 try
                 {
                     Set(SyncState.Connecting);
+                    // Changes are listed from here on, also while the hub can't be reached. A pairing from before records gets this too.
+                    if (!listing) { Prepare(Pairing().Device); listing = true; }
                     await Session(() => wait = 1, stop);
                     Set(SyncState.Offline, "The connection to the hub ended.");
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
                 // Only network trouble is tried again by itself. A refusal stays until the person does something about it.
                 catch (SyncRefusedException ex) { Log(ex.Code); Set(SyncState.Stopped, ex.Message, ex.Code); return; }
+                catch (ObjectDisposedException) { return; }   // SkreetOs is closing
+                catch (SyncTroubleException ex) { Set(SyncState.Offline, ex.Message); }
+                catch (InvalidOperationException) { Set(SyncState.Offline, "SkreetOs's own database was busy."); }
                 catch (Exception ex) when (Network(ex)) { Set(SyncState.Offline, "The hub can't be reached right now."); }
                 catch (Exception ex) { Set(SyncState.Stopped, "Sync turned itself off after a problem: " + ex.Message, SyncCode.NotReady); return; }
-                try { await Pause(wait, stop); } catch (OperationCanceledException) { return; }
+                using (pausing = CancellationTokenSource.CreateLinkedTokenSource(stop))
+                    try { await Pause(wait, pausing.Token); }
+                    catch (OperationCanceledException) { if (stop.IsCancellationRequested) return; }
                 wait = Math.Min(wait * 2, 60);
             }
         }
@@ -290,6 +358,7 @@ namespace SkreetOs
         async Task Session(Action connected, CancellationToken stop)
         {
             var (kind, id, hub, token) = Pairing();
+            using var copies = SyncReplica.Open(SyncReplica.FileFor(store), kind, hub.ProfileId);   // refuses another profile's before anything is sent
             using var line = new Line(hub.HubKey);
             var web = new ClientWebSocket();
             using var ws = new SyncSocket(web);
@@ -317,19 +386,50 @@ namespace SkreetOs
                 if (Heard(await ws.Receive(Answer, stop), kind) is not JsonElement ready) return;
                 if (Util.Str(ready, "profileId") != hub.ProfileId) throw SyncRules.OtherProfileInside();
                 if (Util.Str(ready, "type") != "ready") throw SyncRules.Refusal(SyncCode.Malformed);
-                connected();
-                Set(SyncState.Connected);
-                var owner = Guid.ParseExact(hub.HubDeviceId, "N");
-                while (Heard(await ws.Receive(stop), kind) is JsonElement message)
+                bool records = SyncRules.HasRecords(Util.Str(welcome, "protocol"));
+                Set(SyncState.Connected, records ? null : "The hub has an older version that doesn't take copies yet, so nothing is copied until it's updated.");
+                if (!records) connected();   // otherwise only once everything is there: trouble with the records mustn't be tried again every second
+
+                Guid me = Guid.ParseExact(id, "N");
+                // Whose records the hub may send: its own, and those of the PCs it lists. Never this PC's.
+                var from = new HashSet<Guid> { Guid.ParseExact(hub.HubDeviceId, "N") };
+                SyncKeyBlock asked = null;
+                async Task Numbers(bool always)
                 {
-                    if (Util.Str(message, "profileId") != hub.ProfileId) throw SyncRules.OtherProfileInside();
-                    if (Util.Str(message, "type") != "changes") continue;
-                    // The hub's own records only, for now: it doesn't list the profile's other PCs yet. Never this PC's own.
-                    if (SyncRules.Owners(message).Any(o => o != owner)) throw SyncRules.Refusal(SyncCode.NotOwner);
-                    Received?.Invoke(message);
+                    var block = store.Binding()?.Block;
+                    bool low = block != null && store.NeedsBlock();
+                    if (block == null || !always && (!low || block == asked)) return;
+                    if (low) asked = block;
+                    await ws.Send(new { type = "block", profileId = hub.ProfileId, start = block.Start, end = block.End, low }, stop);
                 }
+                var flow = new SyncFlow(hub.ProfileId, copies, m => ws.Send(m, stop))
+                {
+                    Own = records ? Prepare(id) : null, Every = Every, KeysSeen = store.NoteHighestKeys, AfterOwn = () => Numbers(false),
+                    UpToDate = all => { if (all) connected(); Reached(all); },
+                    Listed = list => { from = list.Where(o => o != me).ToHashSet(); copies.KeepOnly(from); },
+                    Writing = (owners, write) => { if (owners.Any(o => !from.Contains(o))) throw SyncRules.Refusal(SyncCode.NotOwner); write(); }
+                };
+                async Task Receive(CancellationToken end)
+                {
+                    while (Heard(await ws.Receive(end), kind) is JsonElement message)
+                    {
+                        if (Util.Str(message, "profileId") != hub.ProfileId) throw SyncRules.OtherProfileInside();
+                        if (flow.Take(message)) continue;
+                        if (Util.Str(message, "type") == "problem") throw new SyncTroubleException("The hub couldn't save or read its copy. Its disk may be full.");
+                        if (Util.Str(message, "type") == "block") TakeBlock(message);
+                    }
+                }
+                if (records) await SyncFlow.Session(Receive, async end => { await Numbers(true); await flow.Run(end); }, stop);
+                else await Receive(stop);
             }
             finally { await ws.Close(); }
+        }
+
+        void TakeBlock(JsonElement m)
+        {
+            long start = Util.Num(m, "start"), end = Util.Num(m, "end");
+            if (start < 1 || end <= start || end > int.MaxValue) throw SyncRules.Refusal(SyncCode.Malformed);
+            store.SaveBlock(new SyncKeyBlock((int)start, (int)end));
         }
 
         static JsonElement? Heard(JsonElement? message, Profile kind) =>

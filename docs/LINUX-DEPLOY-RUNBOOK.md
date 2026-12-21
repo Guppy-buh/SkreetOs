@@ -190,7 +190,8 @@ sudo ss -ltnp '( sport = :8377 or sport = :8378 )'
 **Expect:** `enabled` twice and `active` twice. Users `skreetos-personal` and `skreetos-work` with different nonzero
 PIDs. `NRestarts=0`, or at least a count that stays the same when you run the `show` line again a minute later. Listeners
 on `127.0.0.1:8377` and `127.0.0.1:8378`, plus `100.68.117.83:8377/8378` once Tailscale is up. Nothing on `0.0.0.0` or
-`*`.
+`*`, unless you've installed the phone's socket units ([LINUX.md](LINUX.md), *Hold the phone's ports with systemd*): then systemd
+holds both ports on `*`.
 
 How the update supervisor works: it runs the build from 1.8. If
 `/home/skreetos-<profile>/.local/share/skreetos-hub/main-releases/current` exists, the worker it starts is that
@@ -441,7 +442,7 @@ pair_hub work
 ```
 
 2. In the same phone browser, open a second tab at **`http://steamdeck.tail193728.ts.net:8378`** (the full MagicDNS
-   name, so the browser keeps separate cookies per host. If it doesn't resolve on the phone, fix MagicDNS first, as in Part 2).
+   name. The page keeps each hub's sign-in for its own address and port; neither hub receives the other's).
    Check that it asks for a code **before** you enter the Work code. Bookmark it as Work. Expect no `Personal-only` task.
    Create `Work-only`, reload both tabs, and check each sees only its own task.
 3. If your browser can delete one site's data, clear only `steamdeck.tail193728.ts.net`. Reload both: Work must ask for

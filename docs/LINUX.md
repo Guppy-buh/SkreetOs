@@ -148,7 +148,8 @@ pair_hub personal
    (tailnet IPv4, port 8377). Enter the one-time code there only. Bookmark it as Personal.
    Create an unlaunched task named Personal-only. Never save or share codes.
 2. Run `pair_hub work`. Use the same browser in a second tab. Use the machine's full
-   MagicDNS name on port 8378 so the browser sends separate host-only cookies. If MagicDNS is unavailable, wait for it before pairing Work.
+   MagicDNS name on port 8378. The page keeps each hub's sign-in in the browser's storage for that address and port, so neither
+   hub ever receives the other's.
    Verify a code is required before entering the Work code. Bookmark as Work. Expect no
    Personal task. Create Work-only, reload both tabs and check each sees only its own task.
 3. If the two hosts are distinct and your browser supports per-host deletion, clear only
@@ -172,6 +173,43 @@ portable copy can fail before Bash starts because the executable bit is lost. Us
 `bash setup-linux.sh`. If Bash itself starts, check the failing path and the new execution
 probe. A noexec mount can block the built executable even when the script is readable.
 Use a fresh user-owned Git checkout on an executable home filesystem.
+
+**After the update that brings chats to the phone page (sync step 4), pair each phone once more with each hub.** The hubs no
+longer use cookies, so the old sign-in doesn't count. Add each page to the Home Screen: iOS may forget the sign-in of a page
+that is only a bookmark after a week without use.
+
+### Hold the phone's ports with systemd
+
+> This has never run on the Steam Machine yet. Do it with no agents running: it restarts both hubs.
+
+Without this the hubs work as before, but while one is down, another program on the machine could take its port and the phone
+would talk to that. The page and `--pair` say so until it's done. systemd opens the ports on every network the machine is on;
+SkreetOs itself turns away callers from outside the tailnet. Never forward these ports.
+
+From a checkout that has these files, after the hubs run a version that has them too. A hub with an older version ignores the
+port it's handed, can't open its own and isn't reachable:
+
+```bash
+sudo install -m 0644 linux/skreetos-phone@personal.socket linux/skreetos-phone@work.socket /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl stop skreetos@personal.socket skreetos@work.socket
+sudo systemctl stop skreetos@personal.service skreetos@work.service
+sudo systemctl enable --now skreetos-phone@personal.socket skreetos-phone@work.socket
+sudo systemctl start skreetos@personal.socket skreetos@work.socket
+sudo systemctl start skreetos@personal.service skreetos@work.service
+systemctl is-active skreetos-phone@personal.socket skreetos-phone@work.socket skreetos@personal.service skreetos@work.service
+```
+
+Expect `active` four times, and no more notice about the port on the page. If the sync sockets of *Pair a PC* aren't installed
+yet, leave out the two lines that name `skreetos@personal.socket`. From now on, a phone that opens the page starts a stopped hub
+again; to keep a hub off, stop its sockets too.
+
+To undo it:
+
+```bash
+sudo systemctl disable --now skreetos-phone@personal.socket skreetos-phone@work.socket
+sudo systemctl restart skreetos@personal.service skreetos@work.service
+```
 
 ### Pair a PC
 
@@ -210,6 +248,8 @@ sudo -u skreetos-personal env -i HOME=/home/skreetos-personal XDG_RUNTIME_DIR=/r
 4. On the PC, open **Settings → Connections → SkreetOs hub**, paste the link and click **Pair with hub**. Check the profile
    and address it shows, then click **Pair this PC**. That ties the PC to this hub, and starts copying: it refuses every other
    one until you click **Replace hub** there.
+5. Chat messages stay on the PC until you click **Also copy chat messages** on that card. It says what is copied. **Stop copying
+   chat messages** there deletes them on the hub.
 
 The same command with `--list-pcs` instead of `--pair-pc` shows the paired PCs, their ids, when each last synced and how much of it
 is copied here. `--remove-pc ID` cuts one off at once and deletes its copies on the hub. The copies are in `sync/replica.db` in the

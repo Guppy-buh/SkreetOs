@@ -1,8 +1,9 @@
 # SkreetOs sync: design
 
-**Status: steps 1 to 3 of [section 14](#14-order-of-work) are built: the groundwork, pairing a PC with a hub while refusing the wrong
-profile, and read-only copies of projects, tasks and chat details. No chat messages are copied, and nothing can be done through the hub
-yet.** Sections [15](#15-what-step-2-built) and [16](#16-what-step-3-built) say where that stops short of this design. It describes how a Windows PC, the always-on Linux hub (the Steam
+**Status: steps 1 to 4 of [section 14](#14-order-of-work) are built: the groundwork, pairing a PC with a hub while refusing the wrong
+profile, read-only copies of projects, tasks and chat details, and on the hub's phone page the live state and, after you say yes once,
+the messages of a PC's chats. Nothing can be done to a PC through the hub yet.** Sections [15](#15-what-step-2-built),
+[16](#16-what-step-3-built) and [17](#17-what-step-4-built) say where that stops short of this design. It describes how a Windows PC, the always-on Linux hub (the Steam
 Machine) and the phone share one profile's tasks and chats. A later wave implements it. Choices that belong to you are
 marked **D1** to **D10** and collected in [section 13](#13-decisions), which also records the ones you've settled.
 
@@ -105,6 +106,9 @@ calls as one line each. The limits are the phone's today: 20,000 characters a me
 newest 500 messages of each chat that was active in the last 30 days (**D4**).
 
 Chats from terminals, IDEs and the desktop apps, which Windows shows in its session browser, don't sync (**D4**).
+
+**Only after a yes.** A PC copies no chat messages until you click *Also copy chat messages* on its SkreetOs hub card. It asks once
+for each pairing ([section 17](#17-what-step-4-built)).
 
 ### 4.3 Live only
 
@@ -761,7 +765,7 @@ Where this document left something open, or step 2 does less than it says:
 
 - **Ports.** The sync port is the phone's port plus 10: 8387 for Personal, 8388 for Work.
 - **No socket, no sync port.** A hub service never opens the port itself. Until its socket unit is installed, `--pair-pc` says so and
-  no PC can connect. The *phone's* ports aren't opened by systemd yet, so P11 is still open for them; it's needed before step 4.
+  no PC can connect. The *phone's* ports came with step 4 ([section 17](#17-what-step-4-built)).
 - **`--sync-port N`** accepts PCs from the same computer only (127.0.0.1), for trying pairing out.
 - **Task number blocks, change tracking and *Replace hub*** came with step 3 ([section 16](#16-what-step-3-built)).
 - **Pausing a cloned PC** (8.3) isn't built. The newest connection replaces the older one.
@@ -821,3 +825,74 @@ Where this document left something open, or step 3 does less than it says:
 - **The status bar** doesn't show the hub's state; the card in Settings does.
 - **Pausing a cloned PC** (8.3) still isn't built.
 - **Other computers' records** are kept on each PC but shown nowhere yet. That's step 6.
+
+## 17. What step 4 built
+
+The hub's phone page shows every computer of the profile: its tasks, its chats, what they're doing now, and what waits for you there.
+Other computers' items are read-only.
+
+| File | What it does |
+|---|---|
+| `src/Sync/SyncChats.cs` | The PC's side: live state, and the messages of its chats |
+| `src/Sync/SyncReplica.cs` | Also keeps the messages, in `sync/replica.db` on the hub (its version 2) |
+| `src/Sync/SyncView.cs` | The hub's side: what the phone sees of other computers |
+| `src/Web/connection.js` | The phone's sign-in with a hub, and the live stream |
+| `linux/skreetos-phone@*.socket` | The phone's ports, opened by systemd |
+
+The database is at version 8. `tests/SyncChatsTests.cs` covers R6, R10 and C8, and P1, S2, S3, S6 and W1 to W4 again with chat messages.
+P9 and P11 are in `linux/tests`, and `tests/web` has the page's own checks.
+
+### Chat messages are copied only after a yes
+
+- Until you click **Also copy chat messages** on the SkreetOs hub card, no message leaves the PC. That also goes for a PC paired with an
+  earlier version. Records and live state don't wait for it.
+- The answer is kept with the pairing (`sync_binding.chat_text`), so it isn't asked again after a restart or an update. *Unpair* and
+  *Replace hub* forget it.
+- **Stop copying chat messages** deletes them on the hub, at once or as soon as the PC reaches it.
+- **What goes:** the newest 500 messages of each chat held in a SkreetOs pane and used in the last 30 days: role, speaker, time and text,
+  up to 20,000 characters a message. A tool call is one line of up to 300 characters, at most 200 of them a message, and never what it
+  returned. All of it goes through the filter for keys first ([4.5](#45-secrets-inside-text)). Files and pictures don't go.
+- **When it goes:** the messages with *Remove*, *Unpair*, *Replace hub* and *Stop copying*, and those of a chat 30 days after it was last
+  used.
+
+**Live state goes without that yes**, because it's part of what a paired PC shows. An approval carries its summary and detail, such as the
+command an agent wants to run, through the same filter. The hub keeps it in memory only.
+
+### On the wire
+
+The protocol is 1.2. A 1.1 PC or hub keeps syncing records with a 1.2 one.
+
+| Message | Meaning |
+|---|---|
+| `live {chats[], approvals[], orchestrator}` | From the PC: all of its live state, whenever it changed. Looked at four times a second |
+| `chat.copy {on}` | From the PC, when a session starts and when the answer changes. `on: false` deletes the messages the hub has |
+| `chat.have {chats[]}` | From the hub: `load` and `next` of each chat it has messages of |
+| `chat.copied {on: false}` | From the hub: the messages are deleted |
+| `chat.text {chat, load, first, start, more, active, messages[]}` | From the PC. A new `load` replaces the copy only once all of it has arrived |
+| `chat.ack {chat, load, next}` | From the hub: saved up to here. The PC sends one part at a time |
+
+### The phone's sign-in
+
+- A hub takes the token from the `Authorization` header only. It sets no cookie, accepts none, and deletes the ones older versions set.
+- **Each phone has to pair once more with each hub**, because its old sign-in was a cookie.
+- The page keeps the token in the browser's storage for that address and asks the browser to keep it. iOS may still delete it when a page
+  that isn't on the Home Screen goes unused for a week; the phone then pairs again. Adding the page to the Home Screen avoids that.
+- Phone access straight to a Windows PC is unchanged.
+
+### The phone's ports
+
+`skreetos-phone@personal.socket` (8377) and `skreetos-phone@work.socket` (8378) keep the ports taken while a hub is down. A hub without them
+opens its port itself, as before, and says what's missing on the page and in `--pair` and `--list-pcs`.
+
+### Where this document left something open, or step 4 does less than it says
+
+- **Live state and messages go from a PC to its hub only.** The hub doesn't pass them on to other PCs. That comes with step 6, which shows them.
+- **`/api/v2` sits next to today's interface.** `state`, `events`, `tasks/<uid>` and `chats/<uid>/messages` name other computers' items by
+  uid. The hub's own items keep today's interface until step 5 makes them all actionable the same way.
+- **The phone shows** each computer's open tasks and 30 newest closed ones, and up to 60 chats that are open or were used in the last 30 days.
+- **Approvals on a PC** show on the phone but can't be answered there. That's step 5.
+- **The switch between Personal and Work** ([5.1](#51-the-phone)) isn't built. Use a bookmark for each.
+- **Unpairing while the hub can't be reached** leaves its copies there, messages included, until you remove the PC on the hub or the
+  messages are 30 days old.
+- **A chat without messages** sends nothing, so the hub keeps what it has of that chat.
+- **An older SkreetOs that opens a newer `replica.db`** makes a new one, and the copies are fetched again.

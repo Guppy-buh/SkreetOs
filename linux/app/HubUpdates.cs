@@ -93,23 +93,36 @@ internal static class HubUpdates
             return false;
         }
 
-        string candidate = null;
         var exit = child.WaitForExitAsync(stop);
-        while (!child.HasExited)
+        async Task<bool> NextPoll()
         {
+            if (child.HasExited) return false;
             if (await Task.WhenAny(exit, Task.Delay(TimeSpan.FromMinutes(5), stop)) == exit)
             {
                 await exit;
-                break;
+                return false;
             }
             stop.ThrowIfCancellationRequested();
+            return true;
+        }
+
+        return await Poll(root, NextPoll, Idle,
+            source => MainUpdates.FetchAsync(source, current ?? MainUpdates.InstalledRevision, stop, rejected), stop);
+    }
+
+    internal static async Task<string> Poll(string root, Func<Task<bool>> nextPoll, Func<string, Task<bool>> Idle,
+        Func<string, Task<string>> fetch, CancellationToken stop)
+    {
+        string candidate = null;
+        while (await nextPoll())
+        {
             if (!await Idle("check")) continue;
             if (candidate == null)
             {
                 var source = Path.Combine(root, Guid.NewGuid().ToString("N"));
                 try
                 {
-                    var sha = await MainUpdates.FetchAsync(source, current ?? MainUpdates.InstalledRevision, stop, rejected);
+                    var sha = await fetch(source);
                     if (sha == null || !File.Exists(Path.Combine(source, "linux", "app", "HubUpdates.cs")) ||
                         !await Idle("check")) continue;
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -128,7 +141,7 @@ internal static class HubUpdates
                     catch (Exception) { Console.Error.WriteLine("Could not clean up update source."); }
                 }
             }
-            await Idle("swap");
+            if (candidate != null) await Idle("swap");
         }
         return candidate;
     }

@@ -34,6 +34,27 @@ try
         _ => throw new IOException(), sha => { discarded = sha; return Task.CompletedTask; });
     Check(discarded == "trial" && failedWrite == good, "Pointer failure discards trial before resuming old build");
     Group("Hub rollback");
+    var nextPoll = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    int polls = 0, fetches = 0;
+    var commands = new List<string>();
+    var supervisor = HubUpdates.Poll(temp,
+        () => ++polls == 1 ? Task.FromResult(true) : nextPoll.Task,
+        command =>
+        {
+            commands.Add(command);
+            if (command == "swap") nextPoll.TrySetResult(false); // An idle worker would exit with 75.
+            return Task.FromResult(true);
+        },
+        _ =>
+        {
+            fetches++;
+            return Task.FromException<string>(new IOException("Update fetch failed"));
+        }, CancellationToken.None);
+    Check(fetches == 1 && commands.SequenceEqual(new[] { "check" }), "Failed fetch never asks the idle worker to swap");
+    Check(polls == 2 && !supervisor.IsCompleted, "Supervisor stays alive waiting for the next poll after a failed fetch");
+    nextPoll.SetResult(false);
+    Check(await supervisor == null, "No release pending when the worker eventually exits");
+    Group("Hub update fetch");
     Paths();
     Group("Path");
     await ProfileTests.Run(temp);

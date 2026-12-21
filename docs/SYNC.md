@@ -932,7 +932,9 @@ became of it.
 - Each yes has an id of its own (`sync_binding.control`), and every command carries the one it was asked under. So a command from before
   you turned control off never runs under a later yes. *Unpair* and *Replace hub* forget the yes.
 - **Stop control from my phone** works at once, also when the hub can't be reached. What waits on the PC ends as *Not sent*, and what waits on
-  the hub is cancelled when the PC next connects. Something that has already started goes on.
+  the hub is cancelled when the PC next connects. Something that has already started goes on, except an agent that still waits behind others in
+  that PC's launch queue: it doesn't start.
+- **Removing a phone on the hub** cancels what it still had waiting there.
 
 ### On the wire
 
@@ -961,6 +963,6 @@ The protocol is 1.3. A 1.2 PC or hub keeps syncing with a 1.3 one; the phone or 
 - **Behind a turn:** a message waits on the PC for at most its lifetime too. After that it's *Not sent*.
 - **The mark "from your phone"** and its time are part of the open chat. After SkreetOs reads the chat again from the CLI's own history it's an
   ordinary message. What you write to a PC's orchestrator isn't marked.
-- **A failed start** leaves the task in that PC's queue, to be started again there or from the phone.
+- **A failed start** of a new task leaves the task there, and the phone says so: start its agent from the task.
 - **At most 100 commands** wait for one computer.
 - **Finished commands** are listed for 24 hours. The PC keeps ids and results for 30 days.

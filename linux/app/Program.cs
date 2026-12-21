@@ -314,7 +314,8 @@ namespace SkreetOs
                 await Task.Run(() => server.StartAsync(on, port, mode));
             }
 
-            // Tailscale came up, went away or got another address.
+            // Tailscale came up, went away or got another address, or couldn't say its name yet: the Work hub only answers to
+            // that name. Learning it doesn't need a new listener, so connected phones stay connected.
             async Task CheckTailscale()
             {
                 if (checking) return;
@@ -323,6 +324,7 @@ namespace SkreetOs
                 {
                     var now = await Task.Run(RemoteNetwork.TailscaleAddresses);
                     if (!server.Running || !now.SequenceEqual(tailscale.Addresses)) await Listen();
+                    else server.Tailscale = tailscale = await RemoteNetwork.WithName(tailscale, () => RemoteNetwork.Find(config.Remote.Port));
                 }
                 catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or InvalidOperationException) { Console.Error.WriteLine("SkreetOs couldn't listen on its new address: " + ex.Message); }
                 finally { checking = false; }

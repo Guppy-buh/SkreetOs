@@ -109,6 +109,15 @@ namespace SkreetOs
             return new TailscaleInfo(addresses, dns, url, funnel);
         }
 
+        // Tailscale can have its address before it can say its name (at startup, say). Asks again while the name is missing,
+        // and keeps what's known until there's an answer for the same addresses.
+        internal static async Task<TailscaleInfo> WithName(TailscaleInfo known, Func<Task<TailscaleInfo>> find)
+        {
+            if (known.DnsName != null || known.Addresses.Count == 0) return known;
+            var found = await find();
+            return found.DnsName != null && found.Addresses.SequenceEqual(known.Addresses) ? found : known;
+        }
+
         static async Task<string> Run(params string[] args)
         {
             if (Cli() is not string exe) return null;

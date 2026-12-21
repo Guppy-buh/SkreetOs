@@ -422,6 +422,21 @@ async Task Web()
             await CheckHost(personal, tailnet.DnsName, HttpStatusCode.Forbidden);
             await CheckHost(work, tailnet.DnsName, HttpStatusCode.OK);
             await CheckHost(work, "100.64.0.1", HttpStatusCode.Forbidden);
+            // Tailscale had an address but no name yet: Work refuses, asks again, and answers once it has the name.
+            var nameless = tailnet with { DnsName = null };
+            int asked = 0;
+            Task<TailscaleInfo> Finds(TailscaleInfo result) { asked++; return Task.FromResult(result); }
+            work.Tailscale = nameless;
+            await CheckHost(work, tailnet.DnsName, HttpStatusCode.Forbidden);
+            work.Tailscale = await RemoteNetwork.WithName(work.Tailscale, () => Finds(nameless));
+            await CheckHost(work, tailnet.DnsName, HttpStatusCode.Forbidden);
+            work.Tailscale = await RemoteNetwork.WithName(work.Tailscale, () => Finds(tailnet));
+            await CheckHost(work, tailnet.DnsName, HttpStatusCode.OK);
+            await CheckHost(work, "100.64.0.1", HttpStatusCode.Forbidden);
+            Check(asked == 2 && await RemoteNetwork.WithName(tailnet, () => Finds(nameless)) == tailnet && asked == 2, "A known name isn't asked for again");
+            Check(await RemoteNetwork.WithName(TailscaleInfo.None, () => Finds(tailnet)) == TailscaleInfo.None && asked == 2, "No address: nothing to ask");
+            var moved = tailnet with { Addresses = new[] { IPAddress.Parse("100.64.0.2") } };
+            Check(await RemoteNetwork.WithName(nameless, () => Finds(moved)) == nameless, "A new address needs a new listener first");
             work.Tailscale = TailscaleInfo.None;
             await CheckHost(work, "100.64.0.1", HttpStatusCode.Forbidden);
         }

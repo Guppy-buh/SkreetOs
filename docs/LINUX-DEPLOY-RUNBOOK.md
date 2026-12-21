@@ -240,8 +240,8 @@ grep -rsE '^\s*(dns|rc-manager)\s*=' /etc/NetworkManager/NetworkManager.conf /et
 
 From https://tailscale.com/s/resolved-nm: point `/etc/resolv.conf` at the systemd-resolved stub, so NetworkManager uses
 systemd-resolved and stops writing resolv.conf itself. Then restart resolved, NetworkManager and tailscaled. The extra
-drop-in makes NetworkManager's mode explicit (that part isn't from the Tailscale page). `/etc` is writable on SteamOS 3 and
-kept across updates, but recheck this after a SteamOS update.
+drop-in makes NetworkManager's mode explicit (that part isn't from the Tailscale page). `/etc` is writable on SteamOS 3,
+but recheck this after a SteamOS update.
 
 ```bash
 sudo cp -a /etc/resolv.conf ~/resolv.conf.before-tailscale-fix 2>/dev/null || true
@@ -291,9 +291,6 @@ environment. If that isn't set, it reads the systemd credential **`skreetos-gith
 them. The token is only handed to the `git ls-remote`/`git fetch` of `refs/heads/main`, as an HTTP header via
 `--config-env`, never on a command line.
 
-**Until `main` contains `linux/app/HubUpdates.cs`, the hub never updates.** Right now `main` has no `linux/` folder, so
-the supervisor finds nothing to build and keeps running the wave-1 build. The tokens can still be set up now.
-
 ### 3.1 Create the two tokens (GitHub website, on any device)
 
 Do this twice, once for GITHUB_TOKEN_PERSONAL and once for GITHUB_TOKEN_WORK:
@@ -303,112 +300,73 @@ Do this twice, once for GITHUB_TOKEN_PERSONAL and once for GITHUB_TOKEN_WORK:
    silently.
 3. Resource owner: `Guppy-buh`. Repository access: **Only select repositories → SkreetOs**.
 4. Repository permissions: **Contents: Read-only**. Metadata: Read-only is added automatically. Nothing else.
-5. Generate it, and leave the page open for 3.3. Don't save it in a file or a notes app, and don't send it in a chat.
+5. Generate it, and leave the page open for 3.2. Don't save it in a file or a notes app, and don't send it in a chat.
 
-### 3.2 Check the Deck supports encrypted credentials
+### 3.2 Store each token in a root-only file
+
+The commands in this part have no `$` in them, because some ways of copying them lose it. Run each block **on its own**:
+the token prompt would take any line pasted after it as the token.
 
 ```bash
-systemctl --version | head -1
-git --version
-command -v systemd-creds
+sudo mkdir -p -m 700 /etc/credstore
 ```
 
-**Expect:** systemd **250 or later**, Git 2.31 or later, and a path to `systemd-creds`. If systemd is older than 250, use
-3.5 instead of 3.3.
-
-### 3.3 Store each token as an encrypted systemd credential
-
-Run this once with `p=personal`, then again with `p=work`. It asks for the token with a hidden prompt: paste it and press
-Enter. The token goes straight from that prompt to `systemd-creds` on stdin, never onto a command line.
+Personal. Paste GITHUB_TOKEN_PERSONAL at the prompt (it shows only stars) and press Enter:
 
 ```bash
-sudo -v
-sudo systemd-creds setup
-sudo install -d -m 700 -o root -g root /etc/credstore.encrypted
-p=personal
-(
-  set -eu
-  IFS= read -rsp "Paste GITHUB_TOKEN_${p^^}, then Enter: " t; echo
-  printf '%s' "$t" | sudo systemd-creds encrypt --with-key=host --name=skreetos-github-token - \
-    "/etc/credstore.encrypted/skreetos-$p-github-token.cred"
-  unset t
-)
-sudo chmod 600 "/etc/credstore.encrypted/skreetos-$p-github-token.cred"
-sudo install -d -m 755 "/etc/systemd/system/skreetos@$p.service.d"
-printf '[Service]\nLoadCredentialEncrypted=skreetos-github-token:/etc/credstore.encrypted/skreetos-%s-github-token.cred\n' "$p" |
-  sudo tee "/etc/systemd/system/skreetos@$p.service.d/github-token.conf" >/dev/null
-sudo chmod 600 "/etc/systemd/system/skreetos@$p.service.d/github-token.conf"
-sudo ls -l "/etc/credstore.encrypted/skreetos-$p-github-token.cred" "/etc/systemd/system/skreetos@$p.service.d/github-token.conf"
+systemd-ask-password "Personal token:" | sudo install -m 600 /dev/stdin /etc/credstore/skreetos-personal-github-token
 ```
 
-Then set `p=work` and run everything from the `(` line down again, pasting GITHUB_TOKEN_WORK.
-
-**Expect:** `systemd-creds setup` is quiet or says the host key already exists. Both `ls -l` lines show
-`-rw------- 1 root root`. `--with-key=host` ties the credential to this Deck's `/var/lib/systemd/credential.secret`
-rather than the TPM, so firmware updates don't lock it out. Copying the `.cred` file to another machine gives nothing
-usable.
-
-Close the GitHub token page once both are stored. Clear the clipboard by copying something else.
-
-### 3.4 Load and test
+Work, with GITHUB_TOKEN_WORK:
 
 ```bash
+systemd-ask-password "Work token:" | sudo install -m 600 /dev/stdin /etc/credstore/skreetos-work-github-token
+```
+
+The token goes from the prompt to the file through a pipe, never onto a command line. The files aren't encrypted: only root
+can read them. An encrypted credential (`systemd-creds`, `LoadCredentialEncrypted=`) works with SkreetOs too, but its key is
+on the same disk, and a hub whose credential can't be decrypted doesn't start.
+
+### 3.3 Test the tokens
+
+```bash
+sudo sed 's/^/Authorization: Bearer /' /etc/credstore/skreetos-personal-github-token | curl -s -o /dev/null -w 'personal %{http_code}\n' -H @- https://api.github.com/repos/Guppy-buh/SkreetOs/branches/main
+sudo sed 's/^/Authorization: Bearer /' /etc/credstore/skreetos-work-github-token | curl -s -o /dev/null -w 'work %{http_code}\n' -H @- https://api.github.com/repos/Guppy-buh/SkreetOs/branches/main
+```
+
+**Expect:** `personal 200` and `work 200`. `401` means the token was pasted wrong or has expired. `403` or `404` means it
+can't read this repository: check 3.1. Don't go on until both say 200.
+
+### 3.4 Give them to the hubs
+
+This restarts both hubs, which stops running agents.
+
+```bash
+sudo mkdir -p /etc/systemd/system/skreetos@personal.service.d /etc/systemd/system/skreetos@work.service.d
+printf '[Service]\nLoadCredential=skreetos-github-token:/etc/credstore/skreetos-personal-github-token\n' | sudo install -m 600 /dev/stdin /etc/systemd/system/skreetos@personal.service.d/github-token.conf
+printf '[Service]\nLoadCredential=skreetos-github-token:/etc/credstore/skreetos-work-github-token\n' | sudo install -m 600 /dev/stdin /etc/systemd/system/skreetos@work.service.d/github-token.conf
 sudo systemctl daemon-reload
-systemctl cat skreetos@personal.service | grep -A1 github-token.conf
-for p in personal work; do
-  sudo systemd-run --quiet --wait --pipe --collect -p User=skreetos-$p -p PrivateTmp=yes \
-    -p LoadCredentialEncrypted=skreetos-github-token:/etc/credstore.encrypted/skreetos-$p-github-token.cred \
-    /bin/bash -c 'export HOME=/tmp GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-      export GIT_AUTH="Authorization: Basic $(printf "x-access-token:%s" "$(cat "$CREDENTIALS_DIRECTORY/skreetos-github-token")" | base64 -w0)"
-      git -c credential.helper= --config-env=http.extraHeader=GIT_AUTH ls-remote --refs https://github.com/Guppy-buh/SkreetOs.git refs/heads/main' \
-    && echo "$p token works"
-done
+sudo systemctl restart skreetos@personal skreetos@work
+sleep 20
+systemctl is-active skreetos@personal skreetos@work
+sudo ls /run/credentials/skreetos@personal.service /run/credentials/skreetos@work.service
 ```
 
-**Expect:** for each profile, one line `<40 hex characters>	refs/heads/main` followed by `personal token works` /
-`work token works`. `Repository not found` or `Authentication failed` means the token's repository or permission is
-wrong, or it expired. Make a new one and redo 3.3 for that profile.
-
-Then restart the hubs (no agents working) so the services pick up the credential:
+**Expect:** `active` twice and `skreetos-github-token` under both folders. Service output is discarded on purpose, so the
+sign that updates work is the commit in each hub's `current` file, some minutes after main changes and the hub is idle:
 
 ```bash
-sudo systemctl restart skreetos@personal.service skreetos@work.service
-sleep 20
-systemctl is-active skreetos@{personal,work}.service
-sudo ls -l /run/credentials/skreetos@personal.service/ /run/credentials/skreetos@work.service/
+sudo cat /home/skreetos-personal/.local/share/skreetos-hub/main-releases/current; echo
+sudo cat /home/skreetos-work/.local/share/skreetos-hub/main-releases/current; echo
 ```
 
-**Expect:** `active` twice, and a `skreetos-github-token` file in each directory. Don't `cat` it. Service output is
-discarded on purpose, so once `main` contains the Linux hub, the sign that updates work is a new
-`main-releases/<commit>` folder and a `current` file in the user's `~/.local/share/skreetos-hub`, within about
-5 minutes of an idle hub and a newer main.
+`No such file or directory` means that hub hasn't updated itself yet.
 
-### 3.5 Fallbacks (only if 3.3 isn't possible)
+### 3.5 Rotating or removing a token
 
-- **systemd 247–249:** keep the token in a root-only file and use `LoadCredential=` (not encrypted at rest):
-
-  ```bash
-  p=personal
-  sudo install -d -m 700 -o root -g root /etc/credstore
-  ( set -eu; IFS= read -rsp "Paste GITHUB_TOKEN_${p^^}, then Enter: " t; echo
-    printf '%s' "$t" | sudo install -m 600 -o root -g root /dev/stdin "/etc/credstore/skreetos-$p-github-token"; unset t )
-  sudo install -d -m 755 "/etc/systemd/system/skreetos@$p.service.d"
-  printf '[Service]\nLoadCredential=skreetos-github-token:/etc/credstore/skreetos-%s-github-token\n' "$p" |
-    sudo tee "/etc/systemd/system/skreetos@$p.service.d/github-token.conf" >/dev/null
-  sudo chmod 600 "/etc/systemd/system/skreetos@$p.service.d/github-token.conf"
-  ```
-
-  Then do the same for `p=work`, and run 3.4 with `-p LoadCredential=skreetos-github-token:/etc/credstore/skreetos-$p-github-token`
-  in the test.
-- **No credentials support at all:** use a root-only `EnvironmentFile=` holding `SKREETOS_GITHUB_TOKEN=…` (mode 600,
-  root) in the same drop-in directory. **Never** use `Environment=SKREETOS_GITHUB_TOKEN=…`: any local user can read that
-  with `systemctl show`.
-
-### 3.6 Rotating or removing a token
-
-To rotate, make a new token on GitHub and redo 3.3 for that profile (it overwrites the `.cred` file). Then
-`sudo systemctl daemon-reload` and restart that one service, and delete the old token on GitHub. To remove, delete the
-drop-in and the `.cred` file, then daemon-reload and restart.
+To rotate, make a new token on GitHub, redo 3.2 and 3.3 for that profile, restart that one service, and delete the old token
+on GitHub. To remove, delete that profile's `github-token.conf` **first**, then its token file, then run
+`sudo systemctl daemon-reload` and restart the service. A service whose token file is missing doesn't start.
 
 ---
 
@@ -507,9 +465,7 @@ pair_hub work
 
 ## Risks and things to watch
 
-- **No updates from main yet:** `main` doesn't contain `linux/` (and so no `HubUpdates.cs`). Hub updates do nothing
-  until `integration/wave-1` is merged into main. Once it is, anyone who can push to main can run build code as each hub
-  user. Protect main.
+- **main is what the hubs run:** anyone who can push to main can run build code as each hub user. Protect main.
 - **Token expiry fails silently:** service output is discarded. Put the token expiry dates in a calendar.
 - **Same-user exposure:** agents run as the same Linux user as their hub. The token is removed from the hub's
   environment and `CREDENTIALS_DIRECTORY` before agents start, but an agent determined to find it as that user could
@@ -518,6 +474,7 @@ pair_hub work
 - **~/skreetos-hub-setup.sh isn't in the repo:** read what it does (1.7) before running it again, so it doesn't refuse or
   re-create the existing users.
 - **Restarts interrupt jobs:** 1.9 and 3.4 restart both hubs.
-- **SteamOS updates** can reset `/etc` changes in rare cases. After one, recheck 2.1, the Part 3 drop-ins and the unit.
+- **SteamOS updates** may not keep every file in `/etc`; this hasn't been confirmed. After one, recheck that both hubs are
+  active, then 2.1, the drop-ins and the unit.
 - **Untested on real hardware:** this runbook was written on Windows. If any output differs from **Expect**, stop and
   record it.

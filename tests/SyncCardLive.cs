@@ -55,6 +55,7 @@ static class SyncCardLive
         var card = Named<Border>("SyncCard");
         void Shoot(string name)
         {
+            Settle();   // the text above may have changed the layout
             card.BringIntoView();
             Settle();
             var image = new RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96, 96, PixelFormats.Pbgra32);
@@ -101,7 +102,7 @@ static class SyncCardLive
             {
                 ("connecting", new SyncStatus(SyncState.Connecting), "Connecting", "Connecting to your Personal hub"),
                 ("syncing", new SyncStatus(SyncState.Connected), "Syncing", "Copying to your Personal hub"),
-                ("up-to-date", new SyncStatus(SyncState.Connected, UpToDate: true, Synced: at), "Up to date", "has a copy of everything"),
+                ("up-to-date", new SyncStatus(SyncState.Connected, UpToDate: true, Synced: at), "Up to date", "should have. Last synced on"),
                 ("offline", new SyncStatus(SyncState.Offline, "The hub can't be reached right now.", Synced: at), "Offline", "Last synced on"),
                 ("older-hub", new SyncStatus(SyncState.Connected, "The hub has an older version that doesn't take copies yet, so nothing is copied until it's updated."), "Waiting for the hub", "older version"),
                 ("stopped", new SyncStatus(SyncState.Stopped, SyncRules.Say(SyncCode.WrongHub), SyncCode.WrongHub, Synced: at), "Stopped", "isn't the hub")
@@ -116,6 +117,7 @@ static class SyncCardLive
             Named<Button>("SyncReplaceBtn").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Shoot("replace");
             Check(Named<StackPanel>("SyncLinkRow").IsVisible && (string)Named<Button>("SyncPairBtn").Content == "Replace hub" && !Named<StackPanel>("SyncPairedRow").IsVisible, "Replace hub asks for the new link");
+            Check(((SolidColorBrush)text.Foreground).Color == ((SolidColorBrush)w.FindResource("Muted")).Color, "that isn't an error, so it isn't red");
             Named<Button>("SyncKeepBtn").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Settle();
             Check(!Named<StackPanel>("SyncLinkRow").IsVisible && Named<StackPanel>("SyncPairedRow").IsVisible && personal.Binding().Paired, "Cancel leaves everything as it was");

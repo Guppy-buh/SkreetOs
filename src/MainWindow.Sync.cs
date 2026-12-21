@@ -46,7 +46,7 @@ namespace SkreetOs
                 : s.State switch
                 {
                     SyncState.Connected when s.Message != null => s.Message,
-                    SyncState.Connected when s.UpToDate => $"Your {profile} hub at {row.Binding.Address} has a copy of everything it should have.",
+                    SyncState.Connected when s.UpToDate => $"Your {profile} hub at {row.Binding.Address} has a copy of everything it should have.{Last(s.Synced)}",
                     SyncState.Connected => $"Copying to your {profile} hub at {row.Binding.Address}…",
                     SyncState.Stopped => s.Message + Last(s.Synced),
                     SyncState.Offline => $"{s.Message}{Last(s.Synced)} Your work here goes on, and changes are copied later. SkreetOs keeps trying.",
@@ -66,7 +66,7 @@ namespace SkreetOs
             SyncBadge.Text = "● " + badge;
             SyncBadge.Foreground = Res(tone);
             SyncBadge.Visibility = badge == "" ? Visibility.Collapsed : Visibility.Visible;
-            SyncText.Foreground = Res(syncProblem != null || paired && s.State == SyncState.Stopped ? "Danger" : "Muted");
+            SyncText.Foreground = Res(syncProblem != null || paired && !syncReplacing && s.State == SyncState.Stopped ? "Danger" : "Muted");
             SyncText.Visibility = SyncText.Text == "" ? Visibility.Collapsed : Visibility.Visible;
             SyncLinkRow.Visibility = (!paired || syncReplacing) && !asking ? Visibility.Visible : Visibility.Collapsed;
             SyncPairBtn.Content = syncReplacing ? "Replace hub" : "Pair with hub";

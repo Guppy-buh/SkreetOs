@@ -116,7 +116,8 @@ static class SyncPairingTests
         {
             await Sync.Pair(hub.Link());
             await Sync.Confirm();
-            await Until(() => Sync.Status.State == SyncState.Connected, "the first connection: " + Sync.Status);
+            // Until the first copy is done, so whatever changes later isn't part of it.
+            await Until(() => Sync.Status is { State: SyncState.Connected } s && (s.UpToDate || s.Message != null), "the first connection: " + Sync.Status);
         }
 
         // Connects again and waits for the refusal.

@@ -11,7 +11,7 @@ namespace SkreetOs
 {
     // What MainWindow is in the Windows app: the tasks, the agents and the orchestrator, behind the web interface
     // (IRemoteHost, src/Remote/RemoteServer.cs). Everything runs on the main loop.
-    internal sealed class WebHost : IRemoteHost, IOrchestratorHost
+    internal sealed class WebHost : IRemoteHost, IOrchestratorHost, ICommandHost
     {
         const int ShownMessages = 60, ShownClosedTasks = 30, KeptAgents = 24;
         // Agent numbers start over with each launch. This keeps an old link from reaching another agent.
@@ -129,12 +129,12 @@ namespace SkreetOs
             var r = job.Request;
             if (!r.Launch) return Task.CompletedTask;
             var task = NeedStore().GetTask(job.TaskId ?? 0) ?? throw new InvalidOperationException("That task isn't in the database any more.");
-            if (Launch(task, r.Provider, r.Model, r.Effort, r.Permission, r.Prompt, byUser: true, r.Files) is string problem) throw new InvalidOperationException(problem);
+            if (Launch(task, r.Provider, r.Model, r.Effort, r.Permission, r.Prompt, byUser: true, r.Files, r.PhoneUtc) is string problem) throw new InvalidOperationException(problem);
             return Task.CompletedTask;
         }
 
         // Starts an agent on a task. Returns why it couldn't, or null.
-        string Launch(TaskItem t, string provider, string model, string effort, string permission, string prompt, bool byUser, IReadOnlyList<string> files = null)
+        string Launch(TaskItem t, string provider, string model, string effort, string permission, string prompt, bool byUser, IReadOnlyList<string> files = null, DateTime? phone = null)
         {
             int working = agents.Count(a => a.Busy), most = AgentLimit.Resolve(Config.MaxAgents);
             if (working >= most) return $"{working} agents are working, which is the most allowed. Try again when one finishes, or raise MaxAgents in {AppConfig.FilePath}.";
@@ -149,7 +149,7 @@ namespace SkreetOs
             {
                 Number = nextNumber++, Name = t.Key, Tool = provider, Folder = folder, Permission = permission, Model = model, Effort = effort, TaskId = t.Id, RowId = row
             });
-            var problem = agent.Send(TaskRules.TaskPrompt(t, prompt), files);
+            var problem = agent.Send(TaskRules.TaskPrompt(t, prompt), files, phone);
             if (problem != null) Remove(agent);
             while (agents.Count > KeptAgents && agents.Where(a => !a.Busy).MinBy(a => a.UsedUtc) is Agent oldest) Remove(oldest);
             SaveAgents();
@@ -307,19 +307,21 @@ namespace SkreetOs
 
         Task<RemoteState> IRemoteHost.State() => loop.Do(() =>
         {
+            Dictionary<long, string> taskUids = new(), needUids = new();
+            if (ShowUids) SkreetStore.Try(s => (taskUids, needUids) = (s.Uids("tasks"), s.Uids("needs_you")));
             var tasks = open.Concat(closed.Take(ShownClosedTasks)).Select(t => new RemoteTask(
                 t.Id, t.Key, t.Title, t.Status.ToString(), t.Priority, t.Pinned, t.ProjectName, t.Branch, t.NextSchedule is ScheduleItem next ? ScheduleText(next) : null,
-                Enum.GetValues<TaskState>().Where(to => Domain.CanMove(t.Status, to, byUser: true)).Select(to => to.ToString()).ToList(), t.Agents.Select(AgentLine).ToList())).ToList();
+                Enum.GetValues<TaskState>().Where(to => Domain.CanMove(t.Status, to, byUser: true)).Select(to => to.ToString()).ToList(), t.Agents.Select(AgentLine).ToList(), taskUids.GetValueOrDefault(t.Id))).ToList();
             var list = agents.Select(a => new RemoteAgent(
                 IdOf(a), a.Name, a.Provider.Name, a.LastPrompt, a.Tone.ToString(), Tones.Label(a.Tone), a.Activity, a.Folder, a.TaskId,
                 a.TaskId is long id ? TaskById(id)?.Key : null, a.Queued,
-                $"{a.Chat.Messages.Count}.{a.Chat.Messages.LastOrDefault()?.Text?.Length}.{a.Chat.Messages.LastOrDefault()?.Tools.Count}")).ToList();
+                $"{a.Chat.Messages.Count}.{a.Chat.Messages.LastOrDefault()?.Text?.Length}.{a.Chat.Messages.LastOrDefault()?.Tools.Count}", ShowUids ? a.ChatUid : null, ShowUids ? a.TurnId?.ToString("N") : null)).ToList();
             var approvals = (from r in Approvals.Pending
                              let a = agents.FirstOrDefault(a => a.Owns(r))
                              where a != null && !a.DecidesPermissionsItself
                              select new RemoteApproval(r.Id, IdOf(a), a.Name, r.Tool, r.Summary, r.Detail, r.Folder, r.Risk.ToString(), r.RiskReason, a.Tool == "claude", r.ExpiresUtc)).ToList();
             return new RemoteState(tasks, list,
-                orchestrator.OpenNeedsYou().Select(n => new RemoteNeed(n.Id, n.TaskId, n.TaskKey, n.Agent, n.Reason, n.Text, n.CreatedUtc)).ToList(), approvals,
+                orchestrator.OpenNeedsYou().Select(n => new RemoteNeed(n.Id, n.TaskId, n.TaskKey, n.Agent, n.Reason, n.Text, n.CreatedUtc, needUids.GetValueOrDefault(n.Id))).ToList(), approvals,
                 new RemoteOrchestrator(orchestrator.Busy, orchestrator.Watching,
                     orchestrator.History.TakeLast(ShownMessages).Select(m => new RemoteMessage(m.Role, null, m.Text, null, m.AtUtc)).ToList()), Options());
         });
@@ -355,7 +357,7 @@ namespace SkreetOs
             return await Submit(r.Launch, r.Provider, (provider, prefs) => new NewTaskRequest
             {
                 Prompt = r.Prompt, Folder = folder, Title = string.IsNullOrWhiteSpace(r.Title) ? null : Util.OneLine(r.Title, 160), Priority = TaskRules.NormalPriority(r.Priority),
-                Launch = r.Launch, Worktree = r.Launch && r.Worktree, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = r.Files
+                Launch = r.Launch, Worktree = r.Launch && r.Worktree, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = r.Files, PhoneUtc = DateTime.UtcNow
             });
         });
 
@@ -410,7 +412,7 @@ namespace SkreetOs
         {
             if (AgentById(agentId) is not Agent a) return NoAgent;
             bool waits = a.Busy;
-            return a.Send(text, files) is string problem ? Couldnt(problem) : Did(waits ? "Queued: it goes out after this turn" : "Sent");
+            return a.Send(text, files, DateTime.UtcNow) is string problem ? Couldnt(problem) : Did(waits ? "Queued: it goes out after this turn" : "Sent");
         });
 
         Task<RemoteResult> IRemoteHost.StopAgent(string agentId) => loop.Do(() =>
@@ -444,6 +446,72 @@ namespace SkreetOs
         Task<RemoteResult> IRemoteHost.AnswerApproval(string id, ApprovalChoice choice) => loop.Do(() =>
             Approvals.Pending.FirstOrDefault(r => r.Id == id) is ApprovalRequest r && agents.FirstOrDefault(a => a.Owns(r)) is { DecidesPermissionsItself: false } a && a.Answer(r, choice)
                 ? Did(choice == ApprovalChoice.AllowOnce ? "Allowed once" : "Denied") : Couldnt("That request has already ended."));
+
+        // ---------------- ICommandHost ----------------
+        // The hub's own tasks and agents, asked for by uid the way a PC's are (src/Sync/SyncCommands.cs, which has checked it).
+        // True once PCs are let in: then the page also gets this computer's uids.
+        public bool ShowUids { get; set; }
+
+        Task<T> ICommandHost.On<T>(Func<T> run) => loop.Do(run);
+        Agent AgentOf(string chat) => agents.FirstOrDefault(a => a.ChatUid == chat);
+
+        string ICommandHost.Send(string chat, string text, IReadOnlyList<string> files, PhoneCommand c) =>
+            AgentOf(chat) is Agent a ? a.Send(text, files, c.SentUtc, c) : "That chat isn't open on the hub any more. Start a new agent.";
+
+        CommandEnd ICommandHost.Stop(string chat, Guid turn)
+        {
+            if (AgentOf(chat) is not Agent a || a.TurnId != turn) return CommandEnd.Refused("That turn has already ended, so nothing was stopped.");
+            a.Stop();
+            return CommandEnd.Done("Stopping " + a.Name);
+        }
+
+        CommandEnd ICommandHost.Answer(string approval, ApprovalChoice choice)
+        {
+            if (Approvals.Pending.FirstOrDefault(r => r.Id == approval) is not ApprovalRequest r || agents.FirstOrDefault(a => a.Owns(r)) is not { DecidesPermissionsItself: false } a) return CommandEnd.Refused("That request has already ended.");
+            if (choice == ApprovalChoice.DenyAndStop && a.Tool != "claude") return CommandEnd.Refused("That agent can only be allowed or denied from here.");
+            return a.Answer(r, choice) ? CommandEnd.Done(choice switch { ApprovalChoice.AllowOnce => "Allowed once", ApprovalChoice.DenyAndStop => "Denied, and stopped", _ => "Denied" }) : CommandEnd.Refused("That request has already ended.");
+        }
+
+        void ICommandHost.Read(string chat) { if (AgentOf(chat) is { Busy: false } a) a.Unread = false; }
+
+        CommandEnd ICommandHost.AskOrchestrator(string text)
+        {
+            if (orchestrator.Busy) return CommandEnd.Refused("The orchestrator is still thinking. Try again in a moment.");
+            _ = Ask(text);
+            return CommandEnd.Done("Sent");
+        }
+
+        CommandEnd ICommandHost.Move(long task, TaskState to)
+        {
+            var key = NeedStore().GetTask(task).Key;
+            return Move(task, to, byUser: true) ? CommandEnd.Done($"Moved {key} to {TaskRules.StatusName(to)}") : CommandEnd.Refused($"{key} can't move to {TaskRules.StatusName(to)} from where it is.");
+        }
+
+        async Task<CommandEnd> ICommandHost.Launch(PhoneLaunch l, PhoneCommand c)
+        {
+            if (l.Task != null && agents.Any(a => a.TaskId == l.Task.Id && a.Busy)) return CommandEnd.Refused($"{l.Task.Key}'s agent is still working.");
+            var provider = l.Provider ?? ProviderOr(null);
+            if (!Providers.IsChat(provider)) return CommandEnd.Refused("SkreetOs there doesn't know that agent.");
+            if (services.Availability(provider) is string problem) return CommandEnd.Refused(problem);
+            if (!c.Begin()) return null;
+            var prefs = Config.Tasks.For(provider);
+            var job = launches.Enqueue(new NewTaskRequest
+            {
+                TaskId = l.Task?.Id, Prompt = l.Prompt, Folder = l.Folder, Title = l.Title, Priority = l.Priority, Launch = true, Worktree = l.Worktree, Provider = provider,
+                Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc
+            });
+            if (await job.Completion) return CommandEnd.Done("Started an agent on " + job.TaskKey);
+            launches.Dismiss(job.Id);
+            return CommandEnd.Refused((job.Error ?? "It couldn't be started").TrimEnd('.') + "." + (job.TaskKey != null ? $" {job.TaskKey} is saved; start its agent from there." : ""));
+        }
+
+        void ICommandHost.Filed(long task, string prompt, bool named, bool ranked)
+        {
+            if (services.Helpers && (!named || !ranked)) _ = services.Track(NameTask(task, prompt, named ? null : Util.OneLine(prompt, 70), ranked));
+        }
+
+        void ICommandHost.Changed() => Refresh();
+        void ICommandHost.DropEnded() { foreach (var a in agents) a.DropEnded(); }
 
         // ---------------- IOrchestratorHost ----------------
         string IOrchestratorHost.Snapshot()

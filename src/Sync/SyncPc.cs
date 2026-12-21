@@ -11,6 +11,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 
 namespace SkreetOs
@@ -35,7 +36,8 @@ namespace SkreetOs
     // The PC's side of sync (docs/SYNC.md 7.2 to 9): pairs with one hub of its own profile, connects to it again after every start,
     // and checks the hub as strictly as the hub checks the PC. Until a hub has passed, nothing is saved here; without a pairing,
     // nothing here runs. This PC's records go to the hub, and copies of the profile's other computers come back (SyncFlow). So does what its
-    // chats are doing, and once the person said yes their messages (SyncChats).
+    // chats are doing, and once the person said yes their messages (SyncChats). What the phone asks of this PC comes the other way, and is only
+    // done after another yes (SyncCommands).
     internal sealed class SyncPc
     {
         static readonly TimeSpan Answer = TimeSpan.FromSeconds(15);
@@ -67,6 +69,16 @@ namespace SkreetOs
         public bool CopyingChats => chats?.Copying == true;
         // Whether the connected hub is new enough for messages. True while that isn't known.
         public bool HubTakesChats { get; private set; } = true;
+
+        // What carries out what the phone asks. Without it everything is refused. CommandFiles: where files from the phone go, null = the usual place.
+        public ICommandHost Host { get; init; }
+        public string CommandFiles { get; init; }
+        SyncCommands commands;
+        readonly SemaphoreSlim allowed = new(0);   // the answer on the card changed
+        // The person's yes to that, for the hub this PC is paired with.
+        public bool ControlAllowed => store is { ControlReady: true } && store.Control() != null;
+        // Whether the connected hub is new enough for it. True while that isn't known.
+        public bool HubTakesCommands { get; private set; } = true;
 
         // readCopy, writeCopy: config.json's copy of the binding.
         public SyncPc(SkreetStore store, Func<Profile?> profile, Func<string> device, ITokenVault vault, Func<SyncBinding> readCopy, Action<SyncBinding> writeCopy) =>
@@ -155,6 +167,25 @@ namespace SkreetOs
             catch (HttpRequestException) when (line.WrongKey) { throw SyncRules.Refusal(SyncCode.WrongHub); }
             catch (JsonException) { throw SyncRules.Refusal(SyncCode.Malformed); }
             catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new TimeoutException("The hub didn't answer in time."); }
+        }
+
+        // One of a command's files. The hub gives it only to the PC the command is for.
+        static async Task<(Stream, IDisposable)> Open(string address, string hubKey, string token, SyncFile file, CancellationToken stop)
+        {
+            var line = new Line(hubKey);
+            var http = new HttpClient(line.Handler) { Timeout = Timeout.InfiniteTimeSpan };   // reading it has its own limit
+            try
+            {
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                limit.CancelAfter(Answer);
+                using var request = new HttpRequestMessage(HttpMethod.Get, $"https://{address}/sync/files/{file.Id}");
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
+                if (response.StatusCode == System.Net.HttpStatusCode.NotFound) throw new FileNotFoundException();
+                response.EnsureSuccessStatusCode();
+                return (await response.Content.ReadAsStreamAsync(stop), http);
+            }
+            catch { http.Dispose(); throw; }
         }
 
         // The hub sends a code; the sentence is this PC's own. A hub that calls this PC the wrong profile is the other one.
@@ -284,11 +315,32 @@ namespace SkreetOs
             Changed?.Invoke();
         }
 
+        // The person's answer to "Allow control from my phone", for this hub only. No: what the phone still had waiting for this PC is cancelled, here
+        // at once and on the hub now or when it's next connected.
+        public async Task AllowControl(bool on)
+        {
+            await busy.WaitAsync();
+            try
+            {
+                Self();
+                if (store.Binding() is not { Paired: true, Binding.Confirmed: true }) throw SyncRules.Refusal(SyncCode.Unpaired);
+                if (!store.SetControl(on)) throw No(SyncCode.NotReady, "SkreetOs's database isn't ready for that yet. SkreetOs tries to bring it up to date each time it starts.");
+                if (!on) commands?.Withdraw();
+            }
+            finally { busy.Release(); }
+            allowed.Release();
+            Changed?.Invoke();
+        }
+
+        // SkreetOs is closing: what's queued for a chat here isn't over, and comes again after the next start.
+        public void Closing() => commands?.Close();
+
         void Forget()
         {
             vault.Delete();
             writeCopy(store.ClearBinding());
             store.StopTracking();
+            commands?.Withdraw();
         }
 
         // The copies of other computers' records. Throws when they're still there.
@@ -428,6 +480,7 @@ namespace SkreetOs
                 if (Util.Str(ready, "type") != "ready") throw SyncRules.Refusal(SyncCode.Malformed);
                 bool records = SyncRules.HasRecords(Util.Str(welcome, "protocol"));
                 HubTakesChats = SyncRules.HasChats(Util.Str(welcome, "protocol"));
+                HubTakesCommands = SyncRules.HasCommands(Util.Str(welcome, "protocol"));
                 Set(SyncState.Connected, records ? null : "The hub has an older version that doesn't take copies yet, so nothing is copied until it's updated.");
                 own.LookUpRepos(stop);
                 if (!records) connected();   // otherwise only once everything is there: trouble with the records mustn't be tried again every second
@@ -459,20 +512,55 @@ namespace SkreetOs
                     talk = chats.Begin(hub.ProfileId, me, (m, order, still) => ws.Send(m, stop, order, still),
                         () => { if (copied.Task.IsCompleted) connected(); });   // the same for trouble with chat messages
                 }
+                // Made once: what waits here outlives the connection.
+                if (HubTakesCommands && commands == null && store.ControlReady) commands = new SyncCommands(store, Host, id, store.Control, CommandFiles);
+                var results = Channel.CreateUnbounded<object>();
+                void Ended(string command, CommandEnd how) => results.Writer.TryWrite(new { type = "result", profileId = hub.ProfileId, id = command, state = how.State.ToString(), message = how.Message });
+                bool TakeCommand(JsonElement m, CancellationToken end)
+                {
+                    switch (Util.Str(m, "type"))
+                    {
+                        case "command":
+                            if (commands != null) commands.Take(m, new CommandLine((f, s) => Open(hub.Address, hub.HubKey, token, f, s), end));
+                            else Ended(Util.Str(m, "id"), CommandEnd.Refused(SyncCommands.NotAllowed));
+                            return true;
+                        case "view":
+                            if (commands == null) results.Writer.TryWrite(new { type = "view.result", profileId = hub.ProfileId, id = Util.Str(m, "id"), problem = SyncCommands.NotAllowed });
+                            else _ = Task.Run(() => results.Writer.TryWrite(commands.View(hub.ProfileId, m)), end);
+                            return true;
+                        default: return false;
+                    }
+                }
+                // Whether this PC does what the phone asks: said first, and again when the person changes it.
+                async Task Control(CancellationToken end)
+                {
+                    for (string told = "-"; ;)
+                    {
+                        var yes = Host == null ? null : store.Control();
+                        if (yes != told) await ws.Send(new { type = "control", profileId = hub.ProfileId, on = yes != null, grant = yes }, stop, SyncOrder.Command);
+                        told = yes;
+                        await allowed.WaitAsync(end);
+                    }
+                }
+                async Task Results(CancellationToken end) { await foreach (var r in results.Reader.ReadAllAsync(end)) await ws.Send(r, stop, SyncOrder.Command); }
                 async Task Receive(CancellationToken end)
                 {
                     while (Heard(await ws.Receive(end), kind) is JsonElement message)
                     {
                         if (Util.Str(message, "profileId") != hub.ProfileId) throw SyncRules.OtherProfileInside();
-                        if (flow.Take(message) || talk?.Take(message) == true) continue;
+                        if (flow.Take(message) || talk?.Take(message) == true || TakeCommand(message, end)) continue;
                         if (Util.Str(message, "type") == "problem") throw new SyncTroubleException("The hub couldn't save or read its copy. Its disk may be full.");
                         if (Util.Str(message, "type") == "block") { TakeBlock(message); Prepare(id); }   // the others see the new one in this PC's record
                     }
                 }
                 async Task Records(CancellationToken end) { await Numbers(true); await flow.Run(end); }
-                if (talk != null) await SyncFlow.Session(stop, Receive, Records, talk.Live, end => talk.Text(copied.Task, end));
-                else if (records) await SyncFlow.Session(Receive, Records, stop);
-                else await Receive(stop);
+                var parts = new List<Func<CancellationToken, Task>> { Receive };
+                if (records) parts.Add(Records);
+                if (talk != null) parts.AddRange(new Func<CancellationToken, Task>[] { talk.Live, end => talk.Text(copied.Task, end) });
+                if (HubTakesCommands) parts.AddRange(new Func<CancellationToken, Task>[] { Control, Results });
+                if (commands != null) commands.Ended += Ended;   // before the first one can arrive
+                try { await SyncFlow.Session(stop, parts.ToArray()); }
+                finally { if (commands != null) commands.Ended -= Ended; }
             }
             finally { await ws.Close(); }
         }

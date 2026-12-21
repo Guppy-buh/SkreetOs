@@ -25,9 +25,10 @@ namespace SkreetOs
     //   POST /sync/confirm   the person says yes on the PC
     //   POST /sync/unpair    the PC leaves
     //   GET  /sync/session   a WebSocket: hello → welcome → ready, then messages
+    //   GET  /sync/files/id  a file that goes with a command this PC was given
     // Each PC's records are kept as a copy (SyncReplica) and passed on to the profile's other PCs; the hub's own go to all of them
     // (SyncFlow). What a PC's chats are doing is only known while it's connected, and never written down; their messages are kept like records
-    // once the person said yes on the PC (SyncChats). Neither goes to other PCs. Codes, tokens and content are never logged.
+    // once the person said yes on the PC (SyncChats). Neither goes to other PCs. What the phone asks of a PC, or of the hub itself, goes through SyncHubCommands. Codes, tokens and content are never logged.
     internal sealed class SyncHub : IDisposable
     {
         static readonly TimeSpan Unconfirmed = TimeSpan.FromHours(1), FirstWords = TimeSpan.FromSeconds(10);
@@ -40,6 +41,7 @@ namespace SkreetOs
             public DateTime Since;
             public volatile SyncLive Live;
             public volatile bool Text;   // the PC said that messages may be kept
+            public SyncHubCommands.Link Link;
         }
 
         // A PC as it is now. Live: null while it isn't connected, or didn't say yet. Worked: chats that were working when it went away.
@@ -70,13 +72,14 @@ namespace SkreetOs
         readonly HubKey key;
         readonly SyncReplica copies;
         readonly SyncOwner own;
+        internal SyncHubCommands Commands { get; }
         readonly object keeping = new();    // held while a copy is written, or a PC and its copy are removed: a removed PC can't write
         readonly object tracking = new();   // the hub's own list of changes
         readonly ConcurrentDictionary<string, Session> sessions = new();
         readonly Queue<DateTime> logged = new();
         CancellationTokenSource stopping;
         WebApplication app;
-        Timer pruning;
+        Timer pruning, minding;
         string mode = "local";
 
         public string Protocol { get; init; } = SyncRules.Protocol;   // tests try others
@@ -95,7 +98,7 @@ namespace SkreetOs
         // Makes the hub's identity the first time. Throws IOException or ProfileException when it can't be sure who it is.
         public SyncHub(SkreetStore store, Profile kind, string deviceId, string keyFile, string version, Func<DateTime> now = null)
         {
-            if (!store.PairingReady) throw new IOException("The hub's database isn't ready for sync. " + store.HeldBack);
+            if (!store.PairingReady || !store.ControlReady) throw new IOException("The hub's database isn't ready for sync. " + store.HeldBack);
             if (deviceId == null) throw new IOException("This hub has no identity of its own (install-profile.json), so PCs can't be paired with it.");
             (this.store, this.kind, this.deviceId, this.version, this.now) = (store, kind, deviceId, version, now ?? (() => DateTime.UtcNow));
             if (store.StampedFor != kind) throw new ProfileException($"The hub's database doesn't belong to {Profiles.Name(kind)}, so it accepts no PCs.");
@@ -121,6 +124,7 @@ namespace SkreetOs
             catch (SyncRefusedException ex) { key.Dispose(); throw new IOException(ex.Message, ex); }
             catch { key.Dispose(); throw; }
             own = new SyncOwner(store, IdOf(deviceId));
+            Commands = new SyncHubCommands(store, ProfileId, deviceId, Path.Combine(Path.GetDirectoryName(SyncReplica.FileFor(store)), "files"), this.now, () => SayChanged(live: true));
         }
 
         // on: the addresses to listen on, null = every interface. port 0 = any free one. Throws IOException when it's taken.
@@ -158,6 +162,8 @@ namespace SkreetOs
             catch { await next.DisposeAsync(); throw; }
             app = next;
             pruning = new Timer(_ => Prune(), null, TimeSpan.Zero, TimeSpan.FromHours(1));
+            Commands.Start(stopping.Token);
+            minding = new Timer(_ => Commands.Tick(), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
             Port = port != 0 ? port : new Uri(next.Urls.First().Replace("[::]", "localhost")).Port;
         }
 
@@ -168,6 +174,7 @@ namespace SkreetOs
             var old = app;
             app = null;
             pruning.Dispose();
+            minding.Dispose();
             stopping.Cancel();   // ends the open sessions
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             try { await old.StopAsync(limit.Token); } catch (OperationCanceledException) { }
@@ -239,6 +246,7 @@ namespace SkreetOs
             bool known = store.RemoveComputer(device);
             End(device);
             worked.TryRemove(device, out _);
+            Commands.Forget(device);
             lock (keeping) copies.Remove(IdOf(device));
             Track(false);
             SayChanged(live: true);
@@ -249,6 +257,7 @@ namespace SkreetOs
         public static bool Remove(SkreetStore store, string device)
         {
             bool known = store.RemoveComputer(device);
+            store.ForgetCommands(device);   // their files go at the next start
             if (File.Exists(SyncReplica.FileFor(store)) && store.Hub() is SyncHubRow hub && SyncRules.Kind(hub.Kind) is Profile kind)
                 using (var copies = SyncReplica.Open(SyncReplica.FileFor(store), kind, hub.ProfileId)) copies.Remove(IdOf(device));
             return known;
@@ -278,6 +287,7 @@ namespace SkreetOs
                     case "POST /sync/confirm": await Known(c, confirm: true); break;
                     case "POST /sync/unpair": await Known(c, confirm: false); break;
                     case "GET /sync/session": await Connect(c); break;
+                    case var file when file.StartsWith("GET /sync/files/", StringComparison.Ordinal): await SendFile(c, file.Substring("GET /sync/files/".Length)); break;
                     default: c.Response.StatusCode = 404; break;
                 }
             }
@@ -356,6 +366,7 @@ namespace SkreetOs
             var name = Util.OneLine(Util.Str(body, "name"), 40);
             var block = Blocks(pc.DeviceId, () => store.AddComputer(pc.DeviceId, string.IsNullOrEmpty(name) ? "PC" : name, Hash(token), Util.Num(body, "highest"), now(), Numbers(body, "blocks")));
             End(pc.DeviceId);   // its earlier token is gone
+            Commands.Forget(pc.DeviceId);   // a yes from before doesn't count for this pairing
             await c.Response.WriteAsJsonAsync(new
             {
                 protocol = Protocol, kind = Profiles.Name(kind), profileId = ProfileId, hubDeviceId = deviceId, token, blockStart = block.Start, blockEnd = block.End
@@ -379,6 +390,18 @@ namespace SkreetOs
             else Remove(pc.DeviceId);
             // Before the PC gives out its first number in its block.
             await c.Response.WriteAsJsonAsync(new { ok = true, keys = confirm ? TakenNumbers(pc.DeviceId) : null }, JsonSerializerOptions.Web, c.RequestAborted);
+        }
+
+        // Only to the PC whose command it goes with, and only while that hasn't ended.
+        async Task SendFile(HttpContext c, string id)
+        {
+            if (Caller(c) is not { Confirmed: true } pc) { await Refuse(c, 401, SyncCode.Unpaired); return; }
+            if (Commands.File(pc.DeviceId, id) is not CommandFile file || !File.Exists(file.Path)) { c.Response.StatusCode = 404; return; }
+            c.Response.ContentType = "application/octet-stream";
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token, c.RequestAborted);
+            await using var bytes = new FileStream(file.Path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            c.Response.ContentLength = bytes.Length;
+            await bytes.CopyToAsync(c.Response.Body, 128 * 1024, stop.Token);
         }
 
         // ---------------- a session ----------------
@@ -412,17 +435,20 @@ namespace SkreetOs
                 worked.TryRemove(pc.DeviceId, out _);
                 SayChanged(live: true);
                 await ws.Send(new { type = "ready", profileId = ProfileId }, end.Token);
+                session.Link = new(SyncRules.HasCommands(claims.Protocol)) { Send = (m, order, still) => ws.Send(m, end.Token, order, still) };
+                Commands.Connected(pc.DeviceId, session.Link);
+                if (!Current(pc.DeviceId, session)) { Commands.Gone(pc.DeviceId, session.Link); return; }   // replaced or removed just now
                 await Task.Run(() => Track(true));
                 own.LookUpRepos(stopping.Token);
                 var flow = Flow(pc.DeviceId, session, (m, order) => ws.Send(m, end.Token, order));
-                await SyncFlow.Session(async stop =>
+                await SyncFlow.Session(end.Token, async stop =>
                 {
                     while (await ws.Receive(stop) is JsonElement message) await Take(ws, flow, pc.DeviceId, session, message, end.Token);
                 }, async stop =>
                 {
                     try { await flow.Run(stop); }
                     catch (SyncTroubleException) { await Trouble(ws, end.Token); throw; }   // before the other half stops, which hangs up
-                }, end.Token);
+                }, stop => Commands.Deliver(pc.DeviceId, session.Link, stop));
             }
             catch (SyncTroubleException) { await Trouble(ws, end.Token); }
             catch (SyncRefusedException ex)
@@ -434,6 +460,7 @@ namespace SkreetOs
             catch (TimeoutException) { }
             finally
             {
+                if (session.Link != null) Commands.Gone(pc.DeviceId, session.Link);
                 if (sessions.TryRemove(new KeyValuePair<string, Session>(pc.DeviceId, session)) && began)
                 {
                     if (session.Live is SyncLive last) worked[pc.DeviceId] = last.Chats.Where(c => c.Working).Select(c => c.ChatUid).ToHashSet();
@@ -547,18 +574,19 @@ namespace SkreetOs
                 return;
             }
             if (TakeChats(flow, device, session, message)) return;
+            if (Commands.Take(device, session.Link, message, run => Write(device, session, new[] { IdOf(device) }, run))) return;
             switch (Util.Str(message, "type"))
             {
                 case "block":
                     if (Block(device, session, message) is SyncKeyBlock b) await ws.Send(new { type = "block", profileId = ProfileId, start = b.Start, end = b.End }, stop);
                     break;
-                case "command":   // none can be carried out yet
+                case "command":   // only the phone gives any
                     var target = Util.Str(message, "target");
                     bool here = target != null && (target == deviceId || store.Computers().Any(x => x.Confirmed && x.DeviceId == target));
                     await ws.Send(new
                     {
                         type = "result", profileId = ProfileId, id = Util.Str(message, "id"), state = "Refused", code = here ? "UNKNOWN_COMMAND" : SyncCode.NoTarget,
-                        message = here ? "This version of SkreetOs can't do that through the hub yet." : SyncRules.Say(SyncCode.NoTarget)
+                        message = here ? "PCs can't send commands through the hub." : SyncRules.Say(SyncCode.NoTarget)
                     }, stop);
                     break;
             }

@@ -21,7 +21,7 @@ namespace SkreetOs
         {
             sync = new SyncPc(App.Snapshot ? null : SkreetStore.Shared, () => Profiles.Ready ? Profiles.Current : null, () => Profiles.DeviceId,
                 CredentialVault.For(Profiles.Current), () => App.Config.Sync,
-                b => Dispatcher.Invoke(() => { App.Config.Sync = b; App.Config.Save(); })) { Version = MainUpdates.InstalledRevision ?? "", Local = new OpenChats(this) };
+                b => Dispatcher.Invoke(() => { App.Config.Sync = b; App.Config.Save(); })) { Version = MainUpdates.InstalledRevision ?? "", Local = new OpenChats(this), Host = new PhoneCommands(this) };
             sync.Changed += () => Dispatcher.BeginInvoke(new Action(RenderSync));
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += SyncNetworkChanged;   // also when Windows wakes up
             RenderSync();
@@ -33,6 +33,79 @@ namespace SkreetOs
             readonly SyncChats.Transcripts transcripts = new(() => App.Config);
             public Task<T> Look<T>(Func<LocalNow, T> look) => w.Dispatcher.InvokeAsync(() => look(w.ChatsNow()), DispatcherPriority.Background).Task;
             public IReadOnlyList<ChatMessage> Transcript(string provider, string sessionId) => transcripts.Read(provider, sessionId);
+        }
+
+        // What the phone may do here through the hub, once you said yes on the card (Sync\SyncCommands.cs, which has checked it): the same moves you
+        // can make yourself, on the window's thread.
+        sealed class PhoneCommands(MainWindow w) : ICommandHost
+        {
+            public Task<T> On<T>(Func<T> run) => w.Dispatcher.InvokeAsync(run).Task;
+
+            // The same chat can be open twice: then it's the one that's working.
+            ChatPane Pane(string chat) => w.panes.Where(p => p.ChatUid == chat).OrderByDescending(p => p.Busy).FirstOrDefault();
+            const string NotOpen = "That chat isn't open in SkreetOs there any more. Open it there, or start a new agent.";
+
+            public string Send(string chat, string text, IReadOnlyList<string> files, PhoneCommand c) => Pane(chat) is ChatPane p ? p.SendRemote(text, files, c.SentUtc, c) : NotOpen;
+
+            public CommandEnd Stop(string chat, Guid turn)
+            {
+                if (Pane(chat) is not ChatPane p) return CommandEnd.Refused(NotOpen);
+                if (p.TurnId != turn) return CommandEnd.Refused("That turn has already ended, so nothing was stopped.");
+                p.Stop();
+                return CommandEnd.Done("Stopping " + p.PaneName);
+            }
+
+            public CommandEnd Answer(string approval, ApprovalChoice choice)
+            {
+                if (Approvals.Pending.FirstOrDefault(r => r.Id == approval) is not ApprovalRequest r || w.panes.FirstOrDefault(p => p.HookToken == r.Token) is not { DecidesPermissionsItself: false } p) return CommandEnd.Refused("That request has already ended.");
+                if (choice == ApprovalChoice.DenyAndStop && p.Tool != "claude") return CommandEnd.Refused("That agent can only be allowed or denied from here.");
+                return p.AnswerApproval(approval, choice) ? CommandEnd.Done(choice switch { ApprovalChoice.AllowOnce => "Allowed once", ApprovalChoice.DenyAndStop => "Denied, and stopped", _ => "Denied" }) : CommandEnd.Refused("That request has already ended.");
+            }
+
+            public void Read(string chat) => Pane(chat)?.ReadOnPhone();
+
+            public CommandEnd AskOrchestrator(string text)
+            {
+                if (w.orch.Busy) return CommandEnd.Refused("The orchestrator is still thinking. Try again in a moment.");
+                w.AskOrchestrator(text);
+                return CommandEnd.Done("Sent");
+            }
+
+            public CommandEnd Move(long task, TaskState to)
+            {
+                var t = SkreetStore.Shared.GetTask(task);
+                return w.MoveTaskWithCare(task, to, byUser: true) ? CommandEnd.Done($"Moved {t.Key} to {StatusName(to)}") : CommandEnd.Refused($"{t.Key} can't move to {StatusName(to)} from where it is.");
+            }
+
+            public async Task<CommandEnd> Launch(PhoneLaunch l, PhoneCommand c)
+            {
+                if (l.Task != null && w.panes.Any(p => p.TaskId == l.Task.Id && p.Busy)) return CommandEnd.Refused($"{l.Task.Key}'s agent is still working.");
+                var provider = l.Provider ?? ProviderOrDefault(null);
+                if (!SkreetOs.Providers.IsChat(provider)) return CommandEnd.Refused("SkreetOs there doesn't know that agent.");
+                if (ChatRunner.Availability(provider) is string problem) return CommandEnd.Refused(problem);
+                if (!c.Begin()) return null;
+                var prefs = App.Config.Tasks.For(provider);
+                var job = w.launches.Enqueue(new NewTaskRequest
+                {
+                    TaskId = l.Task?.Id, Prompt = l.Prompt, Folder = l.Folder, Title = l.Title, Priority = l.Priority, Launch = true, Worktree = l.Worktree, Provider = provider,
+                    Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc
+                });
+                return await job.Completion ? CommandEnd.Done("Started an agent on " + job.TaskKey)
+                    : CommandEnd.Refused((job.Error ?? "It couldn't be started").TrimEnd('.') + ". You can retry it from the task queue in SkreetOs there.");
+            }
+
+            public void Filed(long task, string prompt, bool named, bool ranked)
+            {
+                if (!named || !ranked) w.NameTaskLater(task, prompt, named ? null : Util.OneLine(prompt, 70), ranked);
+            }
+
+            public void Changed()
+            {
+                w.RefreshTasks();
+                w.RefreshNeedsYou(force: true);
+            }
+
+            public void DropEnded() { foreach (var p in w.panes) p.DropEnded(); }
         }
 
         LocalNow ChatsNow()
@@ -55,6 +128,7 @@ namespace SkreetOs
         internal void StopSync()
         {
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= SyncNetworkChanged;
+            sync.Closing();   // before the chats close: what's queued in them from the phone comes again after the next start
             _ = sync.Stop();
         }
 
@@ -99,14 +173,34 @@ namespace SkreetOs
                 SyncAskText.Text = $"Pair this PC with your {Profiles.Name(syncOffer.Kind)} hub at {syncOffer.Address}? This copies {Count(syncOffer.Projects, "project")}, {Count(syncOffer.Tasks, "task")} and the titles of {Count(syncOffer.Chats, "chat")} to it, " +
                     "with their agents, schedules, questions for you and the orchestrator chat, and keeps the copies up to date. Text that looks like a key is hidden first. " +
                     "The hub also hears what this PC's open chats are doing and which permission requests are waiting, for as long as this PC is connected. " +
-                    "Chat messages aren't copied unless you turn that on here afterwards. Files and sign-ins never are. Once you say yes, this PC only pairs with this hub, unless you replace it.";
+                    "Chat messages aren't copied, and your phone can't control this PC, unless you turn that on here afterwards. Files and sign-ins never are. Once you say yes, this PC only pairs with this hub, unless you replace it.";
             // Also for a PC that isn't paired any more but still belongs to a hub that's gone.
             SyncPairedRow.Visibility = (paired || row is { Bound: true }) && !asking && !syncReplacing ? Visibility.Visible : Visibility.Collapsed;
             SyncUnpairBtn.Visibility = paired ? Visibility.Visible : Visibility.Collapsed;
             SyncRetryBtn.Visibility = paired && s.State == SyncState.Stopped ? Visibility.Visible : Visibility.Collapsed;
             SyncCard.IsEnabled = !syncBusy;
             RenderChatText(paired && !asking && !syncReplacing && SkreetStore.Shared.ChatTextReady, s.State == SyncState.Connected);
+            RenderControl(paired && !asking && !syncReplacing && SkreetStore.Shared.ControlReady, s.State == SyncState.Connected);
         }
+
+        // Whether the phone may use this PC through the hub. Another answer than the one about chat messages, and also only for this pairing.
+        void RenderControl(bool show, bool connected)
+        {
+            SyncControlRow.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) return;
+            bool on = sync.ControlAllowed;
+            const string what = "start, message and stop agents, answer their permission requests (allow once or deny), create and change tasks, and look at the code that tasks changed";
+            SyncControlText.Text = on
+                ? $"Your phone can control this PC: {what}. Agents it starts use the model and permission mode you saved here." + (connected && !sync.HubTakesCommands ? " That works once the hub is updated: it's too old for it now." : "")
+                : $"Your phone can only look at this PC. If you allow control, a phone that's paired with this hub can {what}. Agents it starts use the model and permission mode you saved here; the phone can't change those, or any other setting. " +
+                  "What you ask while this PC is off waits on the hub and is done when it's back. You can turn it off again here.";
+            SyncControlOnBtn.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+            SyncControlOffBtn.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        async void SyncControlOn_Click(object sender, RoutedEventArgs e) => await DoSync(() => Task.Run(() => sync.AllowControl(true)));
+        // At once and without a question: turning it off is never the dangerous one.
+        async void SyncControlOff_Click(object sender, RoutedEventArgs e) => await DoSync(() => Task.Run(() => sync.AllowControl(false)));
 
         // Whether this PC's chat messages go to the hub too. Asked once: the answer stays with this pairing (SkreetStore.ChatText).
         void RenderChatText(bool show, bool connected)

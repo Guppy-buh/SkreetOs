@@ -25,6 +25,7 @@ namespace SkreetOs
         public string Repeat { get; init; } = "none";
         public bool Worktree { get; init; }         // give the task its own git worktree (if it hasn't one)
         public System.Collections.Generic.IReadOnlyList<string> Files { get; init; }   // photos and files for its first message; null = none
+        public DateTime? PhoneUtc { get; init; }    // asked for from the phone, then; null = here
         public string RestoreArchive { get; init; } // restore this archived worktree instead (WorktreeRestore.cs); null = none
     }
 

@@ -13,6 +13,9 @@ internal static class SyncText
     internal const string Hidden = "Hidden: SkreetOs couldn't check this text.";
     const string Dots = "••••••••";
 
+    // Whether something in it was hidden, so the owner's own text probably holds a key.
+    internal static bool HasHidden(string text) => text != null && (text.Contains(Dots) || text.Contains(SecretFilter.KeyHidden) || text == Hidden);
+
     // Text that is still growing, or stops exactly at a limit: its last word may be half a key.
     static string DropTail(string value)
     {

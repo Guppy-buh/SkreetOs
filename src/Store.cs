@@ -142,16 +142,20 @@ namespace SkreetOs
             return null;
         }
 
-        // Runs body inside one transaction; rolls back if it throws.
+        // Runs body inside one transaction; rolls back if it throws. Inside another one it's part of that: what fails there has to fail as a whole.
         public T InTransaction<T>(Func<T> body)
         {
             lock (gate)
             {
+                if (inside) return body();
                 Exec("BEGIN IMMEDIATE");
+                inside = true;
                 try { var r = body(); Exec("COMMIT"); return r; }
                 catch { try { Exec("ROLLBACK"); } catch { } throw; }
+                finally { inside = false; }
             }
         }
+        bool inside;   // under the lock, so it's always this thread's own
 
         public void Dispose()
         {
@@ -372,6 +376,41 @@ namespace SkreetOs
             """
             ALTER TABLE sync_binding ADD COLUMN chat_text TEXT;
             ALTER TABLE chats ADD COLUMN sent_at TEXT
+            """,
+            // 9: control from the phone (docs/SYNC.md 7.6; Store.Commands.cs). sync_binding.control: the person's yes on this PC, a new id each
+            // time; empty = no. sync_computers.control: the yes a PC last told this hub of. sync_commands and sync_command_files: the hub's
+            // list. args is emptied once a command has ended; live = 1 for text that is never written down. sync_command_results: what this
+            // computer started, and how it ended.
+            """
+            ALTER TABLE sync_binding ADD COLUMN control TEXT;
+            ALTER TABLE sync_computers ADD COLUMN control TEXT;
+            CREATE TABLE sync_commands(
+              seq INTEGER PRIMARY KEY AUTOINCREMENT,
+              id TEXT NOT NULL UNIQUE,
+              target TEXT NOT NULL,
+              command TEXT NOT NULL,
+              about TEXT,
+              args TEXT,
+              live INTEGER NOT NULL DEFAULT 0,
+              control TEXT,
+              state TEXT NOT NULL,
+              message TEXT,
+              created_at TEXT NOT NULL,
+              expires_at TEXT NOT NULL,
+              ended_at TEXT);
+            CREATE INDEX sync_commands_state ON sync_commands(state, target);
+            CREATE TABLE sync_command_files(
+              id TEXT PRIMARY KEY,
+              command_id TEXT NOT NULL,
+              name TEXT NOT NULL,
+              path TEXT NOT NULL,
+              size INTEGER NOT NULL,
+              sha256 TEXT NOT NULL);
+            CREATE TABLE sync_command_results(
+              id TEXT PRIMARY KEY,
+              state TEXT NOT NULL,
+              message TEXT,
+              at TEXT NOT NULL)
             """
         };
 
@@ -485,6 +524,7 @@ namespace SkreetOs
             Db.Exec("DELETE FROM events WHERE at < ?", cutoff);
             Db.Exec("DELETE FROM runs WHERE ended_at IS NOT NULL AND ended_at < ? AND agent_id IS NULL", cutoff);
             PruneAttention(cutoff);
+            PruneCommands(DateTime.UtcNow);
         }
 
         // ---------------- runs (one CLI turn each) and events ----------------

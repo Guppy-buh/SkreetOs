@@ -22,7 +22,7 @@ namespace SkreetOs
         const long SpareDisk = 1024L * 1024 * 1024;            // always left free on the drive
         static readonly TimeSpan UnsentLife = TimeSpan.FromDays(1), SentLife = TimeSpan.FromDays(30);
 
-        public sealed record Upload(string Id, string Device, string Agent, string Path, DateTime AtUtc);
+        public sealed record Upload(string Id, string Device, string Agent, string Path, DateTime AtUtc, long Size = 0, string Sha256 = null);
 
         readonly string root;
         readonly Dictionary<string, Upload> unsent = new();
@@ -60,7 +60,8 @@ namespace SkreetOs
             var part = Path.Combine(dir, id + ".part");   // the real name only once all of it is here
             try
             {
-                long got;
+                long got = 0;
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 await using (var file = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.Asynchronous))
                 {
                     var buffer = new byte[128 * 1024];
@@ -72,13 +73,13 @@ namespace SkreetOs
                         try { n = await body.ReadAsync(buffer, silence.Token); }
                         catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new TimeoutException(); }
                         silence.CancelAfter(Timeout.Infinite);   // the disk may take its time
-                        if (n == 0) break;
+                        if (n == 0 || (got += n) > size) break;   // more than was announced: not read to its end
+                        hash.AppendData(buffer, 0, n);
                         await file.WriteAsync(buffer.AsMemory(0, n), stop);
                     }
-                    got = file.Length;
                 }
                 if (got != size) return null;
-                var upload = new Upload(id, device, agent, MoveToFreeName(part, dir, SafeName(name)), DateTime.UtcNow);
+                var upload = new Upload(id, device, agent, MoveToFreeName(part, dir, SafeName(name)), DateTime.UtcNow, size, Convert.ToHexString(hash.GetHashAndReset()));
                 lock (unsent) unsent[id] = upload;
                 return upload;
             }
@@ -139,7 +140,15 @@ namespace SkreetOs
             }
         }
 
-        void CleanUp()
+        // For a folder whose files are written down elsewhere: whatever isn't on that list goes. Only while nothing is being uploaded.
+        internal void KeepOnly(IEnumerable<string> paths)
+        {
+            var keep = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            try { foreach (var f in new DirectoryInfo(root).EnumerateFiles("*", SearchOption.AllDirectories)) if (!keep.Contains(f.FullName)) Delete(f.FullName); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+
+        internal void CleanUp()
         {
             var now = DateTime.UtcNow;
             lock (unsent)
@@ -153,7 +162,7 @@ namespace SkreetOs
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }   // nothing uploaded yet, or in use: next time
         }
 
-        static void Delete(string path)
+        internal static void Delete(string path)
         {
             try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }   // in use: CleanUp gets it later
         }

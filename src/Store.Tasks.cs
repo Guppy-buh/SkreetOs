@@ -11,6 +11,7 @@ namespace SkreetOs
     {
         public long Id { get; init; }
         public long ProjectId { get; init; }
+        public string Uid { get; init; }              // its lasting id, once this computer is paired (Store.Sync.cs)
         public string Key { get; init; }              // "AGE-012"
         public string Title { get; init; }
         public string Summary { get; init; }
@@ -86,7 +87,7 @@ namespace SkreetOs
                 "SELECT t.*, p.name AS project_name, p.folder AS project_folder FROM tasks t JOIN projects p ON p.id = t.project_id WHERE " + where, args);
             var tasks = rows.Select(r => new TaskItem
             {
-                Id = (long)r["id"], ProjectId = (long)r["project_id"], Key = (string)r["key"], Title = (string)r["title"],
+                Id = (long)r["id"], ProjectId = (long)r["project_id"], Uid = r.GetValueOrDefault("uid") as string, Key = (string)r["key"], Title = (string)r["title"],
                 Summary = r["summary"] as string, Prompt = r["prompt"] as string,
                 Status = Enum.TryParse<TaskState>(r["status"] as string, out var st) ? st : TaskState.Backlog,
                 Priority = r["priority"] as string ?? "medium", Pinned = (long)r["pinned"] != 0, OrderKey = (string)r["order_key"],

@@ -687,7 +687,7 @@ static class SyncChatsTests
         await Until(() => Whole(personal, home, a, mine) && Whole(work, office, b, theirs), "each on its own hub");
         foreach (var (hub, pc, chat, own, other) in new[] { (personal, home, mine, "PERSONALMARK", "WORKMARK"), (work, office, theirs, "WORKMARK", "PERSONALMARK") })
         {
-            var view = new SyncView(hub.Sync);
+            var view = new SyncView(hub.Sync, hub.Store);
             await Until(() => view.State().Chats.Any(c => c.Uid == chat && c.Rev != null), "shown");
             string kept = Bytes(hub.Store), shown = JsonSerializer.Serialize(view.State()) + JsonSerializer.Serialize(view.Messages(chat));
             Check(kept.Contains(own) && !kept.Contains(other) && shown.Contains(own) && !shown.Contains(other), other + " isn't on the other hub, nor shown by it");
@@ -746,7 +746,7 @@ static class SyncChatsTests
         older.Restart(protocol: "1.1");
         await older.Join(hub);
         Check(hub.Sync.Copies.Records(G(older.Device)).Count > 0 && Now(hub, older) is { Online: true, Live: null, Text: false }, "an older PC's records are copied as before");
-        var other = new SyncView(hub.Sync).State().Computers.Single(c => c.Uid == older.Device);
+        var other = new SyncView(hub.Sync, hub.Store).State().Computers.Single(c => c.Uid == older.Device);
         Check(other is { Online: true, ChatText: false }, "and it's shown without messages");
     }
 
@@ -807,7 +807,7 @@ static class SyncChatsTests
         await one.Join(hub);
         await two.Join(hub);
         await one.Sync.CopyChatText(true);
-        var view = new SyncView(hub.Sync) { Notice = () => "Install it" };
+        var view = new SyncView(hub.Sync, hub.Store) { Notice = () => "Install it" };
         int told = 0;
         view.Changed += () => Interlocked.Increment(ref told);
         a.Set(chat, c => c with { Tone = "Working", Working = true, Activity = "Counting", Queued = 2 });
@@ -869,7 +869,7 @@ static class SyncChatsTests
         a.Set(chat, c => c with { Tone = "NeedsYou", Working = true, Activity = "Asking permission: Bash · dotnet test", Queued = 1 });
         a.Ask("ask", chat, ApprovalRisk.High);
         var auth = new RemoteAuth();
-        var server = new RemoteServer(host, auth, Path.Combine(temp, "uploads"), "personal") { Others = new SyncView(hub.Sync) { Notice = () => "The phone's port isn't held by systemd yet. (An example.)" } };
+        var server = new RemoteServer(host, auth, Path.Combine(temp, "uploads"), "personal") { Others = new SyncView(hub.Sync, hub.Store) { Notice = () => "The phone's port isn't held by systemd yet. (An example.)" } };
         await server.StartAsync(new[] { IPAddress.Loopback }, port, "local");
         Console.WriteLine($"http://127.0.0.1:{port}/#pair={auth.NewCode()}");
         for (int i = 1; ; i++)
@@ -921,7 +921,7 @@ static class SyncChatsTests
             string Heard() { lock (lines) return lines.ToString(); }
             await Until(() => Heard().Contains("event: options"), "the hub's own parts");
             Check(!Heard().Contains("event: computers"), "no computers yet");
-            server.Others = new SyncView(hub.Sync);
+            server.Others = new SyncView(hub.Sync, hub.Store);
             await Until(() => Heard().Contains("event: otherApprovals") && Heard().Contains(chat), "then the other computers'");
 
             var clock = Stopwatch.StartNew();

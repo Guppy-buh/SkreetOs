@@ -104,8 +104,9 @@ namespace SkreetOs
                 var text = string.Join("\n\n", texts);
                 if (type == "user") text = Util.StripTags(text);
                 if (text == "" && tools.Count == 0) return;
-                if (type == "user" && p.Title == "" && text != "") p.Title = text;
-                p.Msgs.Add(new ChatMessage { Role = type, Text = text, Tools = tools, Ts = ts, Model = model, Speaker = "Claude" });
+                bool result = type == "user" && Util.HoldsResult(text);
+                if (type == "user" && p.Title == "" && text != "" && !result) p.Title = text;
+                p.Msgs.Add(new ChatMessage { Role = type, Text = text, CopyAs = result ? ChatMessage.ResultStays : null, Tools = tools, Ts = ts, Model = model, Speaker = "Claude" });
             });
             return p;
         }
@@ -264,8 +265,9 @@ namespace SkreetOs
                         var text = Util.Has(pl, "content", out var c) ? ContentText(c) : "";
                         if (role == "user") text = ContextStore.StripInjected(text);   // facts SkreetOs put in front of a first prompt
                         if (role == "user" && Boilerplate(text)) return;
-                        if (role == "user" && p.Title == "") p.Title = text;
-                        p.Msgs.Add(new ChatMessage { Role = role, Text = text, Ts = ts, Model = p.Model, Speaker = "Codex" });
+                        bool result = role == "user" && Util.HoldsResult(text);
+                        if (role == "user" && p.Title == "" && !result) p.Title = text;
+                        p.Msgs.Add(new ChatMessage { Role = role, Text = text, CopyAs = result ? ChatMessage.ResultStays : null, Ts = ts, Model = p.Model, Speaker = "Codex" });
                     }
                     else if (ptype == "function_call" || ptype == "custom_tool_call" || ptype == "local_shell_call")
                     {

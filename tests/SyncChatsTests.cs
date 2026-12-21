@@ -409,6 +409,35 @@ static class SyncChatsTests
         var last = hub.Sync.Copies.Text(G(pc.Device), G(chat), 10).Value.Messages[^1];
         Check(last.Tools.Single() == "shell (exit 0): cat notes.txt" && string.IsNullOrEmpty(last.Text) && !Bytes(hub.Store).Contains("OUTPUTMARK"), "without what it printed");
         Check(hub.Sync.Copies.TextVersions(G(pc.Device))[G(chat)] == version, "and it isn't sent again and again");
+
+        // The CLIs' own histories, where a result can be in a message from "you". This is what a closed chat is read from.
+        var folder = Path.Combine(Path.GetDirectoryName(pc.Store.FilePath), "histories");
+        var results = new[] { "<task-notification><result>OUTPUTMARK</result></task-notification>", "<bash-stdout>OUTPUTMARK</bash-stdout><bash-stderr></bash-stderr>", "<bash-stderr>OUTPUTMARK</bash-stderr>",
+            "<user_shell_command><result>OUTPUTMARK</result></user_shell_command>", "<subagent_notification>{\"x\":\"OUTPUTMARK\"}</subagent_notification>" };
+        foreach (var tool in new[] { "claude", "codex" })
+        {
+            var id = Guid.NewGuid().ToString();
+            var file = tool == "claude" ? Path.Combine(folder, tool, "made-up", id + ".jsonl") : Path.Combine(folder, tool, "2026", "12", "21", "rollout-2026-12-21T10-00-00-" + id + ".jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            object User(string text) => tool == "claude"
+                ? new { type = "user", sessionId = id, timestamp = "2026-12-21T10:00:00Z", cwd = folder, message = new { role = "user", content = text } }
+                : new { type = "response_item", timestamp = "2026-12-21T10:00:00Z", payload = new { type = "message", role = "user", content = new[] { new { type = "input_text", text } } } };
+            var lines = results.Append("A real question").Select(User).ToList();
+            if (tool == "codex") lines.Insert(0, new { type = "session_meta", timestamp = "2026-12-21T10:00:00Z", payload = new { id, cwd = folder } });
+            File.WriteAllLines(file, lines.Select(l => JsonSerializer.Serialize(l)));
+            var source = Scanner.ById(tool);
+            var session = source.List(Path.Combine(folder, tool)).Single();
+            var read = source.Get(Path.Combine(folder, tool), session);
+            Check(read.Count(m => m.Text.Contains("OUTPUTMARK")) == results.Length && !session.Title.Contains("OUTPUTMARK"), tool + ": the PC shows them, but not as the title: " + read.Count);
+            var closed = SkreetStore.NewUid();
+            pc.Store.SaveChat(new ChatRow(closed, tool) { SessionId = id }, used: true);
+            w.Do(() => w.Histories[id] = read.ToList());
+            await Until(() => On(hub, pc, closed)?.Length == read.Count, tool + ": a closed chat");
+            Check(On(hub, pc, closed)[^1] == "A real question" && On(hub, pc, closed)[0] == ChatMessage.ResultStays, "with your own words");
+        }
+        w.Do(() => w.Open[0].Chat.Messages.Add(new ChatMessage { Role = "assistant", Speaker = "SkreetOs", Text = "Codex stopped (exit code 1).\nERROR OUTPUTMARK", CopyAs = "Codex stopped (exit code 1)." }));
+        await Until(() => On(hub, pc, chat)[^1] == "Codex stopped (exit code 1).", "that it stopped, without its log");
+        Check(!Bytes(hub.Store).Contains("OUTPUTMARK"), "nothing a tool returned is on the hub");
     }
 
     // Records that go well don't make trouble with the messages look like a new start.

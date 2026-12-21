@@ -852,7 +852,8 @@ only check how the hub reads what systemd hands it.
 - **Stop copying chat messages** deletes them on the hub, at once or as soon as the PC reaches it.
 - **What goes:** the newest 500 messages of each chat held in a SkreetOs pane and used in the last 30 days: role, speaker, time and text,
   up to 20,000 characters a message. A tool call is one line of up to 300 characters, at most 200 of them a message, and never what it
-  returned. All of it goes through the filter for keys first ([4.5](#45-secrets-inside-text)). Files and pictures don't go.
+  returned. Where a CLI's history keeps such a result as a message of yours, a short note goes instead. Of a CLI that stopped with an
+  error, its log lines stay on the PC. All of it goes through the filter for keys first ([4.5](#45-secrets-inside-text)). Files and pictures don't go.
 - **When it goes:** the messages with *Remove*, *Unpair*, *Replace hub* and *Stop copying*, and those of a chat 30 days after it was last
   used.
 

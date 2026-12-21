@@ -116,7 +116,7 @@ namespace SkreetOs
                 m.Tools.Select(t => t.Name + (string.IsNullOrEmpty(t.Input) ? "" : ": " + t.Input)).ToArray());
 
             // A tool call goes as one line, never what it returned (docs/SYNC.md 4.2).
-            public static string TextOf(ChatMessage m) => m.IsToolOutput ? null : m.Text;
+            public static string TextOf(ChatMessage m) => m.CopyAs ?? m.Text;
 
             public SyncMessage Filtered() => new(User ? "user" : "agent", Speaker, Text, Time?.ToUniversalTime(),
                 Tools.Length <= MostTools ? Tools : Tools.TakeLast(MostTools - 1).Prepend($"{Tools.Length - MostTools + 1} earlier tool calls").ToArray());

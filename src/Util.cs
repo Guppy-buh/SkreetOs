@@ -54,6 +54,10 @@ namespace SkreetOs
         static readonly Regex CmdNoise = new Regex(@"<(command-message|command-args|local-command-stdout|local-command-stderr)>[\s\S]*?</\1>", RegexOptions.Compiled);
         static readonly Regex CmdName = new Regex(@"<command-name>([\s\S]*?)</command-name>", RegexOptions.Compiled);
 
+        // CLIs also keep what a helper agent or a command you typed returned as a message from you, in one of these.
+        static readonly Regex Returned = new Regex("<(task-notification|bash-stdout|bash-stderr|user_shell_command|subagent_notification)\\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        public static bool HoldsResult(string text) => Returned.IsMatch(text ?? "");
+
         public static string StripTags(string text)
         {
             text = Reminder.Replace(text ?? "", "");

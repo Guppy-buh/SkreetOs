@@ -337,13 +337,15 @@ static class SyncCommandsTests
         await End(id, CommandState.Done, "and it runs when it comes again");
         desk.Look(() => desk.Chats[chat].Busy = true);
         id = SkreetStore.NewUid();
-        Take(id, "chat.send", Say("its turn"), Gives(""));
+        int before = Count(folder);
+        Take(id, "chat.send", Say("its turn"), Gives("x"), "x");
         await Until(() => desk.Look(() => desk.Chats[chat].Queue.Count == 1), "behind the turn");
         control = () => throw new InvalidOperationException("busy");
         desk.EndTurn(chat);
         await End(id, CommandState.NotSent, "it's out of the queue, so it has to end");
         control = () => given;
         Check(!desk.Did.Contains("send its turn"), "and it didn't go out");
+        Check(Count(folder) == before, "and its file is gone");
 
         // Turned off while its changes were being read, and between starting and an agent's turn in the launch queue.
         AddWorktree(store, place);

@@ -103,17 +103,68 @@ test('a second tap while a message is on its way sends nothing, also when the pa
 });
 test('drawing the page keeps Send off while a message is on its way', () => assert.match(piece('composer.hidden = !next.composer', '// A live update waits'), /disabled = [^;]*sending\.has\(view\.draft\)/));
 
-test('a message whose answers got lost leaves its box once the hub shows it, unless it was changed', () => {
-  const load = text => {
-    const page = vm.createContext({ unsure: { x: { from: 'a', text: 'hello', files: [] } }, written: {}, attached: {}, drafts: { a: text }, view: { draft: 'a' }, box: { value: text }, grow() {}, forgetFiles() {}, toast: t => page.said = t });
-    vm.runInContext(piece('function gotThrough', '// One thing that was asked for'), page);
-    page.gotThrough('x');
-    page.gotThrough('other');
+test('a message whose answers got lost leaves its box once the hub shows it, unless it was changed or not done', () => {
+  const load = (text, state = 'Done', from = 'a') => {
+    const page = vm.createContext({ unsure: { x: { from, text: 'hello', files: ['f'] } }, written: {}, attached: { [from]: [{ id: 'f' }] }, drafts: { [from]: from === 'new' ? { prompt: text } : text }, view: { draft: 'a' }, box: { value: text },
+      grow() {}, forgetFiles() {}, nameOf: () => 'Desk', computer: () => null, time: () => '', hide: id => page.hid = id, uploadAgain: f => page.again = f.length, toast: t => page.said = t });
+    vm.runInContext(source + piece('function gotThrough', '// One thing that was asked for'), page);
+    page.gotThrough({ id: 'x', state, message: 'Closed.' });
+    page.gotThrough({ id: 'other', state });
     return page;
   };
   const same = load('hello'), changed = load('hello and more');
   assert.equal(same.box.value, '');
   assert.match(same.said, /did get through/);
   assert.equal(changed.box.value, 'hello and more');
+  assert.match(changed.said, /first message did get through/);
   assert.ok(same.written.x);
+
+  const refused = load('hello', 'Refused'), other = load('hello and more', 'NotSent'), form = load('hello', 'Refused', 'new');
+  assert.equal(refused.said, 'Refused: Closed.');
+  assert.deepEqual([refused.box.value, refused.drafts.a, refused.hid, refused.again], ['hello', 'hello', 'x', 1]);
+  assert.equal(other.hid, undefined);   // its card has the text
+  assert.ok(other.written.x);
+  assert.equal(form.drafts.new.prompt, 'hello');
+  assert.equal(load('hello', 'Unknown').hid, undefined);
+});
+
+// Makes elements that only remember what they were given.
+const h = (tag, props, ...kids) => ({ tag, ...props, dataset: {}, kids, setAttribute() {} });
+const all = (e, tag) => [e].flat(9).flatMap(x => !x || !x.kids ? [] : [...x.tag === tag || x.tag.startsWith(tag + '.') ? [x] : [], ...all(x.kids, tag)]);
+
+test('only the first answer to a request counts, also when its buttons are drawn again', async () => {
+  let done, asked = 0;
+  const page = vm.createContext({ h, state: { commands: [] }, inline: x => x, usable: () => true, redraw() {}, button: (cls, label, run) => h('button', { run }, label), confirmButton() {},
+    order: () => { asked++; return new Promise(r => done = r); } });
+  vm.runInContext(source + piece('const answers = {}', "// A computer's orchestrator chat."), page);
+  const draw = () => all(page.copiedApproval({ id: 'p', risk: 'Low', canStop: true }), 'button');
+  const first = draw()[0].run({}), again = draw();
+  assert.deepEqual(again.map(b => b.disabled), [true, true, true]);
+  await again[1].run({});
+  assert.equal(asked, 1);
+  page.state.commands = [{ id: 'c', state: 'Done' }];
+  done({ id: 'c' });
+  await first;
+  assert.ok(draw()[0].disabled);        // until the live update takes the request away
+  page.state.commands = [{ id: 'c', state: 'Refused' }];
+  assert.ok(!draw()[0].disabled);
+  const second = draw()[0].run({});
+  done(false);
+  await second;
+  assert.ok(!draw()[0].disabled);       // it wasn't done, so you can answer again
+});
+
+test('a new task that failed leaves a button that works, also when the form was drawn again', async () => {
+  let done, drawn = 0;
+  const page = vm.createContext({ h, state: { options: { folders: [], providers: [] }, computers: [] }, drafts: { new: { prompt: 'x', folder: 'f', provider: 'p', draft: 'd' } }, attached: {}, others: () => [], folderName: x => x,
+    button: () => null, filesReady: () => true, sending: new Set(), view: { name: 'new', key: 'new/' }, draw: () => drawn++, act: () => new Promise(r => done = r) });
+  vm.runInContext('globalThis.views = {' + piece("  new(what) {", '  agents() {') + '}', page);
+  const form = () => { const f = all(page.views.new('').nodes.map(n => ({ ...n, kids: [n.kids] })), 'form')[0]; return f; };
+  const button = f => all(f, 'button').at(-1), old = { isConnected: false };
+  const sent = form().onsubmit({ preventDefault() {}, target: { querySelector: () => old } });
+  assert.ok(button(form()).disabled);
+  done(false);
+  await sent;
+  assert.equal(drawn, 1);
+  assert.ok(!button(form()).disabled);
 });

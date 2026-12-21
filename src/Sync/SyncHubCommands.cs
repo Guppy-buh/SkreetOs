@@ -274,7 +274,7 @@ namespace SkreetOs
             var place = o.Draft != null && RemoteUploads.IsDraft(o.Draft) ? o.Draft : about;
             IReadOnlyList<RemoteUploads.Upload> uploads = Array.Empty<RemoteUploads.Upload>();
             if (files.Count > 0 && (files.Count > RemoteUploads.MaxPerMessage || place == null || (uploads = Files.Take(o.Device, place, files)) == null)) return No("A file isn't on the hub any more. Add it again.");
-            bool taken = false, added = false;
+            bool taken = false, added = false, alive = false;
             try
             {
                 var what = SyncCommand.Read(o.Command, o.Args, o.Expect, o.Anyway, uploads.Select(u => new SyncFile(u.Id, Path.GetFileName(u.Path), u.Size, u.Sha256)).ToList(), out var why);
@@ -301,7 +301,7 @@ namespace SkreetOs
                     var kept = JsonSerializer.Serialize(new { args = what.Args(), expect = what.Expect }, JsonSerializerOptions.Web);
                     var at = now();
                     row = new CommandRow(0, o.Id, target, what.Name, what.About, keyed ? null : kept, keyed, control, CommandState.Waiting, null, at, at + (keyed ? SyncCommand.Now : what.Life ?? SyncCommand.Now), null, o.Device);
-                    if (keyed) live[o.Id] = kept;
+                    alive = keyed && live.TryAdd(o.Id, kept);
                     asking[o.Id] = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     if (!store.AddCommand(row, uploads.Select(u => new CommandFile(u.Id, o.Id, Path.GetFileName(u.Path), u.Path, u.Size, u.Sha256)))) return new(Show(store.Command(o.Id)));
                     (taken, added) = (true, true);
@@ -318,7 +318,7 @@ namespace SkreetOs
             finally
             {
                 if (!taken) Files.Return(uploads);
-                if (!added && store.Command(o.Id) == null) live.TryRemove(o.Id, out _);
+                if (alive && !added) live.TryRemove(o.Id, out _);
             }
         }
 

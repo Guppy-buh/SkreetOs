@@ -313,18 +313,25 @@ const order = (button, target, command, args, more, from) => attempt(button, { t
 
 const sent = (from, args, more) => ({ from, text: args.text ?? args.prompt, files: more?.files || [], form: from === 'new' && drafts.new ? { ...drafts.new } : null });
 // A message whose answers were lost turns out to be there: it leaves its box, unless you changed it meanwhile.
-function gotThrough(id) {
-  const u = unsure[id];
+// One that wasn't done stays in its box, or can be sent again from its card when the box has something else now.
+function gotThrough(c) {
+  const id = c.id, u = unsure[id];
   if (!u) return;
   delete unsure[id];
   written[id] = u;
+  const same = (u.from === 'new' ? drafts.new?.prompt.trim() : drafts[u.from]?.trim() || '') === u.text.trim();
+  if (!isTaken(c)) {
+    if (u.files.length) uploadAgain((attached[u.from] || []).filter(f => u.files.includes(f.id)));
+    if (same && c.state !== 'Unknown') hide(id);
+    toast(commandState(c, nameOf(c.owner), computer(c.owner)?.online, time(c.expiresUtc)), true);
+    return;
+  }
   forgetFiles(u.from, (attached[u.from] || []).filter(f => u.files.includes(f.id)));
+  if (!same) { toast('Your first message did get through. What you wrote since is still here.'); return; }
   if (u.from === 'new') {
-    if (drafts.new?.prompt.trim() !== u.text.trim()) return;
     delete drafts.new;
     if (view.name === 'new') location.hash = 'tasks';
   } else {
-    if (drafts[u.from]?.trim() !== u.text) return;
     delete drafts[u.from];
     if (view.draft === u.from) { box.value = ''; grow(); }
   }
@@ -390,8 +397,19 @@ const copiedChatCard = c => h('a.card', { href: '#pchat/' + c.uid },
   h('div.meta', null, h('span.dot.' + (c.tone || 'Idle'), null, c.state), c.taskKey && h('span.mono', null, c.taskKey), h('span.end', null, c.tool)),
   h('h2', null, c.name), c.title && c.title !== c.name && h('p', null, c.title), c.activity ? h('p.meta', null, c.activity) : !c.tone && h('p.meta', null, 'Used ', agoText(c.lastActiveUtc)), askedLine(c.uid));
 
+// Answers that are on their way or were given, by request: a live update draws its buttons again, and only the first tap counts.
+const answers = {};   // true while it's being sent, then its command's id
+const answered = id => answers[id] === true || state.commands.some(c => c.id === answers[id] && isTaken(c));
+
 function copiedApproval(p) {
-  const left = h('span.end.countdown'), answer = choice => b => order(b, p.owner, 'approval.answer', { approval: p.id, choice });
+  const left = h('span.end.countdown'), once = b => { b.disabled = answered(p.id); return b; };
+  const answer = choice => async b => {
+    if (answered(p.id)) return;
+    answers[p.id] = true;
+    const c = await order(b, p.owner, 'approval.answer', { approval: p.id, choice });
+    if (c) answers[p.id] = c.id; else delete answers[p.id];
+    redraw();
+  };
   left.dataset.until = p.expiresUtc;
   return h('div.card' + (p.risk === 'High' ? '.high' : ''), null,
     h('div.meta', null, h('span.dot.NeedsYou', null, p.agent + ' asks'), left),
@@ -399,9 +417,9 @@ function copiedApproval(p) {
     p.risk !== 'Low' && h('p' + (p.risk === 'High' ? '.critical' : '.p-high'), null, (p.risk === 'High' ? 'High risk' : 'Check') + (p.riskReason ? ': ' + p.riskReason : '')),
     p.detail && h('pre.wrap', null, p.detail), p.folder && h('p.meta.mono', null, p.folder),
     !usable(p.owner) ? h('p.note', null, `Answer it on ${nameOf(p.owner)}. ${controlProblem(computer(p.owner), nameOf(p.owner))}`) : h('div.row', null,
-      p.risk === 'High' ? confirmButton('allow ' + p.id, '', 'Allow once', 'Tap again to allow', answer('allow')) : button('.main', 'Allow once', answer('allow')),
-      button('', 'Deny', answer('deny')),
-      p.canStop && button('.bad', 'Deny and stop', answer('stop'))));
+      once(p.risk === 'High' ? confirmButton('allow ' + p.id, '', 'Allow once', 'Tap again to allow', answer('allow')) : button('.main', 'Allow once', answer('allow'))),
+      once(button('', 'Deny', answer('deny'))),
+      p.canStop && once(button('.bad', 'Deny and stop', answer('stop')))));
 }
 
 // A computer's orchestrator chat.
@@ -686,11 +704,12 @@ const views = {
           : await order(send, there.uid, 'task.create', { project: d.project, prompt: d.prompt, title: agent ? '' : d.title, priority: agent ? '' : d.priority, provider: d.provider, launch, worktree: d.worktree },
               { files: ids, ...ids.length && { draft: d.draft } }, 'new'); }
         finally { sending.delete('new'); }
-        if (!r) return;   // everything stays to try again
+        const again = () => { if (view.name === 'new' && !send.isConnected) draw(); };   // drawn meanwhile, with its button off
+        if (!r) { again(); return; }   // everything stays to try again
         forgetFiles('new', sent);
         for (const f of [...attached.new]) removeFile('new', f);   // added while it was being sent
         delete drafts.new;
-        if (view.key !== here) return;
+        if (view.key !== here) { again(); return; }
         filter = 'Open';
         started = r.agentId;
         location.hash = r.agentId ? 'agent/' + r.agentId : agent ? 'agents' : 'tasks';
@@ -930,7 +949,8 @@ function connect(all) {
     if (!Object.hasOwn(state, part)) return;   // a ping
     state[part] = JSON.parse(data);
     if (part === 'commands') {
-      hubOrders.seen(state.commands.map(c => c.id)).forEach(gotThrough);
+      const found = hubOrders.seen(state.commands.map(c => c.id));
+      state.commands.filter(c => found.includes(c.id)).forEach(gotThrough);
       for (const c of state.commands) if (!isOpen(c) && !isBad(c)) delete written[c.id];   // done or cancelled: no need to keep its text
     }
     if (/needs|approvals|commands/i.test(part)) badge();

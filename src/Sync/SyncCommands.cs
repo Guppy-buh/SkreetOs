@@ -176,12 +176,13 @@ namespace SkreetOs
                 if (c.End != null) return c.End;
                 if (c.Started) return CommandEnd.Refused("This was started already.");
                 CommandEnd Not(string why) => new(c.What.Name == "chat.send" ? CommandState.NotSent : CommandState.Expired, why);
-                c.Handed &= !closing && Ticks() < c.Until;   // it won't get to the chat after all, so its files go
+                bool handed = c.Handed;
+                c.Handed = false;   // unless it starts, it won't get to the chat after all, so its files go. Also when the database is busy
                 if (closing) return Not("SkreetOs is closing there.");
                 if (Ticks() >= c.Until) return Not("Its time ran out before it could start there.");
                 var no = store.Db.InTransaction(() => c.Control != control() ? Not("Control from the phone was turned off there before this could start.")
                     : store.StartCommand(c.Id) ? null : new CommandEnd(CommandState.Unknown, "This was started before, and it isn't known how that ended."));
-                if (no == null) c.Started = true; else c.Handed = false;
+                if (no == null) (c.Started, c.Handed) = (true, handed);
                 return no;
             }
         }

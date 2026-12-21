@@ -7,7 +7,7 @@ you can edit SkreetOs there too.
 It targets SteamOS 3 (x86_64, KDE Plasma desktop), and other 64-bit distributions should work the same way.
 
 > **Its checks pass on the Steam Machine** (2026-12-21), as both `skreetos-personal` and `skreetos-work`, with no group skipped.
-> That covers everything up to sync step 2, and nothing newer.
+> That covers everything up to sync step 3, and nothing newer.
 > Run `bash run-linux.sh --test` after setup: it checks the parts that only exist on Linux.
 
 ## What works, and what doesn't

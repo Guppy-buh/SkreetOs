@@ -755,7 +755,7 @@ P1 and the W tests run again at every later step. Pair the Work PC only after P1
 Windows and in the Linux checks.
 
 The Linux checks for steps 1 and 2 passed on the Steam Machine on 2026-12-21, as both hub users and with no group skipped. The checks by
-hand in [12.5](#125-on-the-real-machines) are separate, and code from step 3 on needs its own run there.
+hand in [12.5](#125-on-the-real-machines) are separate, and each later step needs its own run there.
 
 Where this document left something open, or step 2 does less than it says:
 
@@ -782,7 +782,8 @@ A paired PC keeps a read-only copy of its records on its hub, and the hub passes
 | `Store.Numbers.cs` | Task numbers in blocks |
 
 The database is at version 7. `tests/SyncOwnerTests.cs`, `SyncReplicaTests.cs` and `SyncRecordsTests.cs` cover P1, S2, R1 to R5, R7, R8,
-R11, W3 and the `replica.db` part of P8, on Windows and in the Linux checks. **Nothing of step 3 has run on real Linux yet.**
+R11, W3 and the `replica.db` part of P8, on Windows and in the Linux checks. The Linux checks passed on the
+Steam Machine on 2026-12-21.
 
 **What is copied:** the fields in the table of [4.1](#41-stored-records), and nothing else. Text goes through the filter for keys
 ([4.5](#45-secrets-inside-text)) on the PC, before it's sent. Chat messages, files, diffs, sign-ins and settings stay where they are.

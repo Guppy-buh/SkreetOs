@@ -896,6 +896,10 @@ namespace SkreetOs
                 finally { restoringPanes = false; }
             }
             else AddPane();
+            if (App.Snapshot) return;
+            SkreetStore.Try(s => s.CloseChatsExcept(panes.Select(p => p.ChatUid)));
+            if (SkreetStore.Shared?.HeldBack is string why)
+                Dispatcher.BeginInvoke(new Action(() => AddAlert(null, "error", why, who: "History database")), DispatcherPriority.Background);   // once the window is up
         }
 
         internal string RestartBlocker => eccBusy || automationCancellation != null || panes.Any(p => p.Busy)
@@ -919,6 +923,7 @@ namespace SkreetOs
             viewedDirty = false;
             App.Config.Panes = panes.Select(p => p.GetState()).ToList();
             try { App.Config.Save(); } catch { }
+            foreach (var p in panes) p.SaveChat();
         }
 
         // quiet: opened by something other than you (a scheduled agent). It joins the pane list without switching page,
@@ -966,6 +971,7 @@ namespace SkreetOs
             VoiceReader.Stop(pane);
             ForgetPane(pane);   // while it's still in the list, so Single can move to its neighbour
             panes.Remove(pane);
+            pane.CloseChat();
             foreach (var a in alerts.Where(a => a.Pane == pane).ToList()) alerts.Remove(a);
             if (panes.Count == 0) AddPane(); // always keep one pane
             LayoutPanes();

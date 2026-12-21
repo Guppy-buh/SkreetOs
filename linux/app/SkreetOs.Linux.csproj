@@ -74,6 +74,8 @@
     <Compile Include="../../src/StatusTone.cs" LinkBase="Engine" />
     <Compile Include="../../src/Store.cs" LinkBase="Engine" />
     <Compile Include="../../src/Store.Attention.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Store.Chats.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Store.Sync.cs" LinkBase="Engine" />
     <Compile Include="../../src/Store.Tasks.cs" LinkBase="Engine" />
     <Compile Include="../../src/TaskLaunchQueue.cs" LinkBase="Engine" />
     <Compile Include="../../src/TaskRules.cs" LinkBase="Engine" />

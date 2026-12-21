@@ -86,7 +86,7 @@ static class CatLive
 
     // SkreetOs's App, without its startup: that would reach for the SkreetOs you have open. Application's constructor
     // queues the startup, so everything it queued is taken back before anything can run.
-    static App MakeApp()
+    internal static App MakeApp()
     {
         var queued = new List<DispatcherOperation>();
         void Note(object sender, DispatcherHookEventArgs e) => queued.Add(e.Operation);
@@ -94,7 +94,7 @@ static class CatLive
         hooks.OperationPosted += Note;
         var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         hooks.OperationPosted -= Note;
-        if (queued.Count == 0 || !queued.All(o => o.Abort())) throw new InvalidOperationException("Cat, live: couldn't hold back SkreetOs's startup, so nothing was run");
+        if (queued.Count == 0 || !queued.All(o => o.Abort())) throw new InvalidOperationException("couldn't hold back SkreetOs's startup, so nothing was run");
         app.InitializeComponent();
         return app;
     }

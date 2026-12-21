@@ -51,6 +51,7 @@ namespace SkreetOs
         public string Effort { get; init; }
         public long? TaskId { get; init; }
         public long? RowId { get; init; }          // its row in the agents table
+        public string ChatUid { get; init; } = SkreetStore.NewUid();   // its chat's lasting id (Store.Chats.cs)
         public ChatSession Chat { get; }
 
         public bool Busy { get; private set; }
@@ -165,6 +166,7 @@ namespace SkreetOs
             });
             var run = tracker = new RunTracker();
             run.Move(RunState.Starting);
+            SaveChat();
             long? id = null;
             SkreetStore.Try(s => id = s.StartRun(Number, Tool, Chat.SessionId));
             // A follow-up puts the task back in progress (from QA or Backlog; closed tasks stay closed).
@@ -195,6 +197,7 @@ namespace SkreetOs
                 StatusPipe.Release(hookToken);   // also ends its permission requests
                 hookToken = null;
                 if (RowId is long row) SkreetStore.Try(s => s.UpdateAgent(row, Chat.SessionId));
+                SaveChat();
             }
         }
 
@@ -244,10 +247,21 @@ namespace SkreetOs
 
         void Note(string text) => Chat.Messages.Add(new ChatMessage { Role = "assistant", Speaker = "SkreetOs", Text = text, Ts = DateTime.UtcNow });
 
+        // A turn is starting or has just ended.
+        void SaveChat()
+        {
+            var row = new ChatRow(ChatUid, Tool)
+            {
+                Name = Name, Model = Model ?? Chat.Messages.LastOrDefault(m => !m.IsUser && !string.IsNullOrEmpty(m.Model))?.Model,
+                Title = ChatRow.TitleOf(Chat.Messages.FirstOrDefault(m => m.IsUser)?.Text), SessionId = Chat.SessionId, Folder = Folder, TaskId = TaskId, AgentId = RowId
+            };
+            SkreetStore.Try(s => s.SaveChat(row, used: true));
+        }
+
         // ---------------- across restarts ----------------
         public PaneState Save() => new()
         {
-            Tool = Tool, SessionId = Chat.SessionId, Folder = Folder, Permission = Permission, Model = Model, Effort = Effort, Name = Name, TaskId = TaskId, AgentId = RowId
+            Tool = Tool, SessionId = Chat.SessionId, ChatId = ChatUid, Folder = Folder, Permission = Permission, Model = Model, Effort = Effort, Name = Name, TaskId = TaskId, AgentId = RowId
         };
 
         // Shows the chat so far, from the CLI's own history. Reading it can take a while, so not on the main loop.

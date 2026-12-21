@@ -63,6 +63,8 @@ try
     if (OperatingSystem.IsWindows()) Skip("Hook copy: file modes and links"); else { Hooks(); Group("Hook copy"); }
     Database();
     Group("Database");
+    SyncStoreTests.Run(temp);
+    Group("Sync store");
     Loop();
     Group("Main loop");
     await Copies();
@@ -481,6 +483,8 @@ async Task Web()
         App.Config = AppConfig.Load();
         var again = await loop.Do(() => new WebHost(services));
         Check(await loop.Do(() => again.Agents.Count > 0 && again.Agents.All(a => a.Name == host.Agents[0].Name && a.Chat.SessionId != null)), "Agents come back after a restart");
+        Check(await loop.Do(() => again.Agents.Select(a => a.ChatUid).SequenceEqual(host.Agents.Select(a => a.ChatUid)) && again.Agents.Select(a => a.ChatUid).Distinct().Count() == again.Agents.Count),
+              "Each with the chat id it had");
 
         // Add project: a new folder that an agent can start in, also when folders can't be typed.
         App.Config.Tasks.ProjectsFolder = Folder("made");
@@ -510,6 +514,10 @@ async Task Web()
         var sentPath = turn.Prompt.Split('\n').Last(l => l.StartsWith("- "))[2..].Trim();
         Check(turn.Prompt.Contains("What is this?") && File.ReadAllBytes(sentPath).Length == 4 && turn.Dirs.Contains(Path.GetDirectoryName(sentPath)), "The new agent is given the photo: " + turn.Prompt);
         Check((await State()).GetProperty("agents").EnumerateArray().Any(a => a.GetProperty("id").GetString() == began.GetProperty("agentId").GetString()), "The answer names the agent");
+        // The id in the answer is gone after a restart; the chat's own id stays, and what syncs of it holds no path.
+        var chat = SkreetStore.Shared.Db.Query("SELECT c.*, a.chat_uid AS linked FROM chats c JOIN tasks t ON t.id = c.task_id JOIN agents a ON a.task_id = t.id WHERE t.title = 'Photo'").Single();
+        Check((string)chat["uid"] == await loop.Do(() => host.Agents[^1].ChatUid) && Equals(chat["linked"], chat["uid"]) && (string)chat["title"] == "What is this?", "New agent's chat has a lasting id: " + chat["title"]);
+        Check((string)SkreetStore.Shared.Db.Scalar("SELECT prompt FROM tasks WHERE title = 'Photo'") == "What is this?", "The task's record doesn't name the photo's file");
         turn.End.SetResult(0);
         await Until(() => loop.Do(() => host.Agents.All(a => !a.Busy)).Result, "the photo's agent to finish");
 

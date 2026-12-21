@@ -33,6 +33,7 @@ namespace SkreetOs
             ReleaseHook();   // the previous turn's hooks and approval cards (ChatPane.Approvals.cs)
             var run = tracker = new RunTracker();
             run.Move(RunState.Starting);
+            SaveChat(used: true);
             long? id = null;
             SkreetStore.Try(s => id = s.StartRun(Number, chat.Tool, chat.SessionId));
             // A follow-up to a task's agent puts the task back in progress (from QA or Backlog; closed tasks stay closed).
@@ -73,6 +74,7 @@ namespace SkreetOs
             run.Finish(exitCode, stoppedByUser);
             if (run == tracker) { ReleaseHook(); hookToken = null; }
             UpdateTaskAgent(sessionId: Chat.SessionId);
+            SaveChat(used: true);
         }
 
         async void RequestStatusPhrase(string prompt, RunTracker run, long? id)

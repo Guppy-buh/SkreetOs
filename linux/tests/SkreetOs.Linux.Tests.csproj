@@ -17,6 +17,7 @@
     <ProjectReference Include="../app/SkreetOs.Linux.csproj" />
     <!-- The same Personal/Work checks as on Windows, with Linux's folders. -->
     <Compile Include="../../tests/ProfileTests.cs" Link="ProfileTests.cs" />
+    <Compile Include="../../tests/SyncStoreTests.cs" Link="SyncStoreTests.cs" />
     <!-- The real hook, copied beside the tests so they can run it. -->
     <ProjectReference Include="../hook/SkreetOs.Hook.Linux.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>

@@ -134,9 +134,9 @@ static class CatLive
         var tabs = Named<TabControl>("Tabs");
         var root = Named<Grid>("PageRoot");
         var b = cat.Brain;
-        // The profile is always on show (Profiles.cs): the bottom bar's badge and the window's title.
+        // The sidebar badge and window title identify the profile.
         var badge = Named<Border>("ProfileBadge");
-        Check(Named<TextBlock>("ProfileBadgeText").Text == "Personal" && badge.IsVisible && badge.ActualWidth > 20 && w.Title == "SkreetOs Personal",
+        Check(Named<TextBlock>("ProfileBadgeText").Text == "Personal" && Named<Border>("SideBar").IsAncestorOf(badge) && badge.IsVisible && badge.ActualWidth > 20 && w.Title == "SkreetOs Personal",
               "the profile badge shows Personal, and the title names it");
         void Shoot(string name)
         {

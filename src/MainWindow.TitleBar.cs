@@ -36,7 +36,7 @@ namespace SkreetOs
             SourceInitialized += (_, _) => FitMaximized();
         }
 
-        // The profile in the window's title, the title bar and the badge in the bottom bar. Work has its own colour.
+        // The profile in the window's title, the title bar and the badge in the right sidebar. Work has its own colour.
         void ShowProfile()
         {
             var name = Profiles.Name(Profiles.Current);

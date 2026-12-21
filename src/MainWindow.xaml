@@ -137,6 +137,10 @@
         <DockPanel Width="208" HorizontalAlignment="Left">
             <StackPanel DockPanel.Dock="Bottom" Margin="8,0,8,10">
                 <Border Height="1" Background="{StaticResource Line}" Margin="8,0,8,8"/>
+                <!-- Which profile this is, on every page (Profiles.cs; filled in by ShowProfile, MainWindow.TitleBar.cs). -->
+                <Border x:Name="ProfileBadge" CornerRadius="6" Padding="8,1" Margin="12,0,0,6" HorizontalAlignment="Left">
+                    <TextBlock x:Name="ProfileBadgeText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </Border>
                 <Button Style="{StaticResource NavItem}" Click="NavPalette_Click" ToolTip="Search everything (Ctrl+K)">
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Right" Text="Ctrl+K" FontSize="11" Foreground="{StaticResource Faint}" VerticalAlignment="Center"/>
@@ -145,45 +149,47 @@
                     </DockPanel>
                 </Button>
             </StackPanel>
-            <StackPanel Margin="8,14,8,0">
-                <TextBlock Text="PAGES" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource Faint}" Margin="12,0,0,8"/>
-                <Button Style="{StaticResource NavItem}" CommandParameter="ChatTab" Click="NavChat_Click">
-                    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE8BD;"/><TextBlock Text="Chat"/></StackPanel>
-                </Button>
-                <Button Style="{StaticResource NavItem}" CommandParameter="TasksTab" Click="NavTasks_Click">
-                    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE9D5;"/><TextBlock Text="Tasks"/></StackPanel>
-                </Button>
-                <Button Style="{StaticResource NavItem}" CommandParameter="OrchestratorTab" Click="NavOrchestrator_Click">
-                    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE99A;"/><TextBlock Text="Orchestrator"/></StackPanel>
-                </Button>
-                <Button Style="{StaticResource NavItem}" CommandParameter="ReviewTab" Click="NavReview_Click">
-                    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE943;"/><TextBlock Text="Review"/></StackPanel>
-                </Button>
-                <Button Style="{StaticResource NavItem}" CommandParameter="OverviewTab" Click="NavOverview_Click">
-                    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE80F;"/><TextBlock Text="Overview"/></StackPanel>
-                </Button>
-                <Button Style="{StaticResource NavItem}" CommandParameter="AgentsTab" Click="AgentsSettings_Click">
-                    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE716;"/><TextBlock Text="Agents &amp; subagents"/></StackPanel>
-                </Button>
-                <Button Style="{StaticResource NavItem}" CommandParameter="PluginsTab" Click="Plugins_Click">
-                    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE74C;"/><TextBlock Text="Plugins"/></StackPanel>
-                </Button>
-                <Button Style="{StaticResource NavItem}" CommandParameter="EccTab" Click="EccSettings_Click">
-                    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE90F;"/><TextBlock Text="ECC"/></StackPanel>
-                </Button>
-                <Button Style="{StaticResource NavItem}" CommandParameter="ConnectionsTab" Click="GoConnections_Click">
-                    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE71B;"/><TextBlock Text="Connections"/></StackPanel>
-                </Button>
-                <Button Style="{StaticResource NavItem}" CommandParameter="UsageTab" Click="UsageSettings_Click">
-                    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE9D2;"/><TextBlock Text="Usage"/></StackPanel>
-                </Button>
-                <Button Style="{StaticResource NavItem}" CommandParameter="ContextTab" Click="ContextSettings_Click">
-                    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE8F1;"/><TextBlock Text="Context"/></StackPanel>
-                </Button>
-                <Button Style="{StaticResource NavItem}" CommandParameter="AppearanceTab" Click="AppearanceSettings_Click">
-                    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE790;"/><TextBlock Text="Appearance"/></StackPanel>
-                </Button>
-            </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                <StackPanel Margin="8,14,8,0">
+                    <TextBlock Text="PAGES" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource Faint}" Margin="12,0,0,8"/>
+                    <Button Style="{StaticResource NavItem}" CommandParameter="ChatTab" Click="NavChat_Click">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE8BD;"/><TextBlock Text="Chat"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" CommandParameter="TasksTab" Click="NavTasks_Click">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE9D5;"/><TextBlock Text="Tasks"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" CommandParameter="OrchestratorTab" Click="NavOrchestrator_Click">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE99A;"/><TextBlock Text="Orchestrator"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" CommandParameter="ReviewTab" Click="NavReview_Click">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE943;"/><TextBlock Text="Review"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" CommandParameter="OverviewTab" Click="NavOverview_Click">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE80F;"/><TextBlock Text="Overview"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" CommandParameter="AgentsTab" Click="AgentsSettings_Click">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE716;"/><TextBlock Text="Agents &amp; subagents"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" CommandParameter="PluginsTab" Click="Plugins_Click">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE74C;"/><TextBlock Text="Plugins"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" CommandParameter="EccTab" Click="EccSettings_Click">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE90F;"/><TextBlock Text="ECC"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" CommandParameter="ConnectionsTab" Click="GoConnections_Click">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE71B;"/><TextBlock Text="Connections"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" CommandParameter="UsageTab" Click="UsageSettings_Click">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE9D2;"/><TextBlock Text="Usage"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" CommandParameter="ContextTab" Click="ContextSettings_Click">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE8F1;"/><TextBlock Text="Context"/></StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" CommandParameter="AppearanceTab" Click="AppearanceSettings_Click">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE790;"/><TextBlock Text="Appearance"/></StackPanel>
+                    </Button>
+                </StackPanel>
+            </ScrollViewer>
         </DockPanel>
     </Border>
     <!-- Task queue (after Kairos IDE), the left-hand twin of the page sidebar: hidden until the mouse reaches the
@@ -234,10 +240,6 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal">
-                <!-- Which profile this is, on every page (Profiles.cs; filled in by ShowProfile, MainWindow.TitleBar.cs). -->
-                <Border x:Name="ProfileBadge" CornerRadius="6" Padding="8,1" Margin="2,2,6,2" VerticalAlignment="Center">
-                    <TextBlock x:Name="ProfileBadgeText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                </Border>
                 <!-- A newer build is waiting (App.UpdateAvailable, build.ps1). Only a click restarts; it never happens by itself. -->
                 <Border x:Name="RestartUpdate" Background="{StaticResource AccentSoft}" CornerRadius="6" Margin="0,2,6,2"
                         VerticalAlignment="Center" Visibility="Collapsed">

@@ -4,7 +4,7 @@ Every SkreetOs install is exactly one profile, **Personal** or **Work**, and the
 agents, chats, tasks, settings or history. One computer account holds one profile. The home PC is Personal, the work PC
 is Work, and the Steam Machine runs each profile under its own Linux user.
 
-The profile is shown on every page: a badge at the left of the bottom bar (Work in its warning colour), the window's
+The profile is shown on every page: a badge above Command palette in the right sidebar (Work in its warning colour), the window's
 title (**SkreetOs Personal** / **SkreetOs Work**), the tray icon's tooltip, notifications, and beside the title in the phone
 web app.
 

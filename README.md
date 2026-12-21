@@ -169,7 +169,7 @@ SkreetOs also runs on Linux, in your browser instead of a window of its own: tas
 
 ### Personal and Work
 
-Each install is either **Personal** or **Work**, chosen on its first start and shown in the bottom bar, the title and the phone app. The two never share accounts, agents, chats, tasks, settings or history, and anything that isn't clearly one or the other is refused. Data from before profiles becomes Personal after a checked backup. See [docs/PROFILES.md](docs/PROFILES.md).
+Each install is either **Personal** or **Work**, chosen on its first start and shown in the right sidebar, the title and the phone app. The two never share accounts, agents, chats, tasks, settings or history, and anything that isn't clearly one or the other is refused. Data from before profiles becomes Personal after a checked backup. See [docs/PROFILES.md](docs/PROFILES.md).
 
 ## Building
 

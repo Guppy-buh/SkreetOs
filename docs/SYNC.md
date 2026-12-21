@@ -919,7 +919,8 @@ became of it.
 | `src/Web/commands.js` | The page's side: ids, sending again after a lost answer, and the wording |
 
 `tests/SyncCommandsTests.cs` covers C1 to C7, C9, C10 and S7, and P1, S2, S3 and W4 again with commands, on Windows and in the Linux checks.
-`linux/tests` also runs the hub's real agents behind a pretend CLI, and `tests/web` the page's side.
+`linux/tests` also runs the hub's real agents behind a pretend CLI, and `tests/web` the page's side. The Linux checks passed on the Steam
+Machine on 2026-12-21. Checks 4, 5, 6 and 9 by hand ([12.5](#125-on-the-real-machines)) are still to do.
 
 ### Control is allowed on the PC, once
 

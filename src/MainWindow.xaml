@@ -1678,7 +1678,7 @@
                                     <TextBlock Text="SkreetOs hub" FontSize="14" FontWeight="SemiBold"/>
                                 </DockPanel>
                                 <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,10"
-                                           Text="Pair this PC with the always-on SkreetOs of the same profile. The hub gets a read-only copy of your projects, tasks and chat titles, but no chat messages. A Personal PC only pairs with a Personal hub, and a Work PC with a Work hub."/>
+                                           Text="Pair this PC with the always-on SkreetOs of the same profile. The hub gets a read-only copy of your projects, tasks and chat titles. Chat messages only go along if you say so here once you're paired. A Personal PC only pairs with a Personal hub, and a Work PC with a Work hub."/>
                                 <TextBlock x:Name="SyncText" TextWrapping="Wrap" Margin="0,0,0,10" AutomationProperties.LiveSetting="Polite"/>
                                 <StackPanel x:Name="SyncLinkRow">
                                     <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,6"
@@ -1695,6 +1695,11 @@
                                         <Button Content="Pair this PC" Click="SyncConfirm_Click" Margin="0,0,8,0"/>
                                         <Button Content="Cancel" Click="SyncCancel_Click"/>
                                     </StackPanel>
+                                </StackPanel>
+                                <StackPanel x:Name="SyncChatRow" Visibility="Collapsed" Margin="0,0,0,12">
+                                    <TextBlock x:Name="SyncChatText" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
+                                    <Button x:Name="SyncChatOnBtn" Content="Also copy chat messages" Click="SyncChatOn_Click" HorizontalAlignment="Left"/>
+                                    <Button x:Name="SyncChatOffBtn" Content="Stop copying chat messages" Click="SyncChatOff_Click" HorizontalAlignment="Left" Visibility="Collapsed"/>
                                 </StackPanel>
                                 <StackPanel x:Name="SyncPairedRow" Orientation="Horizontal" Visibility="Collapsed">
                                     <Button x:Name="SyncRetryBtn" Content="Try again" Click="SyncRetry_Click" Margin="0,0,8,0"/>

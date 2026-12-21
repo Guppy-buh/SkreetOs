@@ -84,7 +84,7 @@ static class SyncCardLive
         Set("syncOffer", new SyncOffer(Profile.Personal, "100.64.0.10:8387", 3, 1204, 1));
         typeof(MainWindow).GetMethod("RenderSync", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(w, null);
         Shoot("question");
-        Check(Named<StackPanel>("SyncAsk").IsVisible && !Named<StackPanel>("SyncLinkRow").IsVisible && Named<TextBlock>("SyncAskText").Text is var ask && ask.Contains("1,204 tasks") && ask.Contains("titles of 1 chat ") && ask.Contains("Chat messages"), "says what is copied before it pairs");
+        Check(Named<StackPanel>("SyncAsk").IsVisible && !Named<StackPanel>("SyncLinkRow").IsVisible && Named<TextBlock>("SyncAskText").Text is var ask && ask.Contains("1,204 tasks") && ask.Contains("titles of 1 chat ") && ask.Contains("Chat messages aren't copied unless") && ask.Contains("permission requests"), "says what is copied before it pairs");
 
         // Paired, in every state a pairing can be in. The database is the made-up one; nothing connects.
         Set("syncOffer", null);
@@ -114,9 +114,29 @@ static class SyncCardLive
                 Check(badge.IsVisible && badge.Text.EndsWith(says) && text.Text.Contains(text2) && Named<Button>("SyncUnpairBtn").IsVisible, $"{name}: {badge.Text}: {text.Text}");
                 Check(Named<Button>("SyncRetryBtn").IsVisible == (status.State == SyncState.Stopped), "Try again only when it stopped");
             }
+            // Chat messages: asked once, and never copied before the yes.
+            void Render() => typeof(MainWindow).GetMethod("RenderSync", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(w, null);
+            var chatText = Named<TextBlock>("SyncChatText");
+            Button on = Named<Button>("SyncChatOnBtn"), off = Named<Button>("SyncChatOffBtn");
+            typeof(SyncPc).GetProperty("Status").SetValue(pc, new SyncStatus(SyncState.Connected, UpToDate: true, Synced: at));
+            Render();
+            Shoot("chat-messages-no");
+            Check(on.IsVisible && !off.IsVisible && chatText.Text.StartsWith("Chat messages aren't copied.") && chatText.Text.Contains("newest 500") && chatText.Text.Contains("30 days") && personal.ChatText() == ChatTextAnswer.No, "says what a yes would copy, and hasn't taken it for given");
+            on.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Shoot("chat-messages-yes");
+            Check(personal.ChatText() == ChatTextAnswer.Yes && !on.IsVisible && off.IsVisible && chatText.Text.StartsWith("Chat messages are copied too"), "one click is the yes, and there's a way back");
+            typeof(SyncPc).GetProperty("HubTakesChats").SetValue(pc, false);
+            Render();
+            Check(chatText.Text.Contains("as soon as the hub is updated"), "says when the hub is too old");
+            typeof(SyncPc).GetProperty("HubTakesChats").SetValue(pc, true);
+            pc.CopyChatText(false).GetAwaiter().GetResult();   // the button asks first, in a box a test can't answer
+            typeof(SyncPc).GetProperty("Status").SetValue(pc, new SyncStatus(SyncState.Offline, "The hub can't be reached right now.", Synced: at));
+            Render();
+            Shoot("chat-messages-deleting");
+            Check(on.IsVisible && !off.IsVisible && chatText.Text.Contains("as soon as this PC reaches it"), "says that the hub still has to delete them");
             Named<Button>("SyncReplaceBtn").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Shoot("replace");
-            Check(Named<StackPanel>("SyncLinkRow").IsVisible && (string)Named<Button>("SyncPairBtn").Content == "Replace hub" && !Named<StackPanel>("SyncPairedRow").IsVisible, "Replace hub asks for the new link");
+            Check(Named<StackPanel>("SyncLinkRow").IsVisible && (string)Named<Button>("SyncPairBtn").Content == "Replace hub" && !Named<StackPanel>("SyncPairedRow").IsVisible && !Named<StackPanel>("SyncChatRow").IsVisible, "Replace hub asks for the new link");
             Check(((SolidColorBrush)text.Foreground).Color == ((SolidColorBrush)w.FindResource("Muted")).Color, "that isn't an error, so it isn't red");
             Named<Button>("SyncKeepBtn").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Settle();

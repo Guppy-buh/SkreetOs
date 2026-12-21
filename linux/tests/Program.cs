@@ -471,7 +471,8 @@ async Task Web()
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{hub.Port}/api/session");
                 request.Headers.Host = name;
-                using var response = await http.SendAsync(request);
+                using var other = new HttpClient(new HttpClientHandler { UseCookies = false });   // a hub deletes the sign-in cookie of the page this test goes on with
+                using var response = await other.SendAsync(request);
                 Check(response.StatusCode == expected, $"Hub host {name}: expected {expected}, got {response.StatusCode}");
             }
             await CheckHost(personal, "100.64.0.1", HttpStatusCode.OK);

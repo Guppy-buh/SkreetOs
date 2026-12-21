@@ -123,16 +123,17 @@ namespace SkreetOs
         // doesn't show yet.
         sealed record Part(string Uid, Load Load, Guid Id, long First, bool Start, bool Whole, List<Raw> Messages, long Count, bool Working, DateTime Active, DateTime At);
 
-        // The same chat can be open in two panes. The hub gets one of them, and always the same one unless the other is working: they aren't
-        // the same list, so taking turns would send the whole chat again each time.
+        // The same chat can be open in two panes. The hub gets the one that's working, else the one with the newest message, and otherwise
+        // always the same one: they aren't the same list, so taking turns would send the whole chat again each time.
         IEnumerable<LocalChat> OnePane(LocalNow now) => now.Chats.Where(c => HasText(c.Chat)).GroupBy(c => c.Uid).Select(g => g
-            .OrderByDescending(c => c.Working).ThenByDescending(c => loads.TryGetValue(c.Uid, out var l) && ReferenceEquals(l.List, c.Chat.Messages)).ThenByDescending(c => c.Chat.Messages.Count).First());
+            .OrderByDescending(c => c.Working).ThenByDescending(c => c.Chat.Messages.Last(m => !m.IsNote).Ts?.ToUniversalTime() ?? DateTime.MinValue)
+            .ThenByDescending(c => loads.TryGetValue(c.Uid, out var l) && ReferenceEquals(l.List, c.Chat.Messages)).ThenByDescending(c => c.Chat.Messages.Count).First());
 
         // False: still being read, or its history is gone or can't be read, and all there is, is SkreetOs saying so. The hub keeps what it has.
         static bool HasText(ChatSession chat) => chat.Messages.Any(m => !m.IsNote);
 
         // send: false when the message wasn't sent, because the last argument said no when its turn came.
-        // settled: said again and again while the hub has all it should have.
+        // settled: said again and again while the hub has all it should have, and for each chat it got for the first time.
         public Session Begin(string profileId, Guid me, Func<object, SyncOrder, Func<bool>, Task<bool>> send, Action settled = null) => new(this, profileId, me, send, settled);
 
         internal sealed class Session(SyncChats all, string profileId, Guid me, Func<object, SyncOrder, Func<bool>, Task<bool>> send, Action settled)
@@ -304,6 +305,7 @@ namespace SkreetOs
                     p.Load.Complete = complete;
                 }
                 if (!p.Whole || !more) all.store.SentText(p.Uid, SyncId.ToDatabase(p.Id), next, complete ? p.At : null);
+                if (p.Whole && !more) settled?.Invoke();   // not for a last message that goes again after each reconnect: that's no progress
                 return more;
             }
 

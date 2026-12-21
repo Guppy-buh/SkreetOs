@@ -33,6 +33,7 @@ static class SyncChatsTests
         await TwoPanes();
         await UnreadableHistory();
         await TroubleWaitsLonger();
+        await ProgressIsNoTrouble();
         await ReplacedWhileAway();
         await NoWhileWaiting();
         TextInTheFile();
@@ -346,10 +347,11 @@ static class SyncChatsTests
         foreach (var t in new[] { "one", "two", "three" }) second.Messages.Add(Say(t, second.Messages.Count));
         w.Do(() => w.Open.Insert(0, new LocalChat(chat, second, "Idle", null, false, null, 0)));
         string Version() => hub.Sync.Copies.TextVersions(G(pc.Device))[G(chat)];
-        await Task.Delay(200);
+        await Until(() => On(hub, pc, chat).Length == 3, "the one with the newest message");
+        await Task.Delay(100);
         var before = Version();
         await Task.Delay(400);
-        Check(Version() == before && On(hub, pc, chat).Length == 2, "two panes don't take turns");
+        Check(Version() == before && On(hub, pc, chat).Length == 3, "two panes don't take turns");
         w.Do(() => { w.Open[0] = w.Open[0] with { Working = true }; second.Messages.Add(Say("four", 3)); });
         await Until(() => On(hub, pc, chat)[^1] == "four", "the one that's working");
         w.Do(() => w.Open[0] = w.Open[0] with { Working = false });
@@ -357,6 +359,11 @@ static class SyncChatsTests
         before = Version();
         await Task.Delay(300);
         Check(Version() == before && On(hub, pc, chat).Length == 4, "and it stays that one");
+        // The other one worked while the hub was away, and is done when it's back.
+        await pc.Sync.Stop();
+        w.Do(() => w.Open[1].Chat.Messages.Add(Say("five", 4)));
+        pc.Sync.Start();
+        await Until(() => On(hub, pc, chat)[^1] == "five", "also when nobody saw it work");
     }
 
     // A pane that can't read its chat says so in the chat. That doesn't replace what the hub has.
@@ -398,6 +405,29 @@ static class SyncChatsTests
         lock (pc.Waits) Check(pc.Waits[0] == 1, "starts from one second again: " + pc.Waits[0]);
     }
 
+    // A first copy over a line that keeps breaking: each chat that arrived counts as going well.
+    static async Task ProgressIsNoTrouble()
+    {
+        var w = new Window();
+        await using var hub = await Hub.Start(Profile.Personal);
+        using var pc = NewPc(Profile.Personal, w);
+        for (int i = 0; i < 25; i++) w.Add(pc.Store, "Chat " + i, Enumerable.Range(0, 300).Select(n => n + new string('z', 1500)).ToArray());
+        await pc.Join(hub);
+        await Until(() => pc.Sync.Status.UpToDate, "up to date");
+        lock (pc.Waits) pc.Waits.Clear();
+        await pc.Sync.CopyChatText(true);
+        int There() => hub.Sync.Copies.Texts(G(pc.Device)).Count;
+        for (int i = 0; i < 4; i++)
+        {
+            int had = There();
+            await Until(() => There() >= had + 2, "some more");
+            Check(There() < 25, "still copying");
+            await hub.Restart(hub.Sync.Port);
+        }
+        await Until(() => There() == 25, "all of them");
+        lock (pc.Waits) Check(pc.Waits.Count(s => s == 1) >= 3, "each break after progress starts from one second: " + string.Join(' ', pc.Waits));
+    }
+
     static async Task ReplacedWhileAway()
     {
         var w = new Window();
@@ -407,6 +437,11 @@ static class SyncChatsTests
         await pc.Join(old);
         await old.DisposeAsync();
         Check(!(await pc.Sync.Pair(next.Link(), replace: true)).OldHubTold, "Replace hub says that the old one couldn't be told");
+        await pc.Sync.Confirm();
+        await Until(() => pc.Sync.Status.UpToDate, "with the new one");
+        await using var third = await Hub.Start(Profile.Personal);
+        next.Sync.Remove(pc.Device);
+        Check((await pc.Sync.Pair(third.Link(), replace: true)).OldHubTold, "nothing is left to say when it was removed there first");
     }
 
     // A no while a message waits for its turn: it doesn't go out any more.

@@ -840,7 +840,8 @@ Other computers' items are read-only.
 | `linux/skreetos-phone@*.socket` | The phone's ports, opened by systemd |
 
 The database is at version 8. `tests/SyncChatsTests.cs` covers R6, R10 and C8, and P1, S2, S3, S6 and W1 to W4 again with chat messages.
-P9 and P11 are in `linux/tests`, and `tests/web` has the page's own checks.
+P9 is in `linux/tests`, and `tests/web` has the page's own checks. **P11 for the phone's ports still has to be done on the Steam Machine**: the tests
+only check how the hub reads what systemd hands it.
 
 ### Chat messages are copied only after a yes
 
@@ -874,6 +875,7 @@ The protocol is 1.2. A 1.1 PC or hub keeps syncing records with a 1.2 one.
 ### The phone's sign-in
 
 - A hub takes the token from the `Authorization` header only. It sets no cookie, accepts none, and deletes the ones older versions set.
+  That includes the plain `skreetos` cookie, so a browser that also uses an ordinary SkreetOs at the same host name is signed out there.
 - **Each phone has to pair once more with each hub**, because its old sign-in was a cookie.
 - The page keeps the token in the browser's storage for that address and asks the browser to keep it. iOS may still delete it when a page
   that isn't on the Home Screen goes unused for a week; the phone then pairs again. Adding the page to the Home Screen avoids that.
@@ -892,7 +894,7 @@ opens its port itself, as before, and says what's missing on the page and in `--
 - **The phone shows** each computer's open tasks and 30 newest closed ones, and up to 60 chats that are open or were used in the last 30 days.
 - **Approvals on a PC** show on the phone but can't be answered there. That's step 5.
 - **The switch between Personal and Work** ([5.1](#51-the-phone)) isn't built. Use a bookmark for each.
-- **Unpairing while the hub can't be reached** leaves its copies there, messages included, until you remove the PC on the hub or the
+- **Unpairing or *Replace hub* while the old hub can't be reached** (the card says so) leaves its copies there, messages included, until you remove the PC on the hub or the
   messages are 30 days old.
 - **A chat without messages** sends nothing, so the hub keeps what it has of that chat.
 - **An older SkreetOs that opens a newer `replica.db`** makes a new one, and the copies are fetched again.

@@ -327,6 +327,7 @@ namespace SkreetOs
             if (token == null) return false;
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try { await Post(b.Address, b.HubKey, "unpair", Claims(kind, id, b.ProfileId), token, kind, limit.Token); return true; }
+            catch (SyncRefusedException ex) when (ex.Code == SyncCode.Unpaired) { return true; }   // removed there already, with its copies
             catch (Exception ex) when (Network(ex) || ex is SyncRefusedException or OperationCanceledException or FormatException) { return false; }
         }
 

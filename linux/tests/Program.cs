@@ -66,6 +66,12 @@ try
     Group("Database");
     SyncStoreTests.Run(temp);
     Group("Sync store");
+    await SyncOwnerTests.Run(temp);
+    Group("Sync owner side");
+    await SyncReplicaTests.Run(temp);
+    Group("Sync copies");
+    await SyncRecordsTests.Run(temp);
+    Group("Sync records");
     await SyncPairingTests.Run(temp);
     Group("Sync pairing");
     HandedPort();

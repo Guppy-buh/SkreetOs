@@ -149,8 +149,21 @@ internal abstract record SyncData
     };
 }
 
-internal sealed record SyncRecord<T>(Guid Uid, Guid Owner, long Rev, Guid ChangeId, bool Deleted, T Data) where T : SyncData
+// Any record, whatever its type. SyncWire.cs reads and writes them.
+internal interface ISyncRecord
 {
+    string Type { get; }
+    Guid Uid { get; }
+    Guid Owner { get; }
+    long Rev { get; }
+    Guid ChangeId { get; }
+    bool Deleted { get; }
+    [JsonIgnore] SyncData Body { get; }   // its Data
+}
+
+internal sealed record SyncRecord<T>(Guid Uid, Guid Owner, long Rev, Guid ChangeId, bool Deleted, T Data) : ISyncRecord where T : SyncData
+{
+    SyncData ISyncRecord.Body => Data;
     static readonly string Name = SyncData.Types.TryGetValue(typeof(T), out var name) ? name : throw new NotSupportedException(typeof(T).Name + " isn't a record that syncs.");
 
     // Follows from the data. A record that arrives under another name is refused.

@@ -348,6 +348,24 @@ namespace SkreetOs
               confirmed INTEGER NOT NULL DEFAULT 0,
               paired_at TEXT NOT NULL,
               last_seen_at TEXT)
+            """,
+            // 7: records to the hub (docs/SYNC.md 7.3). projects.repo: host and path of its git remote. sync_binding: the hub this PC
+            // is bound to while another one is being tried (Replace hub), the end of the highest block of task numbers it ever
+            // had, the highest number it knew any other computer to have, and when it was last up to date. sync_self: the computer record as last sent. sync_keys: numbers the hub
+            // has seen in use, so a restored backup doesn't give them out again.
+            """
+            ALTER TABLE projects ADD COLUMN repo TEXT;
+            ALTER TABLE sync_binding ADD COLUMN bound_profile_id TEXT;
+            ALTER TABLE sync_binding ADD COLUMN used_to INTEGER;
+            ALTER TABLE sync_binding ADD COLUMN known_to INTEGER;
+            ALTER TABLE sync_binding ADD COLUMN synced_at TEXT;
+            UPDATE sync_binding SET bound_profile_id = profile_id, used_to = block_end WHERE bound = 1;
+            CREATE TABLE sync_self(
+              id INTEGER PRIMARY KEY CHECK(id = 1),
+              computer TEXT NOT NULL);
+            CREATE TABLE sync_keys(
+              prefix TEXT PRIMARY KEY,
+              highest INTEGER NOT NULL)
             """
         };
 
@@ -512,9 +530,8 @@ namespace SkreetOs
             return Db.InTransaction(() =>
             {
                 if (Db.Scalar("SELECT prefix FROM projects WHERE id=?", project) is not string prefix) throw new ArgumentException("No such project.");
-                var number = (long)Db.Scalar("SELECT MAX(next_number) FROM projects WHERE prefix=?", prefix);
-                string key;
-                while (Db.Scalar("SELECT 1 FROM tasks WHERE key=?", key = $"{prefix}-{number:000}") != null) number++;
+                var number = NextNumber(prefix);   // Store.Numbers.cs
+                var key = KeyOf(prefix, number);
                 var last = Db.Scalar("SELECT MAX(order_key) FROM tasks WHERE project_id=?", project) as string;
                 var now = DateTime.UtcNow;
                 var id = Db.Insert("INSERT INTO tasks(project_id, key, title, summary, status, priority, order_key, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",

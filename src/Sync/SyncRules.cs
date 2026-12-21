@@ -35,7 +35,7 @@ namespace SkreetOs
 
     internal static class SyncRules
     {
-        public const string Protocol = "1.0";
+        public const string Protocol = "1.1";   // 1.1: records
         public const int MaxMessage = 1024 * 1024;
         public const string RefusedHeader = "X-SkreetOs-Refused", OlderHeader = "X-SkreetOs-Older";
         public static readonly TimeSpan Ping = TimeSpan.FromSeconds(15), Silence = TimeSpan.FromSeconds(30);   // 45 seconds in all
@@ -51,6 +51,9 @@ namespace SkreetOs
             int h = Major(hub), p = Major(pc);
             return p > 0 && (p == h || p == h - 1) ? null : h > p ? "pc" : "hub";
         }
+
+        // Whether that side takes and sends records. 1.0 only knew pairing.
+        public static bool HasRecords(string protocol) => Major(protocol) > 1 || Major(protocol) == 1 && protocol != "1.0";
 
         // Checks 4 to 7 of section 9, in that order. Null when all are fine.
         public static string Check(SyncClaims pc, string protocol, Profile hub, string profileId)

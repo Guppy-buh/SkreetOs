@@ -6,7 +6,8 @@ you can edit SkreetOs there too.
 
 It targets SteamOS 3 (x86_64, KDE Plasma desktop), and other 64-bit distributions should work the same way.
 
-> **Not tried on a real Linux computer yet.** It was written and tested on Windows, and the Linux build was made there.
+> **Its checks pass on the Steam Machine** (2026-12-21), as both `skreetos-personal` and `skreetos-work`, with no group skipped.
+> That covers everything up to sync step 3, and nothing newer.
 > Run `bash run-linux.sh --test` after setup: it checks the parts that only exist on Linux.
 
 ## What works, and what doesn't
@@ -29,8 +30,8 @@ git worktree remove ~/.local/share/skreetos/worktrees/...     # git worktree lis
 ## Always-on Steam Machine hub (SKR-023)
 
 Use this **instead of steps 1–6** for a dual-profile hub. The desktop instructions below are for
-a single interactive user. These services don't sync with a PC or transfer accounts. Pairing a PC is a
-separate step ([below](#pair-a-pc)), and copies no tasks or chats yet.
+a single interactive user. These services never transfer accounts. Pairing a PC is a separate step
+([below](#pair-a-pc)); the hub then keeps a read-only copy of that PC's projects, tasks and chat titles, but no chat messages.
 Keep Home on Personal and the work PC on Work. Only pair the phone during this test.
 To redeploy an existing hub (Steam Deck, `~/Projects/SkreetOs`), follow
 [LINUX-DEPLOY-RUNBOOK.md](LINUX-DEPLOY-RUNBOOK.md) instead.
@@ -174,8 +175,8 @@ Use a fresh user-owned Git checkout on an executable home filesystem.
 
 ### Pair a PC
 
-> **Not tried on a real Linux computer yet.** It was tested on Windows only. Do this with no agents running: it restarts
-> both hubs.
+> The automatic checks for pairing pass on the Steam Machine (2026-12-21, both hub users). Do this with no agents running: it
+> restarts both hubs.
 
 A Personal PC pairs with the Personal hub, a Work PC with the Work hub, and nothing else. Until the socket units below are
 installed, the hubs open no port for PCs. The ports are 8387 (Personal) and 8388 (Work). Let your PCs reach them in the
@@ -207,10 +208,12 @@ sudo -u skreetos-personal env -i HOME=/home/skreetos-personal XDG_RUNTIME_DIR=/r
 ```
 
 4. On the PC, open **Settings → Connections → SkreetOs hub**, paste the link and click **Pair with hub**. Check the profile
-   and address it shows, then click **Pair this PC**. That ties the PC to this hub for good: it refuses every other one.
+   and address it shows, then click **Pair this PC**. That ties the PC to this hub, and starts copying: it refuses every other
+   one until you click **Replace hub** there.
 
-The same command with `--list-pcs` instead of `--pair-pc` shows the paired PCs and their ids, and `--remove-pc ID` cuts one
-off at once.
+The same command with `--list-pcs` instead of `--pair-pc` shows the paired PCs, their ids, when each last synced and how much of it
+is copied here. `--remove-pc ID` cuts one off at once and deletes its copies on the hub. The copies are in `sync/replica.db` in the
+hub's data folder.
 
 To undo the ports:
 
@@ -297,7 +300,7 @@ only the browser tab doesn't; start SkreetOs again to get the tab back.
 | `--check` | show the CLIs, Git and Node.js it finds |
 | `--listen tailscale` or `all` | let your phone connect: over Tailscale, or also your home network (remembered; `--listen local` undoes it) |
 | `--pair` | print an address and a code for the phone |
-| `--pair-pc`, `--list-pcs`, `--remove-pc ID` | pair a Windows PC with this SkreetOs, show the paired ones, cut one off |
+| `--pair-pc`, `--list-pcs`, `--remove-pc ID` | pair a Windows PC with this SkreetOs, show the paired ones with their last sync, cut one off and delete its copies |
 | `--sync-port N` | accept PCs on this port, from this computer only: for trying pairing out |
 | `--build`, `--no-build`, `--test` | build only · start the last good build · run the Linux checks |
 

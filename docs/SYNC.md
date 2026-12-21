@@ -1,8 +1,8 @@
 # SkreetOs sync: design
 
-**Status: steps 1 and 2 of [section 14](#14-order-of-work) are built: the groundwork, and pairing a PC with a hub while refusing the
-wrong profile. No tasks, chats or other records are copied yet.** [Section 15](#15-what-step-2-built) says where step 2 stops short
-of this design. It describes how a Windows PC, the always-on Linux hub (the Steam
+**Status: steps 1 to 3 of [section 14](#14-order-of-work) are built: the groundwork, pairing a PC with a hub while refusing the wrong
+profile, and read-only copies of projects, tasks and chat details. No chat messages are copied, and nothing can be done through the hub
+yet.** Sections [15](#15-what-step-2-built) and [16](#16-what-step-3-built) say where that stops short of this design. It describes how a Windows PC, the always-on Linux hub (the Steam
 Machine) and the phone share one profile's tasks and chats. A later wave implements it. Choices that belong to you are
 marked **D1** to **D10** and collected in [section 13](#13-decisions), which also records the ones you've settled.
 
@@ -300,9 +300,8 @@ A project without a `repo` stands alone.
     request, so it never sees the token or `hello`.
   - Saved as PKCS#12 and loaded again, the key gives the same fingerprint, so it survives a restart. On Windows a
     certificate made in code must go through PKCS#12 once before Kestrel can use its private key.
-  - **Not tried yet: the server side on Linux** (OpenSSL instead of Windows' TLS). That's where the hub runs, so
-    `linux/tests` has the same check now (`SyncPairingTests`), but it has only been run on Windows so far. Run it on the Steam
-    Machine before pairing a PC there.
+  - **The server side works on Linux too** (OpenSSL instead of Windows' TLS). That's where the hub runs, so `linux/tests` has the
+    same check (`SyncPairingTests`). It passed on the Steam Machine on 2026-12-21, as both `skreetos-personal` and `skreetos-work`.
 - The sync port uses the same guards as `RemoteServer`: tailnet addresses only, no Funnel, a known host name, size limits.
 - Messages are JSON, at most 1 MB each. Attachments use HTTPS requests on the same port.
 
@@ -343,15 +342,19 @@ in place. This one rule covers a first
 sync, a long absence, a pruned change list, and a `skreetos.db` restored from a backup. In the last case `rev` alone would
 look valid while the history behind it differs.
 
+Records go out as they are when they're read, so they can be newer than the position they're sent with. The sender therefore also says
+which change was its newest by then (`seen`), the receiver keeps that too, and going on needs both to be in the owner's list. Otherwise a
+backup from between the two would look like the same history, and the copy would keep what the owner no longer has.
+
 **Relaying.** The hub saves the change lines it receives next to the replica, and passes one PC's records to another by the
 same rule. After a snapshot from the owner, the old lines are gone, so the next PC gets a snapshot too.
 
-Change lines older than 30 days are pruned, except the one at each receiver's position.
+Change lines older than 30 days are pruned, except the newest one. A receiver that was away longer gets a snapshot.
 
 Implementation notes:
 
 - `Migrate()` splits scripts at every `;`, which breaks a trigger body. It needs another way to run those.
-- Triggers are created at pairing, not by the migration, so an unpaired app has none.
+- Triggers are created when a confirmed pairing first connects, not by the migration, so an unpaired app has none.
 - **The insert trigger gives a new row its `uid`** (`lower(hex(randomblob(16)))`) and logs it, so every line in
   `sync_changes` names a row, even when the row is deleted before it's sent. At pairing, existing rows get a `uid` first,
   and then the snapshot goes out. The triggers are in the database, so they also fire when a previous version writes.
@@ -725,8 +728,8 @@ All ten are settled, and the document above follows your answers.
 Two technical points were open:
 - **Keeping the phone's two tokens apart** is settled by design: no cookie on the hub, with a token per address
   ([5.1](#51-the-phone)). It doesn't depend on Tailscale.
-- **A pinned certificate with the app's small Kestrel setup** works on Windows ([7.1](#71-connection)). It still has to be
-  checked with the server on Linux.
+- **A pinned certificate with the app's small Kestrel setup** works on Windows and, with the server on Linux, on the
+  Steam Machine ([7.1](#71-connection)).
 
 ## 14. Order of work
 
@@ -749,7 +752,10 @@ P1 and the W tests run again at every later step. Pair the Work PC only after P1
 `src/Sync/` holds both sides (`SyncHub`, `SyncPc`), the shared rules and sentences (`SyncRules`) and the hub's key (`HubKey`).
 `src/Store.Pairing.cs` has the tables (database version 6), `src/MainWindow.Sync.cs` the card in Settings, and
 `linux/app/SystemdSocket.cs` takes the port from systemd. `tests/SyncPairingTests.cs` covers P2 to P8, P10, P12, P13 and W4, on
-Windows and in the Linux checks. For P8 only `skreetos.db` exists so far.
+Windows and in the Linux checks.
+
+The Linux checks for steps 1 and 2 passed on the Steam Machine on 2026-12-21, as both hub users and with no group skipped. The checks by
+hand in [12.5](#125-on-the-real-machines) are separate, and each later step needs its own run there.
 
 Where this document left something open, or step 2 does less than it says:
 
@@ -757,12 +763,61 @@ Where this document left something open, or step 2 does less than it says:
 - **No socket, no sync port.** A hub service never opens the port itself. Until its socket unit is installed, `--pair-pc` says so and
   no PC can connect. The *phone's* ports aren't opened by systemd yet, so P11 is still open for them; it's needed before step 4.
 - **`--sync-port N`** accepts PCs from the same computer only (127.0.0.1), for trying pairing out.
-- **Task number blocks** are handed out and saved at pairing, but new tasks don't use them yet. That comes with the records.
-- **Change tracking** (the triggers) isn't switched on at pairing. The first copy is a snapshot anyway, and until something is sent
-  the list of changes would only grow.
-- ***Replace hub*** isn't built. A PC that was confirmed once refuses every other hub, also after unpairing.
+- **Task number blocks, change tracking and *Replace hub*** came with step 3 ([section 16](#16-what-step-3-built)).
 - **Pausing a cloned PC** (8.3) isn't built. The newest connection replaces the older one.
 - **An unconfirmed pairing** ends on the hub after an hour.
 - **Refusals are logged** in each side's `events` table: time and code, and on the hub the PC's id, at most 60 an hour.
 - **A lost hub key**: the hub doesn't make a new one while it has paired PCs, because they would all refuse it.
-- **The PC accepts only the hub's own records** for now, because the hub doesn't list the profile's other computers yet.
+
+## 16. What step 3 built
+
+A paired PC keeps a read-only copy of its records on its hub, and the hub passes them on to the profile's other PCs.
+
+| File in `src/` | What it does |
+|---|---|
+| `Sync/SyncOwner.cs` | Reads this computer's own records: changes after a position, or a snapshot |
+| `Sync/SyncReplica.cs` | `sync/replica.db`: the copies, stamped with kind and profileId |
+| `Sync/SyncFlow.cs` | One session's records, the same code on both sides |
+| `Sync/SyncWire.cs` | The shapes and limits of the messages |
+| `Store.Numbers.cs` | Task numbers in blocks |
+
+The database is at version 7. `tests/SyncOwnerTests.cs`, `SyncReplicaTests.cs` and `SyncRecordsTests.cs` cover P1, S2, R1 to R5, R7, R8,
+R11, W3 and the `replica.db` part of P8, on Windows and in the Linux checks. The Linux checks passed on the
+Steam Machine on 2026-12-21.
+
+**What is copied:** the fields in the table of [4.1](#41-stored-records), and nothing else. Text goes through the filter for keys
+([4.5](#45-secrets-inside-text)) on the PC, before it's sent. Chat messages, files, diffs, sign-ins and settings stay where they are.
+
+**A PC that was paired with an earlier version starts copying by itself** once it and its hub both have this version. It isn't asked
+again. The card then shows *Syncing*.
+
+**On the wire.** The protocol is 1.1. A 1.0 hub or PC still connects, but no records go either way; the card says the hub needs an
+update. After `ready`:
+
+| Message | Meaning |
+|---|---|
+| `computers {owners[]}` | From the hub: whose records it passes on. The PC deletes copies of anyone else |
+| `have {owners[], keys}` | Where the sender's copies end. From the hub also the highest number it knows in this PC's block, for each prefix: from its copies and its own tasks |
+| `changes`, `snapshot.begin`, `snapshot.records`, `snapshot.end`, `ack` | As in [7.3](#73-records). `changes`, `snapshot.end` and `have` also carry `seen` |
+| `synced {owner}` | The sender's own records are all there. Sent after changes, and once a minute |
+| `block {start, end, low, blocks[]}` | From the PC: its block of task numbers, whether it's nearly used up, and every block it has numbers in. The hub answers with a block when the PC needs another |
+| `problem` | The hub couldn't save or read its copy, for example because its disk is full. The PC tries again later |
+
+Where this document left something open, or step 3 does less than it says:
+
+- **Pruning** keeps only the newest line older than 30 days, not one for each receiver.
+- **`repo`** is read from git in the background each time the PC connects, not when the remote changes.
+- **A project in a folder of the other profile** is sent without its folder and `repo`. Its name and prefix are this profile's own data and do go.
+- **A record over about 1 MB** isn't accepted, because it couldn't be passed on. This version never makes one that large.
+- **Long text** is cut to just under 20,000 characters, and short fields such as names to 1,000.
+- **A record type an older version doesn't know** is skipped, and isn't fetched again after that version is updated. A new type needs a
+  fresh snapshot.
+- **Task numbers after *Replace hub*.** The first PC tells the new hub the highest number it knows of any computer, from its copies. If a PC
+  turns out to have had a block that someone else was given since, the other one moves to a new block. Two PCs that never had each
+  other's copies can still repeat a key made before the second one came. Their uids differ, so nothing is overwritten.
+- **A hub restored from a backup** has forgotten blocks it gave out. Each PC keeps its own when it connects again, and whoever was
+  given the same one meanwhile moves to a new block.
+- **A restored backup**: the hub tells the PC the highest numbers it has seen. Tasks made before the PC reconnects can still repeat one.
+- **The status bar** doesn't show the hub's state; the card in Settings does.
+- **Pausing a cloned PC** (8.3) still isn't built.
+- **Other computers' records** are kept on each PC but shown nowhere yet. That's step 6.

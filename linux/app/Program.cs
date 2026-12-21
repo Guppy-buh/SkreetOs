@@ -23,8 +23,8 @@ namespace SkreetOs
                                     network. Remembered
               --pair                print an address and a code for another device (needs --listen tailscale or all)
               --pair-pc             print a link that pairs one Windows PC of the same profile (docs/LINUX.md)
-              --list-pcs            the PCs paired with this hub, with their ids
-              --remove-pc ID        cut a paired PC off
+              --list-pcs            the PCs paired with this hub: their ids, last sync and what's copied
+              --remove-pc ID        cut a paired PC off and delete its copies here
               --sync-port N         also accept PCs, from this computer only: for trying pairing out
               --no-browser          don't open a browser; the address and code are printed
               --data DIR            keep settings and data in DIR instead of ~/.config/skreetos and ~/.local/share/skreetos
@@ -379,10 +379,27 @@ namespace SkreetOs
             {
                 var all = SkreetStore.Shared.Computers();
                 return all.Count == 0 ? "No PCs are paired with this hub." : string.Join('\t', all.Select(c =>
-                    $"{c.DeviceId}  {c.Name}  {(!c.Confirmed ? "not confirmed" : sync?.IsConnected(c.DeviceId) == true ? "connected" : c.LastSeenUtc is DateTime seen ? $"last seen {seen:yyyy-MM-dd HH:mm} UTC" : "never connected")}"));
+                    $"{c.DeviceId}  {c.Name}  {(!c.Confirmed ? "not confirmed" : sync?.IsConnected(c.DeviceId) == true ? "connected" : c.LastSeenUtc is DateTime seen ? $"last seen {seen:yyyy-MM-dd HH:mm} UTC" : "never connected")}" +
+                    (c.Confirmed && sync != null ? "\t    " + Copied(c.DeviceId) : "")));
             }
 
-            string RemovePc(string id) => (sync?.Remove(id) ?? SkreetStore.Shared.RemoveComputer(id)) ? "Removed. That PC can't connect any more." : "No paired PC has that id.";
+            string Copied(string id)
+            {
+                try
+                {
+                    var (at, counts) = sync.Summary(id);
+                    if (at is not DateTime when) return "nothing copied yet";
+                    return $"last sync {when:yyyy-MM-dd HH:mm} UTC: " + string.Join(", ", new[] { ("project", "projects"), ("task", "tasks"), ("agent", "agents"), ("chat", "chats"), ("schedule", "schedules"),
+                        ("need", "needs"), ("orchestratorMessage", "orchestrator messages") }.Select(t => $"{counts.GetValueOrDefault(t.Item1)} {t.Item2}"));
+                }
+                catch (IOException ex) { return ex.Message; }
+            }
+
+            string RemovePc(string id)
+            {
+                try { return (sync?.Remove(id) ?? SyncHub.Remove(SkreetStore.Shared, id)) ? "Removed. That PC can't connect any more, and its copies here are deleted." : "No paired PC has that id."; }
+                catch (Exception ex) when (ex is IOException or SyncRefusedException or InvalidOperationException) { return "That PC can't connect any more, but its copies here couldn't be deleted yet. " + ex.Message + " Restart the hub to try again."; }
+            }
 
             async Task Listen()
             {

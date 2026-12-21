@@ -116,6 +116,13 @@ if (args.Contains("--sync-store"))
     return;
 }
 
+if (args.Contains("--sync-records"))
+{
+    using var scratch = new ScratchFolder();
+    await RecordChecks(scratch.Path, args.SkipWhile(a => a != "--sync-records").Skip(1).FirstOrDefault());
+    return;
+}
+
 if (args.Contains("--sync-pairing"))
 {
     using var scratch = new ScratchFolder();
@@ -397,6 +404,7 @@ ApprovalTests.Run(); Console.WriteLine("Approval checks passed.");
 OrchestratorTests.Run(temp.Path); Console.WriteLine("Orchestrator checks passed.");
 DbBackupTests.Run(temp.Path); Console.WriteLine("Database backup checks passed.");
 SyncStoreTests.Run(temp.Path); Console.WriteLine("Sync store checks passed.");
+await RecordChecks(temp.Path);
 await PairingChecks(temp.Path);
 SyncTests.Run();
 await ProfileTests.Run(temp.Path, () => new RemoteTests.FakeHost()); Console.WriteLine("Profile checks passed.");
@@ -695,6 +703,14 @@ if (args.Contains("--live-hooks"))
 if (args.Contains("--live-approvals")) await LiveApprovals.Run(temp.Path, args.Contains("--orchestrator-only"));
 
 ChatPaneIdTests.Run(temp.Path); Console.WriteLine("Chat pane id checks passed.");
+
+// part: owner, copies, records1 or records2, which don't depend on each other. Null: all of them.
+static async Task RecordChecks(string folder, string part = null)
+{
+    if (part is null or "owner") { await SyncOwnerTests.Run(folder); Console.WriteLine("Sync owner checks passed."); }
+    if (part is null or "copies") { await SyncReplicaTests.Run(folder); Console.WriteLine("Sync copy checks passed."); }
+    if (part is null or "records1" or "records2") { await SyncRecordsTests.Run(folder, part == null ? 0 : part[^1] - '0'); Console.WriteLine("Sync record checks passed."); }
+}
 
 static async Task PairingChecks(string folder)
 {

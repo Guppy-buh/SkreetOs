@@ -12,9 +12,9 @@ namespace SkreetOs
     // One line of sync_changes: which record changed, never what's in it.
     public sealed record SyncChange(long Rev, string ChangeId, string Type, string Uid, bool Deleted);
 
-    // The database side of sync (docs/SYNC.md 6 and 7; migration 5 in Store.cs). There is no network here, and nothing in the
-    // app turns tracking on yet, also not pairing (Store.Pairing.cs): sending records will. Until then there are no triggers and no
-    // change lines, so every write is as before.
+    // The database side of sync (docs/SYNC.md 6 and 7; migrations 5 and 7 in Store.cs). There is no network here. Tracking
+    // is turned on by the first sending of records (Sync/SyncOwner.cs), not by pairing. Until then there are no triggers and no change
+    // lines, so every write is as before.
     public sealed partial class SkreetStore
     {
         // The migration that sync needs. An older database gets a checked backup first, and stays as it is without one.
@@ -24,6 +24,11 @@ namespace SkreetOs
         public string HeldBack { get; private set; }
 
         public bool SyncReady => Version >= SyncSchema;
+
+        // The migration that sending records needs.
+        public const int RecordsSchema = 7;
+        public bool RecordsReady => Version >= RecordsSchema;
+        internal string FilePath => file;
 
         // The global id of a record: 32 lowercase hex digits, the same form the insert triggers make.
         public static string NewUid() => Guid.NewGuid().ToString("N");
@@ -66,7 +71,7 @@ namespace SkreetOs
         // of agents, CLI session ids, base commits, counters) is private: it isn't sent, so changing it isn't a change.
         internal static readonly (string Table, string Type, string[] Columns)[] Synced =
         {
-            ("projects", "project", new[] { "name", "prefix", "folder" }),
+            ("projects", "project", new[] { "name", "prefix", "folder", "repo" }),
             ("tasks", "task", new[] { "project_id", "key", "title", "summary", "prompt", "status", "priority", "pinned", "order_key", "branch", "base_branch", "worktree", "created_at", "updated_at", "closed_at" }),
             ("agents", "agent", new[] { "task_id", "chat_uid", "provider", "model", "effort", "permission", "title", "activity", "updated_at" }),
             ("schedules", "schedule", new[] { "task_id", "fire_at", "repeat", "provider", "enabled" }),
@@ -112,12 +117,16 @@ namespace SkreetOs
             }
         }
 
-        // For pairing: gives every existing row its uid, then logs each change. Rows keep the uid they have. Does nothing when it's
-        // already on. Otherwise older lines go, because changes made while it was off are missing from them: whoever had a
+        // For sending records: gives every existing row its uid, then logs each change. Rows keep the uid they have. Does nothing when
+        // it's already on. Otherwise older lines go, because changes made while it was off are missing from them: whoever had a
         // copy gets a new one. rev still never goes back (AUTOINCREMENT).
         public void StartTracking()
         {
-            if (!SyncReady) throw new InvalidOperationException("The database isn't ready for sync. " + HeldBack);
+            if (!RecordsReady) throw new InvalidOperationException("The database isn't ready for sync. " + HeldBack);
+            if (Tracking) return;
+            // Most ids a few at a time, so the window never waits for all of them. What is added meanwhile gets its id below.
+            foreach (var (table, _, _) in Synced)
+                while (Db.Exec($"UPDATE {table} SET uid = {RandomUid} WHERE id IN (SELECT id FROM {table} WHERE uid IS NULL LIMIT 500)") > 0) { }
             Db.InTransaction(() =>
             {
                 if (Tracking) return 0;
@@ -143,6 +152,43 @@ namespace SkreetOs
         // The newest change, or null when nothing has changed since tracking began.
         public SyncPosition Position() =>
             Db.Query("SELECT rev, change_id FROM sync_changes ORDER BY rev DESC LIMIT 1").Select(r => new SyncPosition((long)r["rev"], (string)r["change_id"])).FirstOrDefault();
+
+        // The type of a line that is only a place in the list, for a database where nothing has changed yet. It's never sent.
+        internal const string StartLine = "start";
+
+        // Where a snapshot begins: the newest change, or a line made for it. Tracking must be on.
+        internal SyncPosition SnapshotPosition() => Position() ?? Db.InTransaction(() =>
+        {
+            if (Position() == null) AddChange(StartLine, NewUid());
+            return Position();
+        });
+
+        void AddChange(string type, string uid) =>
+            Db.Exec("INSERT INTO sync_changes(change_id, type, uid, deleted, at) VALUES(?,?,?,0,?)", NewUid(), type, uid, DateTime.UtcNow);
+
+        // The computer record as last sent, as JSON, or null. It has no table of its own, so saving another one logs the change here.
+        internal string Self() => Db.Scalar("SELECT computer FROM sync_self") as string;
+        internal void SaveSelf(string uid, string computer)
+        {
+            if (Self() == computer) return;
+            Db.InTransaction(() =>
+            {
+                Db.Exec("INSERT INTO sync_self(id, computer) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET computer=excluded.computer", computer);
+                AddChange("computer", uid);
+                return 0;
+            });
+        }
+
+        // repo: host/path only (SyncText.Repo), or null.
+        internal void SetRepo(long project, string repo) => Db.Exec("UPDATE projects SET repo=? WHERE id=? AND repo IS NOT ?", repo, project, repo);
+
+        // Of the lines from before that time only the newest stays, and none below it. So a copy that ends there or later goes on, and an
+        // older one gets a snapshot: a position never stays valid when a line after it is gone. That's also why the lowest go first.
+        internal void PruneChanges(DateTime before)
+        {
+            if (Db.Scalar("SELECT rev FROM sync_changes WHERE at < ? ORDER BY rev DESC LIMIT 1", before) is not long keep) return;
+            while (Db.Exec("DELETE FROM sync_changes WHERE rev IN (SELECT rev FROM sync_changes WHERE rev < ? ORDER BY rev LIMIT 1000)", keep) > 0) { }
+        }
 
         // Whether a copy that ends at p can go on from there. If not, it needs a snapshot.
         public bool HasPosition(SyncPosition p) =>

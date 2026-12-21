@@ -40,7 +40,7 @@ On Linux the data folders are `~/.local/share/skreetos[-work]` and `~/.config/sk
 
 Shared by both, because it's the install rather than anyone's data: the verified hook program and the downloaded voices
 (`%LOCALAPPDATA%\SkreetOs\hook`, `voices`), and `%LOCALAPPDATA%\SkreetOs\install-profile.json`, which records the profile
-and this install's random `deviceId`. Sync will use it to tell a profile's computers apart ([SYNC.md](SYNC.md)); it isn't sent anywhere yet.
+and this install's random `deviceId`. Sync uses it to tell a profile's computers apart ([SYNC.md](SYNC.md)). It's only sent to the hub this PC is paired with, and from there to that hub's other PCs.
 
 For Work, SkreetOs sets `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME` on itself, so every agent, helper model and
 terminal it starts uses Work's account folders. Sign in to each CLI once, in a SkreetOs terminal on the Work install.

@@ -359,40 +359,68 @@ namespace SkreetOs
 
         void Migrate()
         {
+            int from = Version;
+            // Nothing to lose yet, nothing to do, or the checked backup was made on an earlier start.
+            if (from is 0 or >= SyncSchema) { MigrateTo(Migrations.Length); return; }
+
             string backup = null;
-            if (Version is > 0 and < SyncSchema)
+            bool locked = false;
+            try
             {
-                try { backup = BackUpBeforeSync(); }
-                catch (Exception ex) when (ex is not ProfileException)
+                // One write lock from before the backup until the last step is in: nobody can save something in between that the
+                // backup would miss, and a second SkreetOs waits here. All steps together or none.
+                Db.InTransaction(() =>
                 {
-                    HeldBack = "SkreetOs couldn't make a checked backup of its database, so it left the database as it was and tries again at the next start. " + ex.Message;
-                }
+                    locked = true;
+                    from = Version;
+                    if (from >= SyncSchema) return 0;   // another SkreetOs just did it
+                    try { backup = BackUpBeforeSync(); }
+                    catch (Exception ex) when (ex is not ProfileException) { throw new NoBackupException(ex); }
+                    for (int v = from; v < Migrations.Length; v++) Apply(v);
+                    return 0;
+                });
             }
-            try { MigrateTo(HeldBack == null ? Migrations.Length : SyncSchema - 1); }
+            catch (Exception ex) when (from == SyncSchema - 1 && (ex is NoBackupException || !locked))
+            {
+                // Only sync needs the new version, so everything else goes on with this one.
+                HeldBack = (locked ? "SkreetOs couldn't make a checked backup of its database, " : "SkreetOs's database was busy, ")
+                    + "so it left the database as it was and tries again at the next start. " + ex.Message;
+            }
             catch
             {
-                if (backup != null && Version < SyncSchema) DeleteQuietly(backup);   // nothing changed, and the next start makes another
+                // Rolled back: the database itself is what the backup would hold, and the next start makes another. If that
+                // can't be seen for certain, the backup stays.
+                if (backup != null && StillAt(from)) DeleteQuietly(backup);
                 throw;
             }
-            if (HeldBack != null) Event("migration.held", data: HeldBack);
+            if (HeldBack != null)
+                try { Event("migration.held", data: HeldBack); } catch (InvalidOperationException) { }   // still busy
+        }
+
+        sealed class NoBackupException(Exception why) : IOException("There is no checked backup: " + why.Message, why);
+
+        bool StillAt(int version)
+        {
+            try { return Version == version; } catch (InvalidOperationException) { return false; }
         }
 
         void MigrateTo(int last)
         {
             for (int v = Version; v < last; v++)
             {
-                var target = v + 1;
-                // Linux tells ~/App and ~/app apart, so two projects may differ only in case.
-                var script = OperatingSystem.IsWindows() ? Migrations[v] : Migrations[v].Replace("UNIQUE COLLATE NOCASE", "UNIQUE");
-                Db.InTransaction(() =>
-                {
-                    if (Version >= target) return 0;   // another SkreetOs just did it
-                    foreach (var stmt in script.Split(';'))   // so no trigger bodies here (StartTracking)
-                        if (stmt.Trim() != "") Db.Exec(stmt);
-                    Db.Exec("PRAGMA user_version=" + target);
-                    return 0;
-                });
+                int step = v;
+                Db.InTransaction(() => { if (Version == step) Apply(step); return 0; });   // else another SkreetOs just did it
             }
+        }
+
+        // Takes the database from version v to the next. Only inside a transaction.
+        void Apply(int v)
+        {
+            // Linux tells ~/App and ~/app apart, so two projects may differ only in case.
+            var script = OperatingSystem.IsWindows() ? Migrations[v] : Migrations[v].Replace("UNIQUE COLLATE NOCASE", "UNIQUE");
+            foreach (var stmt in script.Split(';'))   // so no trigger bodies here (StartTracking)
+                if (stmt.Trim() != "") Db.Exec(stmt);
+            Db.Exec("PRAGMA user_version=" + (v + 1));
         }
 
         public void Prune(TimeSpan keep)

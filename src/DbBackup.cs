@@ -22,8 +22,9 @@ namespace SkreetOs
         public static bool IsDue(DateTime? lastUtc, DateTime nowUtc) =>
             lastUtc is not DateTime last || last.ToLocalTime().Date != nowUtc.ToLocalTime().Date;
 
+        // overwrite: false never replaces a file that is already there.
         // Slow (disk work): call it off the UI thread. Throws when the backup fails, and then the old copy is untouched.
-        public static void Run(string source, string target)
+        public static void Run(string source, string target, bool overwrite = true)
         {
             // Opening a missing database would create an empty one.
             if (!File.Exists(source)) throw new FileNotFoundException("The database isn't there: " + source);
@@ -39,7 +40,7 @@ namespace SkreetOs
                 Verify(tmp);
                 // SQLite doesn't flush a VACUUM INTO file; it must be on disk before it replaces the old copy.
                 using (var f = new FileStream(tmp, FileMode.Open, FileAccess.ReadWrite)) f.Flush(flushToDisk: true);
-                File.Move(tmp, target, overwrite: true);
+                File.Move(tmp, target, overwrite);
             }
             catch
             {

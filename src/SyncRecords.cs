@@ -2,45 +2,18 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace SkreetOs;
 
-public static partial class SecretFilter
-{
-    // Scan the original once per rule. A password assignment can overlap a known key format.
-    internal static string MaskAll(string text)
-    {
-        if (string.IsNullOrEmpty(text)) return text;
-        var result = new StringBuilder();
-        int end = 0;
-        foreach (var hit in Hits(text).OrderBy(h => h.Index).ThenByDescending(h => h.Length))
-        {
-            if (hit.Index >= end)
-            {
-                result.Append(text, end, hit.Index - end);
-                result.Append(hit.Masked);
-            }
-            end = Math.Max(end, hit.Index + hit.Length);
-            // Find reports just the PEM header. Never copy the body, even without a footer.
-            if (hit.Masked.StartsWith("-----BEGIN ", StringComparison.Ordinal))
-            {
-                var footer = text.IndexOf("-----END ", end, StringComparison.Ordinal);
-                var last = footer < 0 ? -1 : text.IndexOf("PRIVATE KEY-----", footer, StringComparison.Ordinal);
-                end = last < 0 ? text.Length : last + "PRIVATE KEY-----".Length;
-            }
-        }
-        return end == 0 ? text : result.Append(text, end, text.Length - end).ToString();
-    }
-}
-
 internal static class SyncText
 {
     internal const string Hidden = "Hidden: SkreetOs couldn't check this text.";
+    const string Dots = "••••••••";
 
-    // Local displays can already have been through OneLine, Brief, Clip or the hook.
-    // Discard the word before each cut, including inside a formatted approval or JSON.
+    // Text that is still growing, or stops exactly at a limit: its last word may be half a key.
     static string DropTail(string value)
     {
         int i = value.Length;
@@ -48,37 +21,82 @@ internal static class SyncText
         return value[..i];
     }
 
+    // Cleaning the same text again changes nothing, so a copy that is read back or passed on stays as the owner sent it.
     internal static string Clean(string text, bool growing = false, Func<string, string> scan = null)
     {
         if (string.IsNullOrEmpty(text)) return text;
         try
         {
-            var safe = (scan ?? SecretFilter.MaskAll)(text);
-            if (safe.Contains("…") || safe.Contains(@"\u2026"))
-            {
-                var parts = safe.Replace(@"\u2026", "…").Split('…');
-                for (int i = 0; i < parts.Length - 1; i++)
-                    parts[i] = DropTail(parts[i].TrimEnd());
-                safe = string.Join("…", parts);
-            }
+            var safe = MaskCuts((scan ?? SecretFilter.MaskAll)(text));
             return growing ? DropTail(safe) : safe;
         }
         catch (Exception) { return Hidden; }
     }
 
-    // Uploads travel separately. Also withhold task prose containing a pasted local
-    // absolute path (including paths with spaces), without guessing where it ends.
-    static readonly Regex LocalPath = new(@"[a-zA-Z]:[\\/](?!/)|\\\\|(?<![\w:/])(?:~/|/)[^\s/]");
+    // Local displays can already have been through OneLine, Brief, Clip or the hook, which end what they cut with "…". Clip and the
+    // hook also say how much is gone; then the last word always goes. A "…" by itself is usually someone's own, so there only a
+    // word that could be the start of a key does.
+    static readonly Regex Cut = new(@"(?:…|\\u2026)(?<told> \[\d+ more characters\])?", RegexOptions.CultureInvariant);
+
+    static string MaskCuts(string text)
+    {
+        StringBuilder result = null;
+        int done = 0;
+        foreach (Match cut in Cut.Matches(text))
+        {
+            bool told = cut.Groups["told"].Success;
+            int end = cut.Index;
+            if (told) while (end > done && char.IsWhiteSpace(text[end - 1])) end--;
+            int start = end;
+            while (start > done && end - start < 1000 && InKey(text[start - 1])) start--;
+            // The n of a \n in JSON isn't part of the word.
+            if (start > 0 && start < end && text[start - 1] == '\\') start++;
+            var word = text[start..end];
+            if (word.Length == 0 || word.Contains('•')) continue;
+            int near = Math.Max(done, start - 200);
+            if (!told && !SecretFilter.MayBeCutKey(word, text[near..start])) continue;
+            (result ??= new StringBuilder()).Append(text, done, start - done).Append(Dots);
+            done = end;
+        }
+        return result == null ? text : result.Append(text, done, text.Length - done).ToString();
+    }
+
+    static bool InKey(char c) => char.IsAsciiLetterOrDigit(c) || c == '•' || "_-+/=.~!@#$%^&*:".Contains(c);
+
+    // Task text never carries where files are on this computer: not the list of attached files, not the folder uploads go to, and
+    // not a full path someone pasted. The rest of the text stays. "/health" and "</div>" aren't paths.
+    const string PathHidden = "[Local path hidden]";
+    const string NotInPath = @"\s""'`<>|*?";
+    static readonly Regex LocalPath = new(
+        @"(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/](?!/)|(?<![\w\\])\\\\[\w.\-$]{1,100}\\+)(?:[^\r\n""'`<>|*?:\\/]{1,100}\\+|[^" + NotInPath + @":\\/]{1,100}/)*[^" + NotInPath + @"\\/]*" +
+        @"|(?<![\w./<\\])(?:~/|/(?:home|Users|tmp|mnt|media|root|run/media|var/(?:home|folders|tmp)|private)/)[^" + NotInPath + "]+" +
+        @"|\bfile:/+[^" + NotInPath + "]+", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10));
+
+    static string HidePaths(string text)
+    {
+        foreach (var added in new[] { "\n\nAttached files:", "\n\n🖼 " })
+            if (text.IndexOf(added, StringComparison.Ordinal) is var at && at >= 0) text = text[..at];
+        // To the end of the line: the names of uploaded files can have spaces.
+        text = Regex.Replace(text, Regex.Escape(Platform.LocalDir) + @"[^\r\n""'`]*", PathHidden, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return LocalPath.Replace(text, PathHidden);
+    }
 
     internal static string TaskText(string value, bool title = false)
     {
-        if (value == null) return null;
-        var safe = title ? Title(value) : Clean(value, value.Length is 12000 or 20000);
-        return LocalPath.IsMatch(value) ? "[Local path hidden]" : safe;
+        if (string.IsNullOrEmpty(value)) return value;
+        try
+        {
+            var safe = HidePaths(Clean(value, value.Length is 12000 or 20000 || title && Capped(value)));
+            return title ? Util.OneLine(safe, 160) : safe;
+        }
+        catch (Exception) { return Hidden; }
     }
 
+    // As long as a title gets, without the "…" of one that was cut to fit.
+    static bool Capped(string title) => title.Length == 160 && !title.EndsWith('…');
+
     internal static string Title(string value) =>
-        value == null ? null : Util.OneLine(Clean(value, value.Length == 160), 160);
+        value == null ? null : Util.OneLine(Clean(value, Capped(value)), 160);
 
     internal static string Message(string value, bool growing)
     {
@@ -88,6 +106,10 @@ internal static class SyncText
     }
 
     internal static string Tool(string value) => Util.OneLine(Clean(value), 300);
+
+    // What Repo below gives (host/path), as it arrives in a record.
+    internal static bool IsRepo(string value) =>
+        value != null && Regex.IsMatch(value, @"\A[a-zA-Z0-9][a-zA-Z0-9.\-]*(?:/[\w.\-]+)+\z") && Clean(value) == value;
 
     // Accept conventional network URLs or scp syntax only. Never fall back to the input.
     internal static string Repo(string remote)
@@ -108,11 +130,32 @@ internal static class SyncText
     }
 }
 
-// Only stored data types can be wrapped. Live state and chat text have separate lifetimes.
-internal abstract record SyncData;
-internal sealed record SyncRecord<T>(string Type, Guid Uid, Guid Owner, long Rev, Guid ChangeId, bool Deleted,
-    T Data) where T : SyncData
+// The database (Store.Sync.cs) keeps ids as 32 hex digits. Records have the same ids as GUIDs, which JSON writes with hyphens.
+internal static class SyncId
 {
+    internal static Guid FromDatabase(string uid) =>
+        SkreetStore.IsUid(uid) ? Guid.ParseExact(uid, "N") : throw new FormatException("Not the id of a record.");
+    internal static string ToDatabase(Guid id) => id.ToString("N");
+}
+
+// Only stored data types can be wrapped. Live state and chat text have separate lifetimes.
+internal abstract record SyncData
+{
+    // The name each type travels under: the same one the change list uses (SkreetStore.Synced).
+    internal static readonly IReadOnlyDictionary<Type, string> Types = new Dictionary<Type, string>
+    {
+        [typeof(SyncComputer)] = "computer", [typeof(SyncProject)] = "project", [typeof(SyncTask)] = "task", [typeof(SyncAgent)] = "agent",
+        [typeof(SyncSchedule)] = "schedule", [typeof(SyncNeed)] = "need", [typeof(SyncOrchestratorMessage)] = "orchestratorMessage", [typeof(SyncChat)] = "chat"
+    };
+}
+
+internal sealed record SyncRecord<T>(Guid Uid, Guid Owner, long Rev, Guid ChangeId, bool Deleted, T Data) where T : SyncData
+{
+    static readonly string Name = SyncData.Types.TryGetValue(typeof(T), out var name) ? name : throw new NotSupportedException(typeof(T).Name + " isn't a record that syncs.");
+
+    // Follows from the data. A record that arrives under another name is refused.
+    [JsonRequired, JsonPropertyOrder(-1)]
+    public string Type { get; init => field = value == Name ? value : throw new JsonException("Not a record of type " + Name + "."); } = Name;
     public bool Deleted { get; } = Deleted;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public T Data { get; } = Deleted ? null : Data ?? throw new ArgumentNullException(nameof(Data));
@@ -139,7 +182,10 @@ internal sealed record SyncProject(string Name, string Prefix, string Folder, st
     public string Prefix { get; } = SyncText.Clean(Prefix);
     public string Folder { get; } = SyncText.Clean(Folder);
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string Repo { get; } = SyncText.Repo(Repo);
+    public string Repo { get; } = SyncText.IsRepo(Repo) ? Repo : SyncText.Repo(Repo);
+
+    // From this computer's own data: remote is what git says, and anything but a network address is left out.
+    internal static SyncProject From(string name, string prefix, string folder, string remote) => new(name, prefix, folder, SyncText.Repo(remote));
 }
 
 internal sealed record SyncTask(Guid ProjectUid, string Key, string Title, string Summary, string Prompt, string Status, string Priority,
@@ -200,13 +246,16 @@ internal sealed record SyncChat(string Name, string Provider, string Model, stri
     public string Title { get; } = SyncText.Title(Title);
 }
 
-internal sealed class SyncMessage(string Role, string Speaker, string Text, DateTime? Time, string[] Tools, bool growing = false)
+internal sealed record SyncMessage(string Role, string Speaker, string Text, DateTime? Time, IReadOnlyList<string> Tools)
 {
-    public DateTime? Time { get; } = Time;
     public string Role { get; } = SyncText.Clean(Role);
     public string Speaker { get; } = SyncText.Clean(Speaker);
-    public string Text { get; } = SyncText.Message(Text, growing);
+    public string Text { get; } = SyncText.Message(Text, growing: false);
     public IReadOnlyList<string> Tools { get; } = Tools?.Select(SyncText.Tool).ToList().AsReadOnly();
+
+    // One that is still being written goes without its unfinished last word.
+    internal static SyncMessage Growing(string role, string speaker, string text, DateTime? time, IReadOnlyList<string> tools) =>
+        new(role, speaker, SyncText.Message(text, growing: true), time, tools);
 }
 
 internal sealed record SyncPresence(bool Online, DateTime Since);

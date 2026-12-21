@@ -22,6 +22,11 @@ static class SyncStoreTests
         MigrateVersion4(dir);
         NoBackupNoMigration(dir);
         FailedMigration(dir);
+        OlderVersions(dir);
+        WriterDuringBackup(dir);
+        TwoAtOnce(dir);
+        KilledHalfway(dir);
+        BackupsStayApart(dir);
         InsertedAndDeleted(dir);
         PreviousBuildWhilePaired(dir);
         OnlySyncedColumns(dir);
@@ -30,6 +35,53 @@ static class SyncStoreTests
         if (Git.Available) RemoteBranches(dir); else Console.WriteLine("  (branch names against remotes skipped: git isn't installed)");
         Chats(dir);
         Titles();
+        MatchesRecords(dir);
+    }
+
+    // The two halves of the groundwork together: what the change list names is what the record types carry (docs/SYNC.md 4.1).
+    static void MatchesRecords(string dir)
+    {
+        var tables = SkreetStore.Synced.ToDictionary(t => t.Type, t => t.Columns);
+        Check(tables.Keys.Append("computer").ToHashSet().SetEquals(SyncData.Types.Values), "the database and the records have the same types");   // a computer has no table
+        // Where a field has another name than its column. repo is asked from git, not stored.
+        var names = new Dictionary<string, string>
+        {
+            ["project.repo"] = null, ["task.project_uid"] = "project_id", ["task.has_worktree"] = "worktree", ["task.created"] = "created_at", ["task.updated"] = "updated_at", ["task.closed"] = "closed_at",
+            ["agent.task_uid"] = "task_id", ["agent.permission_mode"] = "permission", ["agent.updated"] = "updated_at", ["schedule.task_uid"] = "task_id", ["schedule.next_time"] = "fire_at",
+            ["need.task_uid"] = "task_id", ["orchestratorMessage.time"] = "at", ["chat.task_uid"] = "task_id", ["chat.project_uid"] = "project_id", ["chat.created"] = "created_at", ["chat.last_active"] = "active_at", ["chat.closed"] = "closed_at"
+        };
+        foreach (var (record, type) in SyncData.Types.Where(t => t.Value != "computer"))
+        {
+            var fields = record.GetProperties().Where(p => p.Name != "EqualityContract").Select(p => System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(p.Name))
+                .Select(f => names.TryGetValue(type + "." + f, out var column) ? column : f).Where(c => c != null);
+            Check(fields.ToHashSet().SetEquals(tables[type]), $"a change to any field of a {type}, and to nothing else, is a change: {string.Join(",", fields.Order())} / {string.Join(",", tables[type].Order())}");
+        }
+
+        // A version 4 database, migrated, one row of each type: every change line becomes a record, and its id leads back to the row.
+        var file = NewFile(dir, "records");
+        using (var old = Previous.Open(file)) Previous.Work(old, Previous.Task(old, Previous.Project(old, FolderOf(dir, "alpha"), "ALP"), "First").Id);
+        using var store = new SkreetStore(file);
+        store.StartTracking();
+        var project = store.ProjectFor(FolderOf(dir, "beta"));
+        var (task, _) = store.CreateTask(project, "Use password=Fake7secret");
+        store.SetPrompt(task, "Look at C:\\marker\\x.png");
+        store.AddAgent(task, "claude", null, null, "auto", dir);
+        store.AddSchedule(task, DateTime.UtcNow.AddDays(1), "daily", "claude", null, null, "auto");
+        store.AddNeedsYou(task, "BET-001", null, null, "Which one?");
+        store.AddOrchestratorMessage("you", "Hello");
+        store.SaveChat(new ChatRow(SkreetStore.NewUid(), "claude") { TaskId = task });
+        var changes = store.ChangesAfter(0);
+        Check(changes.Select(c => c.Type).ToHashSet().SetEquals(tables.Keys), "one change of each type: " + Lines(changes));
+        Check(changes.All(c => SyncId.ToDatabase(SyncId.FromDatabase(c.Uid)) == c.Uid && SyncId.ToDatabase(SyncId.FromDatabase(c.ChangeId)) == c.ChangeId), "ids go both ways");
+
+        var change = changes.Single(c => c.Type == "task");
+        var projectUid = SyncId.FromDatabase((string)store.Db.Scalar("SELECT uid FROM projects WHERE id=?", project));
+        var web = System.Text.Json.JsonSerializerOptions.Web;
+        var json = System.Text.Json.JsonSerializer.Serialize(new SyncRecord<SyncTask>(SyncId.FromDatabase(change.Uid), Guid.NewGuid(), change.Rev, SyncId.FromDatabase(change.ChangeId), change.Deleted, SyncTask.From(projectUid, store.GetTask(task))), web);
+        var back = System.Text.Json.JsonSerializer.Deserialize<SyncRecord<SyncTask>>(json, web);
+        Check(store.Db.Scalar("SELECT id FROM tasks WHERE uid=?", SyncId.ToDatabase(back.Uid)) is long row && row == task, "a record's id finds its row after the trip");
+        Check(back.Type == change.Type && back.Data.Key == "BET-001" && back.Data.ProjectUid == projectUid && !json.Contains("Fake7") && !json.Contains("marker"), "with its fields, and nothing private: " + json);
+        foreach (var bad in new[] { null, "", Guid.NewGuid().ToString(), new string('A', 32) }) Check(Fails(() => SyncId.FromDatabase(bad)) is FormatException, "not an id: " + bad);
     }
 
     static string NewFile(string dir, string name) => Path.Combine(Directory.CreateDirectory(Path.Combine(dir, name)).FullName, "skreetos.db");
@@ -45,7 +97,7 @@ static class SyncStoreTests
     {
         const int Version = 4;
 
-        public static SqliteDb Open(string file)
+        public static SqliteDb Open(string file, int Version = Version)
         {
             var db = new SqliteDb(file);
             db.Query("PRAGMA journal_mode=WAL");
@@ -208,6 +260,138 @@ static class SyncStoreTests
         using var db = Previous.Open(file);
         Check(Convert.ToInt32(db.Scalar("PRAGMA user_version")) == 4 && db.Query("PRAGMA table_info(tasks)").All(c => (string)c["name"] != "uid")
               && Convert.ToInt64(db.Scalar("SELECT COUNT(*) FROM tasks")) == 1, "and leaves nothing half done");
+    }
+
+    static int VersionOf(string file) => int.Parse(WinSqlite.Query(file, "PRAGMA user_version")[0].Values.Single());
+
+    // Versions 1 to 3 go through version 4 on the way. A failure or a missing backup must leave those as they were too.
+    static void OlderVersions(string dir)
+    {
+        for (int version = 1; version < 4; version++)
+        {
+            string Old(string name)
+            {
+                var made = NewFile(dir, name + " " + version);
+                using var old = Previous.Open(made, version);
+                Previous.Task(old, Previous.Project(old, FolderOf(dir, "alpha"), "ALP"), "First");
+                return made;
+            }
+            var file = Old("older");
+            using (var store = new SkreetStore(file)) Check(store.SyncReady && store.ListTasks(false).Single().Title == "First", $"version {version} migrates");
+            Check(VersionOf(Backups(file).Single()) == version, $"its backup is version {version}");
+
+            file = Old("older failed");
+            using (var old = new SqliteDb(file)) old.Exec("CREATE TABLE sync_changes(x)");
+            Check(Fails(() => new SkreetStore(file)) != null && VersionOf(file) == version, $"a failure leaves version {version}, not a step in between");
+            using (var old = new SqliteDb(file))
+            {
+                Check((long)old.Scalar("SELECT COUNT(*) FROM tasks") == 1 && old.Scalar("SELECT 1 FROM sqlite_master WHERE name='needs_you'") == null, "with nothing of the later steps");
+                old.Exec("DROP TABLE sync_changes");
+            }
+            using (var store = new SkreetStore(file)) Check(store.SyncReady && VersionOf(Backups(file).Single()) == version, "and the next start does it all, after a backup of the original");
+
+            file = Old("older no backup");
+            var blocked = Path.Combine(Path.GetDirectoryName(file), "backups");
+            File.WriteAllText(blocked, "not a folder");
+            Check(Fails(() => new SkreetStore(file))?.Message.Contains("backup") == true && VersionOf(file) == version, $"without a backup version {version} isn't changed at all");
+            File.Delete(blocked);
+            using (var store = new SkreetStore(file)) Check(store.SyncReady && store.ListTasks(false).Count == 1, "until there is one");
+        }
+    }
+
+    // Someone else saves something just as the migration begins: it's in the backup as well, or the migration waits for another start.
+    static void WriterDuringBackup(string dir)
+    {
+        var file = NewFile(dir, "writer");
+        using var other = Previous.Open(file);
+        var (task, _) = Previous.Task(other, Previous.Project(other, FolderOf(dir, "alpha"), "ALP"), "Before");
+        other.Exec("BEGIN IMMEDIATE");
+        other.Exec("UPDATE tasks SET title='Saved at the last moment' WHERE id=?", task);
+        var opening = Task.Run(() => { using var s = new SkreetStore(file); return (s.HeldBack, s.Version); });
+        Thread.Sleep(500);
+        Check(!opening.IsCompleted && Backups(file).Count == 0, "no backup while someone is still writing");
+        other.Exec("COMMIT");
+        Check(opening.GetAwaiter().GetResult() is (null, SkreetStore.SyncSchema), "then it goes on");
+        using (var copy = new SqliteDb(Backups(file).Single())) Check((string)copy.Scalar("SELECT title FROM tasks") == "Saved at the last moment", "the backup has the last change");
+
+        // One that never lets go: this start works on the old version.
+        file = NewFile(dir, "busy");
+        using var busy = Previous.Open(file);
+        Previous.Task(busy, Previous.Project(busy, FolderOf(dir, "alpha"), "ALP"), "First");
+        busy.Exec("BEGIN IMMEDIATE");
+        using (var store = new SkreetStore(file))
+        {
+            Check(store.Version == 4 && store.HeldBack?.Contains("busy") == true && Backups(file).Count == 0, "a busy database is left alone: " + store.HeldBack);
+            busy.Exec("ROLLBACK");
+            Check(store.CreateTask(1, "Second").Key == "ALP-002", "and works");
+        }
+        using (var store = new SkreetStore(file)) Check(store.SyncReady && store.ListTasks(false).Count == 2, "the next start migrates it");
+    }
+
+    static void TwoAtOnce(string dir)
+    {
+        for (int round = 0; round < 5; round++)
+        {
+            var file = NewFile(dir, "two at once " + round);
+            using (var old = Previous.Open(file)) Previous.Task(old, Previous.Project(old, FolderOf(dir, "alpha"), "ALP"), "First");
+            using var together = new Barrier(4);
+            var starts = Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(() => { together.SignalAndWait(); using var s = new SkreetStore(file); return s.HeldBack; }, TaskCreationOptions.LongRunning)).ToArray();
+            Task.WaitAll(starts);
+            Check(starts.All(s => s.Result == null) && VersionOf(file) == SkreetStore.Migrations.Length, "every start ends with the new version");
+            Check(VersionOf(Backups(file).Single()) == 4, "one of them made the one backup, of the database from before");
+        }
+        // The file name is never shared, and a file that's there is never replaced.
+        var source = Path.Combine(dir, "two at once 0", "skreetos.db");
+        var taken = Path.Combine(dir, "two at once 0", "backups", "taken.db");
+        File.WriteAllText(taken, "someone's");
+        Check(Fails(() => DbBackup.Run(source, taken, overwrite: false)) != null && File.ReadAllText(taken) == "someone's", "a backup already there stays");
+        Check(!Directory.EnumerateFiles(Path.GetDirectoryName(taken), "*.tmp").Any(), "and nothing is left behind");
+    }
+
+    // The power goes in the middle: the files as they are on disk before the last step, opened as after a restart.
+    static void KilledHalfway(string dir)
+    {
+        var file = NewFile(dir, "killed");
+        var after = NewFile(dir, "killed after");
+        using (var db = Previous.Open(file))
+        {
+            var project = Previous.Project(db, FolderOf(dir, "alpha"), "ALP");
+            for (int i = 0; i < 50; i++) Previous.Task(db, project, "Task " + i + new string('x', 2000));
+            db.Query("PRAGMA cache_size=1");   // so unfinished pages reach the disk
+            db.Exec("BEGIN IMMEDIATE");
+            foreach (var stmt in SkreetStore.Migrations[4].Split(';')) if (stmt.Trim() != "") db.Exec(stmt);
+            db.Exec("UPDATE tasks SET title='half', uid=lower(hex(randomblob(16)))");
+            db.Exec("PRAGMA user_version=5");
+            foreach (var end in new[] { "", "-wal" })
+            {
+                using var from = new FileStream(file + end, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var to = File.Create(after + end);
+                from.CopyTo(to);
+            }
+            db.Exec("ROLLBACK");
+        }
+        Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(after), "backups"));
+        var left = Path.Combine(Path.GetDirectoryName(after), "backups", "skreetos-before-sync-20260101-000000-00000000.db.tmp");
+        File.WriteAllText(left, "half a backup");
+        Check(VersionOf(after) == 4, "a migration that never finished never happened");
+        using (var store = new SkreetStore(after))
+            Check(store.SyncReady && store.ListTasks(false).Count == 50 && store.ListTasks(false).All(t => t.Title.StartsWith("Task ")), "and the next start does it from the beginning");
+        Check(VersionOf(Backups(after).Single()) == 4 && !File.Exists(left), "with a whole backup, and the half one gone");
+    }
+
+    // A backup put back in place is the old database again, keeps its profile, and an earlier backup isn't touched by a later one.
+    static void BackupsStayApart(string dir)
+    {
+        var file = NewFile(dir, "restore");
+        using (var old = Previous.Open(file)) Previous.Task(old, Previous.Project(old, FolderOf(dir, "alpha"), "ALP"), "First");
+        using (var store = new SkreetStore(file)) store.CreateTask(1, "After the backup");
+        var first = Backups(file).Single();
+        var bytes = File.ReadAllBytes(first);
+        foreach (var end in new[] { "", "-wal", "-shm" }) File.Delete(file + end);
+        File.Copy(first, file);
+        using (var old = Previous.Open(file)) Check((long)old.Scalar("SELECT COUNT(*) FROM tasks") == 1 && (long)old.Scalar("PRAGMA application_id") == 1399541809, "restored, and still Personal");
+        using (var store = new SkreetStore(file)) Check(store.SyncReady && store.CreateTask(1, "Again").Key == "ALP-002", "it migrates again");
+        Check(Backups(file).Count == 2 && File.ReadAllBytes(first).SequenceEqual(bytes), "with a second backup beside the first");
     }
 
     // ---------------- R9 ----------------

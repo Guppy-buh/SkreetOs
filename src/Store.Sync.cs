@@ -30,16 +30,18 @@ namespace SkreetOs
 
         // ---------------- the backup before migration 5 ----------------
         // A new file beside the daily backup, never over an older one. Returns its path; throws, leaving no file, when it can't
-        // be made or isn't the same as the database.
+        // be made or isn't the same as the database. Call it with the write lock held (Migrate), so both stay the same.
         string BackUpBeforeSync()
         {
-            var name = "skreetos-before-sync-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            // The random part keeps two attempts in one second apart, so neither can replace or remove the other's file.
+            var name = "skreetos-before-sync-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + NewUid().Substring(0, 8);
             var dir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)), "backups");
             var target = Path.Combine(dir, name + ".db");
-            for (int n = 2; File.Exists(target); n++) target = Path.Combine(dir, name + "-" + n + ".db");
+            // Left by a SkreetOs that was closed in the middle of this. The write lock means nobody is writing one now.
+            if (Directory.Exists(dir)) foreach (var old in Directory.EnumerateFiles(dir, "skreetos-before-sync-*.tmp")) DeleteQuietly(old);
+            DbBackup.Run(file, target, overwrite: false);   // one consistent copy, integrity checked. If this throws, there's no file of ours
             try
             {
-                DbBackup.Run(file, target);   // one consistent copy, integrity checked
                 string Copy(string sql) => WinSqlite.Query(target, sql).FirstOrDefault()?.Values.FirstOrDefault();
                 foreach (var pragma in new[] { "user_version", "application_id" })
                     if (Copy("PRAGMA " + pragma) != Convert.ToString(Db.Scalar("PRAGMA " + pragma))) throw new InvalidDataException($"The backup has another {pragma}.");
@@ -61,7 +63,7 @@ namespace SkreetOs
         // ---------------- change tracking ----------------
         // Each synced table, its record type, and the columns whose changes matter to another computer. Anything else (folders
         // of agents, CLI session ids, base commits, counters) is private: it isn't sent, so changing it isn't a change.
-        static readonly (string Table, string Type, string[] Columns)[] Synced =
+        internal static readonly (string Table, string Type, string[] Columns)[] Synced =
         {
             ("projects", "project", new[] { "name", "prefix", "folder" }),
             ("tasks", "task", new[] { "project_id", "key", "title", "summary", "prompt", "status", "priority", "pinned", "order_key", "branch", "base_branch", "worktree", "created_at", "updated_at", "closed_at" }),

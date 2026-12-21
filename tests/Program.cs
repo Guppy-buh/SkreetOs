@@ -108,6 +108,7 @@ if (args.Contains("--worktree-restore"))
 if (args.Contains("--sync-store"))
 {
     using var scratch = new ScratchFolder();
+    SyncTests.Run();
     SyncStoreTests.Run(scratch.Path);
     Console.WriteLine("Sync store checks passed.");
     ChatPaneIdTests.Run(scratch.Path);

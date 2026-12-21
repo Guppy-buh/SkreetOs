@@ -312,6 +312,27 @@ static class ProfileTests
         using (var store = new SkreetStore(SkreetStore.DefaultPath))
             store.CreateTask(store.ProjectFor(work), "Quarterly report");
         Check(WinSqlite.Query(SkreetStore.DefaultPath, "PRAGMA application_id")[0].Values.Single() == "1399543601", "Work's database says Work");
+
+        // Before the sync migration: Work's backup is Work's, and a Personal database is neither copied nor changed.
+        string Version4(string name, long mark)
+        {
+            var file = Path.Combine(Directory.CreateDirectory(Path.Combine(data, name)).FullName, "skreetos.db");
+            using var db = new SqliteDb(file);
+            foreach (var stmt in SkreetStore.Migrations.Take(4).SelectMany(m => m.Split(';'))) if (stmt.Trim() != "") db.Exec(stmt);
+            db.Exec("PRAGMA user_version=4");
+            db.Exec("PRAGMA application_id=" + mark);
+            return file;
+        }
+        var old = Version4("version 4", 1399543601);
+        using (var store = new SkreetStore(old)) Check(store.SyncReady, "Work's database migrates");
+        var copy = Directory.GetFiles(Path.Combine(Path.GetDirectoryName(old), "backups"), "*.db").Single();
+        Check(WinSqlite.Query(copy, "PRAGMA application_id")[0].Values.Single() == "1399543601", "its backup says Work");
+        foreach (var end in new[] { "", "-wal", "-shm" }) File.Delete(old + end);
+        File.Copy(copy, old);
+        using (var store = new SkreetStore(old)) Check(store.SyncReady, "and can be put back in Work");
+        old = Version4("version 4 personal", 1399541809);
+        Refused(() => new SkreetStore(old).Dispose(), "migrating Personal's database in Work");
+        Check(!Directory.Exists(Path.Combine(Path.GetDirectoryName(old), "backups")) && WinSqlite.Query(old, "PRAGMA user_version")[0].Values.Single() == "4", "it isn't copied or changed");
         var settings = AppConfig.Load();
         Check(settings.ProfileId == "work", "Work's settings are Work's");
         settings.Save();

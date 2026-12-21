@@ -9,7 +9,9 @@ namespace SkreetOs
     public sealed record SyncBinding(string ProfileId, string Kind, string HubDeviceId, string HubKey, string Address, bool Confirmed);
 
     // Bound: a pairing with that profile was confirmed once. Unpairing keeps this, so the PC can only be paired with it again.
-    internal sealed record SyncBindingRow(SyncBinding Binding, bool Bound, SyncKeyBlock Block)
+    // BoundTo: that profile's id, also while the hub that replaces it isn't confirmed yet. UsedTo: the last number of the highest block this
+    // PC ever had. Synced: when the hub last had everything.
+    internal sealed record SyncBindingRow(SyncBinding Binding, bool Bound, SyncKeyBlock Block, string BoundTo = null, long UsedTo = 0, DateTime? Synced = null)
     {
         public bool Paired => Binding.HubDeviceId != null;
     }
@@ -34,21 +36,26 @@ namespace SkreetOs
         // ---------------- on a PC ----------------
         internal SyncBindingRow Binding() => Db.Query("SELECT * FROM sync_binding").Select(r => new SyncBindingRow(
             new SyncBinding((string)r["profile_id"], (string)r["kind"], (string)r["hub_device_id"], (string)r["hub_key"], (string)r["address"], (long)r["confirmed"] != 0),
-            (long)r["bound"] != 0, BlockOf(r))).FirstOrDefault();
+            (long)r["bound"] != 0, BlockOf(r), (long)r["bound"] == 0 ? null : r.GetValueOrDefault("bound_profile_id") as string ?? (string)r["profile_id"],
+            r.GetValueOrDefault("used_to") as long? ?? 0, Util.Date(r.GetValueOrDefault("synced_at") as string))).FirstOrDefault();
 
         // Bound stays once it's set.
         internal void SaveBinding(SyncBinding b, SyncKeyBlock block) => Db.Exec(
             """
-            INSERT INTO sync_binding(id, profile_id, kind, hub_device_id, hub_key, address, confirmed, bound, block_start, block_end) VALUES(1,?,?,?,?,?,?,?,?,?)
+            INSERT INTO sync_binding(id, profile_id, kind, hub_device_id, hub_key, address, confirmed, bound, block_start, block_end, bound_profile_id, used_to) VALUES(1,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET profile_id=excluded.profile_id, kind=excluded.kind, hub_device_id=excluded.hub_device_id, hub_key=excluded.hub_key,
-              address=excluded.address, confirmed=excluded.confirmed, bound=MAX(bound, excluded.bound), block_start=excluded.block_start, block_end=excluded.block_end
-            """, b.ProfileId, b.Kind, b.HubDeviceId, b.HubKey, b.Address, b.Confirmed, b.Confirmed, (long?)block?.Start, (long?)block?.End);
+              address=excluded.address, confirmed=excluded.confirmed, bound=MAX(bound, excluded.bound), block_start=excluded.block_start, block_end=excluded.block_end,
+              bound_profile_id=COALESCE(excluded.bound_profile_id, bound_profile_id), used_to=MAX(COALESCE(used_to, 0), COALESCE(excluded.used_to, 0))
+            """, b.ProfileId, b.Kind, b.HubDeviceId, b.HubKey, b.Address, b.Confirmed, b.Confirmed, (long?)block?.Start, (long?)block?.End,
+            b.Confirmed ? b.ProfileId : null, b.Confirmed ? (long?)block?.End : null);
+
+        internal void SetSynced(DateTime now) => Db.Exec("UPDATE sync_binding SET synced_at=? WHERE hub_device_id IS NOT NULL", now);
 
         // Forgets the hub. Returns what's left: only the profile of a PC that is bound to one, else null.
         internal SyncBinding ClearBinding() => Db.InTransaction(() =>
         {
             Db.Exec("DELETE FROM sync_binding WHERE bound=0");
-            Db.Exec("UPDATE sync_binding SET hub_device_id=NULL, hub_key=NULL, address=NULL, confirmed=0, block_start=NULL, block_end=NULL");
+            Db.Exec("UPDATE sync_binding SET profile_id=COALESCE(bound_profile_id, profile_id), synced_at=NULL, hub_device_id=NULL, hub_key=NULL, address=NULL, confirmed=0, block_start=NULL, block_end=NULL");
             return Binding()?.Binding;
         });
 

@@ -25,6 +25,11 @@ namespace SkreetOs
 
         public bool SyncReady => Version >= SyncSchema;
 
+        // The migration that sending records needs.
+        public const int RecordsSchema = 7;
+        public bool RecordsReady => Version >= RecordsSchema;
+        internal string FilePath => file;
+
         // The global id of a record: 32 lowercase hex digits, the same form the insert triggers make.
         public static string NewUid() => Guid.NewGuid().ToString("N");
         public static bool IsUid(string s) => s?.Length == 32 && s.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');

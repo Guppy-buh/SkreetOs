@@ -116,6 +116,13 @@ if (args.Contains("--sync-store"))
     return;
 }
 
+if (args.Contains("--sync-records"))
+{
+    using var scratch = new ScratchFolder();
+    await RecordChecks(scratch.Path);
+    return;
+}
+
 if (args.Contains("--sync-pairing"))
 {
     using var scratch = new ScratchFolder();
@@ -397,6 +404,7 @@ ApprovalTests.Run(); Console.WriteLine("Approval checks passed.");
 OrchestratorTests.Run(temp.Path); Console.WriteLine("Orchestrator checks passed.");
 DbBackupTests.Run(temp.Path); Console.WriteLine("Database backup checks passed.");
 SyncStoreTests.Run(temp.Path); Console.WriteLine("Sync store checks passed.");
+await RecordChecks(temp.Path);
 await PairingChecks(temp.Path);
 SyncTests.Run();
 await ProfileTests.Run(temp.Path, () => new RemoteTests.FakeHost()); Console.WriteLine("Profile checks passed.");
@@ -695,6 +703,13 @@ if (args.Contains("--live-hooks"))
 if (args.Contains("--live-approvals")) await LiveApprovals.Run(temp.Path, args.Contains("--orchestrator-only"));
 
 ChatPaneIdTests.Run(temp.Path); Console.WriteLine("Chat pane id checks passed.");
+
+static async Task RecordChecks(string folder)
+{
+    await SyncOwnerTests.Run(folder); Console.WriteLine("Sync owner checks passed.");
+    await SyncReplicaTests.Run(folder); Console.WriteLine("Sync copy checks passed.");
+    await SyncRecordsTests.Run(folder); Console.WriteLine("Sync record checks passed.");
+}
 
 static async Task PairingChecks(string folder)
 {

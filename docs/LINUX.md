@@ -250,6 +250,9 @@ sudo -u skreetos-personal env -i HOME=/home/skreetos-personal XDG_RUNTIME_DIR=/r
    one until you click **Replace hub** there.
 5. Chat messages stay on the PC until you click **Also copy chat messages** on that card. It says what is copied. **Stop copying
    chat messages** there deletes them on the hub.
+6. The phone can only look at the PC until you click **Allow control from my phone** on that card. Then it can start, message and stop
+   agents, answer approvals, change tasks and look at changed code there. What you ask while the PC is off waits on the hub. **Stop
+   control from my phone** turns it off at once.
 
 The same command with `--list-pcs` instead of `--pair-pc` shows the paired PCs, their ids, when each last synced and how much of it
 is copied here. `--remove-pc ID` cuts one off at once and deletes its copies on the hub. The copies are in `sync/replica.db` in the

@@ -1,9 +1,10 @@
 # SkreetOs sync: design
 
-**Status: steps 1 to 4 of [section 14](#14-order-of-work) are built: the groundwork, pairing a PC with a hub while refusing the wrong
+**Status: steps 1 to 5 of [section 14](#14-order-of-work) are built: the groundwork, pairing a PC with a hub while refusing the wrong
 profile, read-only copies of projects, tasks and chat details, and on the hub's phone page the live state and, after you say yes once,
-the messages of a PC's chats. Nothing can be done to a PC through the hub yet.** Sections [15](#15-what-step-2-built),
-[16](#16-what-step-3-built) and [17](#17-what-step-4-built) say where that stops short of this design. It describes how a Windows PC, the always-on Linux hub (the Steam
+the messages of a PC's chats. After another yes on that PC, the phone can also use it: message, start and stop agents, answer
+approvals, and change tasks.** Sections [15](#15-what-step-2-built), [16](#16-what-step-3-built), [17](#17-what-step-4-built) and
+[18](#18-what-step-5-built) say where that stops short of this design. It describes how a Windows PC, the always-on Linux hub (the Steam
 Machine) and the phone share one profile's tasks and chats. A later wave implements it. Choices that belong to you are
 marked **D1** to **D10** and collected in [section 13](#13-decisions), which also records the ones you've settled.
 
@@ -409,7 +410,10 @@ A command has `id` (GUID), `target` (deviceId), `type`, `args`, `expect`, `from`
 records takes the same path without the network. While a PC is offline, its own commands wait in an outbox in its
 `skreetos.db`; that waiting time counts towards the lifetime.
 
-**State**, shown to the sender: Waiting → Delivered → Done, Refused, Expired, Cancelled or Unknown.
+**State**, shown to the sender: Waiting → Delivered → Done, Refused, Not sent, Expired, Cancelled or Unknown.
+
+**Control has to be allowed.** A PC does nothing the hub asks until you click **Allow control from my phone** on its hub card
+([18](#18-what-step-5-built)). The PC checks that itself, for every command.
 
 **At most once.** The owner keeps every started id and its result for 30 days, which is longer than any command lives, and
 such an id never runs twice. Changes to the database are saved together with their result. Starting or messaging an agent
@@ -899,3 +903,64 @@ opens its port itself, as before, and says what's missing on the page and in `--
   messages are 30 days old.
 - **A chat without messages** sends nothing, so the hub keeps what it has of that chat.
 - **An older SkreetOs that opens a newer `replica.db`** makes a new one, and the copies are fetched again.
+
+## 18. What step 5 built
+
+The phone can use a paired PC through the hub. What was read-only on the hub's page became buttons, and each thing you ask for shows what
+became of it.
+
+| File | What it does |
+|---|---|
+| `src/Sync/SyncCommand.cs` | The list of commands and what each may hold. Phone, hub and PC all read a command here |
+| `src/Sync/SyncHubCommands.cs` | The hub's side: the saved list, delivery, lifetimes, cancelling, files and views of changes |
+| `src/Sync/SyncCommands.cs` | The side that carries them out, on a PC and on the hub for its own things: the checks, at most once, results |
+| `src/Store.Commands.cs` | The tables, in database version 9 |
+| `src/MainWindow.Sync.cs`, `linux/app/WebHost.cs` | What each command does in the app (`ICommandHost`) |
+| `src/Web/commands.js` | The page's side: ids, sending again after a lost answer, and the wording |
+
+`tests/SyncCommandsTests.cs` covers C1 to C7, C9, C10 and S7, and P1, S2, S3 and W4 again with commands, on Windows and in the Linux checks.
+`linux/tests` also runs the hub's real agents behind a pretend CLI, and `tests/web` the page's side.
+
+### Control is allowed on the PC, once
+
+- **Allow control from my phone** on the SkreetOs hub card is off until you click it, also on a PC that was paired by an earlier version.
+  Until then the PC refuses every command, file and view of changes by itself, whatever the hub sends, and the phone says where to allow it.
+- **It allows:** starting, messaging and stopping agents, answering permission requests (once, never for the whole chat), creating and
+  changing tasks, and looking at the code that tasks changed. It's separate from the yes for chat messages.
+- **It never allows:** choosing a model or a permission mode, naming a folder, passing arguments to a CLI, or changing a setting. Agents use the
+  model and permission mode saved on that PC.
+- Each yes has an id of its own (`sync_binding.control`), and every command carries the one it was asked under. So a command from before
+  you turned control off never runs under a later yes. *Unpair* and *Replace hub* forget the yes.
+- **Stop control from my phone** works at once, also when the hub can't be reached. What waits on the PC ends as *Not sent*, and what waits on
+  the hub is cancelled when the PC next connects. Something that has already started goes on.
+
+### On the wire
+
+The protocol is 1.3. A 1.2 PC or hub keeps syncing with a 1.3 one; the phone or the card then says which to update.
+
+| Message | Meaning |
+|---|---|
+| `control {on, grant}` | From the PC: first thing in a session, and when the answer changes |
+| `command {id, target, command, control, ttl, sent, args, expect, anyway, files[]}` | From the hub. Again after each new connection until there's a result. Without `args` it only asks what became of that id |
+| `result {id, state, message}` | From the PC, once it's saved there |
+| `view {id, view, task, file, control}` and `view.result` | A task's changes or one diff, passed through |
+| `GET /sync/files/<id>` | A command's file, over the same pinned connection, only for the PC it was sent to and only until its result |
+
+### Text and files
+
+- The hub keeps the text of a command in its database until the command has ended, then deletes it from the files too. The phone's page keeps what
+  it sent in memory, so *Edit and send again* works until the page is closed.
+- Text that looks like a key goes only after *Send anyway*, only while the PC is connected, and is never written down on either side's list.
+  The chat it goes to keeps it, as with a message you type there.
+- Files wait in `sync/files` in the hub's data folder. The PC checks each one's size and SHA-256 before an agent gets it.
+
+### Where this document left something open, or step 5 does less than it says
+
+- **A chat has to be open on the PC** to get a message. The phone says so, and offers no box for a closed one.
+- **The hub's own tasks and agents** can be reached by uid through the same commands, but the page still uses today's interface for them.
+- **Behind a turn:** a message waits on the PC for at most its lifetime too. After that it's *Not sent*.
+- **The mark "from your phone"** and its time are part of the open chat. After SkreetOs reads the chat again from the CLI's own history it's an
+  ordinary message. What you write to a PC's orchestrator isn't marked.
+- **A failed start** leaves the task in that PC's queue, to be started again there or from the phone.
+- **At most 100 commands** wait for one computer.
+- **Finished commands** are listed for 24 hours. The PC keeps ids and results for 30 days.

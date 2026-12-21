@@ -100,7 +100,7 @@ static class SyncChatsTests
     static SyncHub.Seen Now(Hub hub, Pc pc) => hub.Sync.Now().Single(p => p.Row.DeviceId == pc.Device);
 
     // Every byte the hub keeps, also in files that are open.
-    static string Bytes(SkreetStore store)
+    internal static string Bytes(SkreetStore store)
     {
         var all = new StringBuilder();
         foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(store.FilePath), "*", SearchOption.AllDirectories).Where(f => !f.EndsWith("-shm")))
@@ -687,7 +687,7 @@ static class SyncChatsTests
         await Until(() => Whole(personal, home, a, mine) && Whole(work, office, b, theirs), "each on its own hub");
         foreach (var (hub, pc, chat, own, other) in new[] { (personal, home, mine, "PERSONALMARK", "WORKMARK"), (work, office, theirs, "WORKMARK", "PERSONALMARK") })
         {
-            var view = new SyncView(hub.Sync);
+            var view = new SyncView(hub.Sync, hub.Store);
             await Until(() => view.State().Chats.Any(c => c.Uid == chat && c.Rev != null), "shown");
             string kept = Bytes(hub.Store), shown = JsonSerializer.Serialize(view.State()) + JsonSerializer.Serialize(view.Messages(chat));
             Check(kept.Contains(own) && !kept.Contains(other) && shown.Contains(own) && !shown.Contains(other), other + " isn't on the other hub, nor shown by it");
@@ -746,7 +746,7 @@ static class SyncChatsTests
         older.Restart(protocol: "1.1");
         await older.Join(hub);
         Check(hub.Sync.Copies.Records(G(older.Device)).Count > 0 && Now(hub, older) is { Online: true, Live: null, Text: false }, "an older PC's records are copied as before");
-        var other = new SyncView(hub.Sync).State().Computers.Single(c => c.Uid == older.Device);
+        var other = new SyncView(hub.Sync, hub.Store).State().Computers.Single(c => c.Uid == older.Device);
         Check(other is { Online: true, ChatText: false }, "and it's shown without messages");
     }
 
@@ -807,7 +807,7 @@ static class SyncChatsTests
         await one.Join(hub);
         await two.Join(hub);
         await one.Sync.CopyChatText(true);
-        var view = new SyncView(hub.Sync) { Notice = () => "Install it" };
+        var view = new SyncView(hub.Sync, hub.Store) { Notice = () => "Install it" };
         int told = 0;
         view.Changed += () => Interlocked.Increment(ref told);
         a.Set(chat, c => c with { Tone = "Working", Working = true, Activity = "Counting", Queued = 2 });
@@ -854,6 +854,13 @@ static class SyncChatsTests
         desk.Store.SetPrompt(till, "The total is one cent off when part is paid in cash. Find out why, fix it and add a test.");
         desk.Store.CreateTask(shop, "Print receipts in the customer's language");
         desk.Store.AddNeedsYou(till, null, "Fable 5.2", "decision", "Round half up, or to even? The old receipts did half up.");
+        // What the phone asks of the desk is carried out by a pretend window; the laptop is offline.
+        var window = new SyncCommandsTests.Desk(desk.Store) { Waiting = { "ask" }, Said = (to, text) => a.Write(to, text) };
+        desk.Host = window;
+        desk.Restart();
+        laptop.Host = new SyncCommandsTests.Desk(laptop.Store);
+        laptop.Restart();
+        SyncCommandsTests.AddChanges(desk, till, "SHO-001", "Till.cs", "decimal Total() => lines.Sum(l => Math.Round(l.Price, 2));\n", "decimal Total() => Math.Round(lines.Sum(l => l.Price), 2);\n");
         var chat = Named("desk", a.Add(desk.Store, "Fix rounding at the till", "The total is one cent off when part is paid in cash.", "I found it: **two** roundings, in `Till.Total` and again in `Receipt`.\n\n- the first rounds each line\n- the second rounds the sum"));
         desk.Store.SaveChat(new ChatRow(chat, "claude") { TaskId = till, Name = "Fable 5.2" });
         for (int i = 0; i < 90; i++) a.Write(chat, i % 2 == 0 ? "And line " + i + "?" : "Checked line " + i + ". It's right now.");
@@ -862,21 +869,34 @@ static class SyncChatsTests
         Named("laptop", b.Add(laptop.Store, "Plan the garden", "Where do the beans go?", "By the fence."));
         await desk.Join(hub);
         await laptop.Join(hub);
+        await laptop.Sync.AllowControl(true);   // offline in a moment, so what's sent to it waits
+        using var third = NewPc(Profile.Personal, new Window());   // doesn't allow anything yet
+        await third.Join(hub);
+        Directory.CreateDirectory(Path.Combine(temp, "shop"));
         await desk.Sync.CopyChatText(true);
+        await desk.Sync.AllowControl(true);
+        var turn = Guid.NewGuid();
+        window.Look(() => window.Chats[chat] = new SyncCommandsTests.Desk.Chat { Busy = true, Turn = turn });
         await Until(() => hub.Sync.Copies.Texts(G(desk.Device)).Count > 0, "copied");
         await laptop.Sync.Stop();
         hub.Store.Db.Exec("UPDATE sync_computers SET last_seen_at=? WHERE device_id=?", DateTime.UtcNow.AddHours(-3), laptop.Device);
-        a.Set(chat, c => c with { Tone = "NeedsYou", Working = true, Activity = "Asking permission: Bash · dotnet test", Queued = 1 });
+        a.Set(chat, c => c with { Tone = "NeedsYou", Working = true, Activity = "Asking permission: Bash · dotnet test", TurnId = turn });
         a.Ask("ask", chat, ApprovalRisk.High);
         var auth = new RemoteAuth();
-        var server = new RemoteServer(host, auth, Path.Combine(temp, "uploads"), "personal") { Others = new SyncView(hub.Sync) { Notice = () => "The phone's port isn't held by systemd yet. (An example.)" } };
+        var server = new RemoteServer(host, auth, Path.Combine(temp, "uploads"), "personal") { Others = new SyncView(hub.Sync, hub.Store) { Notice = () => "The phone's port isn't held by systemd yet. (An example.)" } };
         await server.StartAsync(new[] { IPAddress.Loopback }, port, "local");
         Console.WriteLine($"http://127.0.0.1:{port}/#pair={auth.NewCode()}");
+        int going = 0;
         for (int i = 1; ; i++)
         {
-            await Task.Delay(TimeSpan.FromSeconds(15));
+            await Task.Delay(TimeSpan.FromSeconds(0.5));
             hub.Now = DateTime.UtcNow;
-            a.Write(chat, "Something new, number " + i);
+            if (i % 60 == 0) a.Write(chat, "Something new, number " + i / 60);
+            // The turn goes on once its question is answered, and is over a while later, or when it's stopped.
+            var (asks, busy, queued) = window.Look(() => (window.Waiting.Count > 0, window.Chats[chat].Busy, window.Chats[chat].Queue.Count));
+            if (!asks) a.Do(() => a.Approvals.Clear());
+            a.Set(chat, c => c with { Tone = !busy ? "Review" : asks ? "NeedsYou" : "Working", Working = busy, Activity = !busy ? null : asks ? "Asking permission: Bash · dotnet test" : "Running the tests", TurnId = busy ? turn : null, Queued = queued });
+            if (!asks && busy && ++going > 60) window.EndTurn(chat);
         }
     }
 
@@ -921,7 +941,7 @@ static class SyncChatsTests
             string Heard() { lock (lines) return lines.ToString(); }
             await Until(() => Heard().Contains("event: options"), "the hub's own parts");
             Check(!Heard().Contains("event: computers"), "no computers yet");
-            server.Others = new SyncView(hub.Sync);
+            server.Others = new SyncView(hub.Sync, hub.Store);
             await Until(() => Heard().Contains("event: otherApprovals") && Heard().Contains(chat), "then the other computers'");
 
             var clock = Stopwatch.StartNew();

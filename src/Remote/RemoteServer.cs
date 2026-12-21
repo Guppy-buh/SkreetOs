@@ -22,7 +22,7 @@ namespace SkreetOs
     //   · for /api: not from another site, and a change (POST) needs a matching Origin and a JSON body (a file: its bytes)
     //   · for everything but /api/session and /api/pair: a paired device's token (RemoteAuth.cs). On this PC it's in a cookie. A hub takes it
     //     from the Authorization header only: its two profiles share an address, and cookies don't look at the port (docs/PROFILES.md)
-    // A hub also has /api/v2: the same live updates, plus what its PCs sent it (IRemoteComputers), to look at only.
+    // A hub also has /api/v2: the same live updates, plus what its PCs sent it, and the way to ask them for something (IRemoteComputers).
     // There is no request log, so codes, tokens and chats aren't written anywhere.
     public sealed class RemoteServer
     {
@@ -197,7 +197,8 @@ namespace SkreetOs
             bool second = path.FirstOrDefault() == "v2";   // "/api/v2/tasks/<uid>" → "GET v2 tasks *"
             if (second) path = path.Skip(1).ToArray();
             var route = (post ? "POST " : "GET ") + (second ? "v2 " : "") + string.Join(" ", path.Select((p, i) => i == 1 ? "*" : p));
-            bool upload = route == "POST agents * files";
+            bool forHub = route == "POST v2 chats * files" && others != null;   // the hub keeps those until the command they go with is done
+            bool upload = route == "POST agents * files" || forHub;
             if (post && c.Request.ContentType?.Split(';')[0].Trim() != (upload ? "application/octet-stream" : "application/json"))
             { await Error(c, 415, upload ? "Send the file's bytes." : "Send JSON."); return; }
             var token = hubProfile != null ? Bearer(c) : c.Request.Cookies[CookieName(c)];
@@ -210,7 +211,7 @@ namespace SkreetOs
                 return;
             }
             if (device == null && route != "POST pair") { await Error(c, 401, "Pair this phone first."); return; }
-            if (upload) { await Receive(c, device, Uri.UnescapeDataString(path[1])); return; }
+            if (upload) { await Receive(c, device, Uri.UnescapeDataString(path[1]), forHub ? others : null); return; }
             JsonElement body = default;
             if (post)
             {
@@ -260,6 +261,21 @@ namespace SkreetOs
                 case "GET v2 chats * messages" when others is IRemoteComputers o:   // ?before= the number of the first message the phone has
                     await Copied(c, o.Messages(id, long.TryParse(c.Request.Query["before"], out var before) ? before : null));
                     break;
+                case "GET v2 computers * orchestrator" when others is IRemoteComputers o: await Copied(c, o.Orchestrator(id)); break;
+                case "GET v2 tasks * changes" when others is IRemoteComputers o: await Passed(c, await o.TaskChanges(id)); break;
+                case "GET v2 tasks * diff" when others is IRemoteComputers o:
+                    if (!RemoteDiffs.IsId(c.Request.Query["file"])) await Error(c, 400, "Pick a file from the task's changes.");
+                    else await Passed(c, await o.TaskDiff(id, c.Request.Query["file"]));
+                    break;
+                case "POST v2 commands" when others is IRemoteComputers o: await Ordered(c, o, device, body); break;
+                case "POST v2 commands * cancel" when others is IRemoteComputers o:
+                    if (o.Cancel(id)) await Send(c, 200, new { message = "Cancelled" });
+                    else await Error(c, 409, "It's too late to cancel that: its computer has it already.");
+                    break;
+                case "POST v2 chats * discard" when others is IRemoteComputers o:
+                    o.Files.Discard(device, id, Util.Str(body, "file"));
+                    await Send(c, 200, new { message = "Removed" });
+                    break;
                 case "GET state":
                     c.Response.ContentType = "application/json; charset=utf-8";
                     await c.Response.WriteAsync("{" + string.Join(",", (await Sections()).Select(s => $"\"{s.Key}\":{s.Value}")) + "}", c.RequestAborted);
@@ -307,6 +323,22 @@ namespace SkreetOs
             }
         }
 
+        // ---------------- for another computer ----------------
+        // {id, target, command, args, expect, sendAnyway, files, draft} → the command and how far it is. What there is and what may be in it is
+        // decided by the hub's list (Sync\SyncCommand.cs). 422: its text looks like a key, as with a message to an agent here.
+        static readonly HashSet<string> OrderFields = new() { "id", "target", "command", "args", "expect", "sendAnyway", "files", "draft" };
+
+        async Task Ordered(HttpContext c, IRemoteComputers o, string device, JsonElement body)
+        {
+            if (body.EnumerateObject().Any(p => !OrderFields.Contains(p.Name)) || !Util.Has(body, "args", out var args)) { await Error(c, 400, "SkreetOs doesn't know that request."); return; }
+            var r = await o.Order(new RemoteOrder(Util.Str(body, "id"), Util.Str(body, "target"), Util.Str(body, "command"), args, Util.Str(body, "expect"), Util.Bool(body, "sendAnyway"), Strings(body, "files"), Util.Str(body, "draft"), device));
+            if (r.Secret is SecretHit hit) await Send(c, 422, new { error = hit.Message + " It wasn't sent.", secret = new { message = hit.Message, advice = SecretFilter.Advice } });
+            else if (r.Command == null) await Error(c, r.Status, r.Problem);
+            else { Wake(); await Send(c, 200, r.Command); }
+        }
+
+        static Task Passed<T>(HttpContext c, (T Answer, string Problem) r) where T : class => r.Answer == null ? Error(c, 409, r.Problem) : Send(c, 200, r.Answer);
+
         // ---------------- files from the phone ----------------
         // Does something with the files a request names, and answers. They can be sent again if it didn't work.
         async Task WithFiles(HttpContext c, string device, string agent, IReadOnlyList<string> ids, Func<IReadOnlyList<string>, Task<RemoteResult>> send)
@@ -325,14 +357,16 @@ namespace SkreetOs
         }
 
         // POST agents/<id>/files?name=IMG_1.jpeg with the file as the body, streamed to disk. Answers the ID to send it with.
-        async Task Receive(HttpContext c, string device, string agent)
+        // hub: for a chat of any of its computers, kept there; else null.
+        async Task Receive(HttpContext c, string device, string agent, IRemoteComputers hub)
         {
             if (c.Request.ContentLength is not long size) { await Error(c, 411, "The file's size is missing."); return; }
             if (size > RemoteUploads.MaxFile) { await Error(c, 413, "That file is over 2 GB."); return; }
             // This request only, and before anything is refused: with the usual limit the connection is cut instead of the rest
             // being read, and the phone never sees why.
             c.Features.Get<IHttpMaxRequestBodySizeFeature>().MaxRequestBodySize = RemoteUploads.MaxFile;
-            if (!RemoteUploads.IsDraft(agent) && await host.AgentMessages(agent) == null) { await Error(c, 404, "That agent isn't open in SkreetOs any more."); return; }
+            var uploads = hub?.Files ?? this.uploads;
+            if (!RemoteUploads.IsDraft(agent) && (hub != null ? !hub.TakesFiles(agent) : await host.AgentMessages(agent) == null)) { await Error(c, 404, "That agent isn't open in SkreetOs any more."); return; }
             if (!uploads.HasRoom(size)) { await Error(c, 507, "The PC is too low on disk space for that file."); return; }
             if (Interlocked.Increment(ref uploading) > MaxUploads)
             {
@@ -434,7 +468,7 @@ namespace SkreetOs
                 string J(object o) => JsonSerializer.Serialize(o, Json);
                 otherParts = (s, new Dictionary<string, string>
                 {
-                    ["computers"] = J(s.Computers), ["otherTasks"] = J(s.Tasks), ["otherChats"] = J(s.Chats), ["otherNeeds"] = J(s.Needs), ["otherApprovals"] = J(s.Approvals)
+                    ["computers"] = J(s.Computers), ["otherTasks"] = J(s.Tasks), ["otherChats"] = J(s.Chats), ["otherNeeds"] = J(s.Needs), ["otherApprovals"] = J(s.Approvals), ["commands"] = J(s.Commands)
                 });
                 return otherParts.Json;
             }

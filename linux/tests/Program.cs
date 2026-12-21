@@ -74,6 +74,8 @@ try
     Group("Sync records");
     await SyncChatsTests.Run(temp);
     Group("Sync chats");
+    await SyncCommandsTests.Run(temp);
+    Group("Sync commands");
     await SyncPairingTests.Run(temp);
     Group("Sync pairing");
     HandedPort();
@@ -84,6 +86,8 @@ try
     Group("Running copy");
     await Agents();
     Group("Agent");
+    await HubCommands();
+    Group("The hub's own commands");
     await Permission();
     Group("Live approval");
     await Web();
@@ -322,6 +326,100 @@ async Task Agents()
     Check(await loop.Do(() => agent.Failed && agent.Tone == AgentTone.Error), "A CLI that fails shows as an error");
     Check(await loop.Do(() => new Agent(services, "gemini") { Name = "G", Folder = temp }.Send("hi")) == "Gemini was not found.", "A missing CLI says so");
     Check(await loop.Do(() => new Agent(services, "codex") { Name = "X", Folder = Path.Combine(temp, "gone") }.Send("hi")) != null, "A missing folder says so");
+    stop.Cancel();
+}
+
+// What the phone asks of the hub's own agents (Sync/SyncCommands.cs), with the real WebHost and agents and a pretend CLI.
+async Task HubCommands()
+{
+    using var stop = new CancellationTokenSource();
+    var loop = StartLoop(stop.Token);
+    App.Config = new AppConfig();
+    var turns = new BlockingCollection<(string Prompt, string Permission, TaskCompletionSource<int> End)>();
+    var services = new AgentServices
+    {
+        Loop = loop, Helpers = false, Availability = tool => tool == "claude" ? null : "Not installed.",
+        Run = (chat, prompt, o, onMessage, _, _, started, _, _) =>
+        {
+            var end = new TaskCompletionSource<int>();
+            chat.SessionId = "0f0e0d0c-0000-4000-8000-000000000002";
+            started(null);
+            turns.Add((prompt, o.Permission, end));
+            return end.Task;
+        }
+    };
+    var store = SkreetStore.Shared;
+    store.StartTracking();   // as SyncHub does when it starts: everything has its uid
+    var host = await loop.Do(() => new WebHost(services) { ShowUids = true });
+    string me = SkreetStore.NewUid(), yes = SkreetStore.NewUid();
+    var commands = new SyncCommands(store, host, me, () => yes, Folder("phone files"));
+    var ends = new ConcurrentDictionary<string, CommandEnd>();
+    commands.Ended += (id, end) => ends[id] = end;
+    (string Prompt, string Permission, TaskCompletionSource<int> End) Next() => turns.TryTake(out var t, 30_000) ? t : throw new Exception("No turn started: " + string.Join(", ", ends.Values));
+    string Take(string command, object args, string expect = null)
+    {
+        var row = new CommandRow(0, SkreetStore.NewUid(), me, command, null, null, false, yes, CommandState.Delivered, null, DateTime.UtcNow, DateTime.UtcNow.AddHours(1), null);
+        var wire = SyncCommand.Wire("p", row, JsonSerializer.Serialize(args), expect, Array.Empty<SyncFile>(), TimeSpan.FromHours(1));
+        commands.Take(JsonSerializer.SerializeToElement(wire, JsonSerializerOptions.Web), new CommandLine((_, _) => throw new FileNotFoundException(), default));
+        return row.Id;
+    }
+    async Task<CommandEnd> Is(string id, CommandState state, string what)
+    {
+        await Until(() => ends.ContainsKey(id), what);
+        Check(ends[id].State == state, $"{what}: {ends[id]}");
+        return ends[id];
+    }
+    async Task<RemoteAgent> Agent() => (await ((IRemoteHost)host).State()).Agents.Single();
+
+    string UidOf(string table, long id) => (string)store.Db.Scalar($"SELECT uid FROM {table} WHERE id=?", id);
+    var project = UidOf("projects", store.ProjectFor(Folder("asked")));
+    var made = Take("task.create", new { project, prompt = "Do it", title = "Asked", launch = true });
+    var turn = Next();
+    await Is(made, CommandState.Done, "an agent starts");
+    Check(turn.Prompt.Contains("Do it") && turn.Permission == (App.Config.Tasks.For("claude").Permission ?? Providers.Get("claude").DefaultPermission), "with this computer's own permission mode: " + turn.Permission);
+    var chat = (await Agent()).ChatUid;
+
+    // Behind a turn that's stopped, and behind one that fails.
+    var queued = Take("chat.send", new { chat, text = "queued" });
+    await Until(() => Agent().Result.Queued == 1, "it waits for the turn");
+    await Is(Take("chat.stop", new { chat, turn = SkreetStore.NewUid() }), CommandState.Refused, "another turn isn't stopped");
+    Check(!ends.ContainsKey(queued), "and it still waits");
+    await Is(Take("chat.stop", new { chat, turn = (await Agent()).TurnId }), CommandState.Done, "this one is");
+    turn.End.SetResult(-1);
+    await Is(queued, CommandState.NotSent, "Stop");
+    await Until(() => Agent().Result.TurnId == null, "the turn is over");
+    var sent = Take("chat.send", new { chat, text = "now" });
+    turn = Next();
+    await Is(sent, CommandState.Done, "sent at once");
+    Check(turn.Prompt == "now", "as it was written: " + turn.Prompt);
+    queued = Take("chat.send", new { chat, text = "queued too" });
+    await Until(() => Agent().Result.Queued == 1, "it waits for the turn");
+    turn.End.SetResult(3);
+    await Is(queued, CommandState.NotSent, "a failed turn");
+
+    // Behind one that goes well, and taken back while it waits.
+    await Until(() => Agent().Result.TurnId == null, "the turn is over");
+    Take("chat.send", new { chat, text = "go" });
+    turn = Next();
+    queued = Take("chat.send", new { chat, text = "after it" });
+    await Until(() => Agent().Result.Queued == 1, "it waits for the turn");
+    turn.End.SetResult(0);
+    turn = Next();
+    await Is(queued, CommandState.Done, "it went out");
+    Check(turn.Prompt == "after it", "after the turn");
+    queued = Take("chat.send", new { chat, text = "never" });
+    await Until(() => Agent().Result.Queued == 1, "it waits for the turn");
+    commands.Withdraw();
+    await Is(queued, CommandState.NotSent, "taken back");
+    await Until(() => Agent().Result.Queued == 0, "out of the queue");
+    turn.End.SetResult(0);
+    await Until(() => Agent().Result.TurnId == null, "the turn is over");
+    Check(turns.Count == 0, "nothing else went out");
+
+    var task = UidOf("tasks", store.ListTasks(false).Single(t => t.Title == "Asked").Id);
+    await Is(Take("task.move", new { task, to = "Qa" }, "Backlog"), CommandState.Refused, "it isn't in Backlog any more");
+    await Is(Take("task.move", new { task, to = "Resolved" }, "Qa"), CommandState.Done, "moved");
+    await Is(Take("approval.answer", new { approval = "gone", choice = "allow" }), CommandState.Refused, "a request that's over");
     stop.Cancel();
 }
 

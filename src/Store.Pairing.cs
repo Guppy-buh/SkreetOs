@@ -49,6 +49,7 @@ namespace SkreetOs
             INSERT INTO sync_binding(id, profile_id, kind, hub_device_id, hub_key, address, confirmed, bound, block_start, block_end, bound_profile_id, used_to) VALUES(1,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET profile_id=excluded.profile_id, kind=excluded.kind, hub_device_id=excluded.hub_device_id, hub_key=excluded.hub_key,
               chat_text=CASE WHEN profile_id=excluded.profile_id AND hub_device_id=excluded.hub_device_id AND hub_key=excluded.hub_key THEN chat_text END,
+              control=CASE WHEN profile_id=excluded.profile_id AND hub_device_id=excluded.hub_device_id AND hub_key=excluded.hub_key THEN control END,
               address=excluded.address, confirmed=excluded.confirmed, bound=MAX(bound, excluded.bound), block_start=excluded.block_start, block_end=excluded.block_end,
               bound_profile_id=COALESCE(excluded.bound_profile_id, bound_profile_id), used_to=MAX(COALESCE(used_to, 0), COALESCE(excluded.used_to, 0))
             """, b.ProfileId, b.Kind, b.HubDeviceId, b.HubKey, b.Address, b.Confirmed, b.Confirmed, (long?)block?.Start, (long?)block?.End,
@@ -85,6 +86,7 @@ namespace SkreetOs
                 Db.Exec("UPDATE sync_binding SET chat_text=NULL");
                 ForgetSentText();
             }
+            if (ControlReady) Db.Exec("UPDATE sync_binding SET control=NULL");
             Db.Exec("DELETE FROM sync_binding WHERE bound=0");
             Db.Exec("UPDATE sync_binding SET profile_id=COALESCE(bound_profile_id, profile_id), synced_at=NULL, hub_device_id=NULL, hub_key=NULL, address=NULL, confirmed=0, block_start=NULL, block_end=NULL");
             return Binding()?.Binding;

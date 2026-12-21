@@ -1,17 +1,18 @@
 'use strict';
 // The phone web app. One page: the address after # picks the view, live updates (connection.js) keep `state` current, and the view
-// is drawn again when a part it shows changes. A hub also sends what its PCs told it (computers, other…): to look at only. Text from SkreetOs only ever enters the page as text, never as HTML.
+// is drawn again when a part it shows changes. A hub also sends what its PCs told it (computers, other…); what you do there goes as a command (commands.js). Text from SkreetOs only ever enters the page as text, never as HTML.
 
 const $ = id => document.getElementById(id);
 const main = $('main'), composer = $('composer'), box = $('text');
 const state = { tasks: [], agents: [], needs: [], approvals: [], orchestrator: { messages: [] }, options: { folders: [], providers: [] },
-  computers: [], otherTasks: [], otherChats: [], otherNeeds: [], otherApprovals: [] };
+  computers: [], otherTasks: [], otherChats: [], otherNeeds: [], otherApprovals: [], commands: [] };
 const columns = { Backlog: 'Backlog', InProgress: 'In progress', Qa: 'QA', Resolved: 'Resolved', Cancelled: 'Cancelled' };
 const attached = {};          // files added to the unsent message per view (`new` for a new agent), uploading or uploaded
+const sending = new Set();    // the views whose message is on its way: a live update draws the page again, and a second tap must not send twice
 const drafts = {};            // unsent text per view, so a live update or a tab switch never loses it
 let paired = null, loaded = false, filter = 'Open', view = { parts: [] };
 let chat = null, detail = null;   // the open agent's messages, the open task's prompt
-let copy = null, copyDetail = null;   // the same of another computer
+let copy = null, copyDetail = null, planning = null;   // the same of another computer, and its orchestrator's messages
 let hub = false;                  // the page of a hub: signs in with a header
 let changes = null, diff = null;  // a task's changed files, one file's diff
 
@@ -47,7 +48,7 @@ async function api(path, body) {
     r = await fetch('/api/' + path, { signal: stop.signal, headers: { ...signIn.headers(), ...body && { 'Content-Type': 'application/json' } }, ...body && { method: 'POST', body: JSON.stringify(body) } });
     data = await r.json().catch(e => { if (stop.signal.aborted) throw e; return {}; });
   } catch {
-    throw new Error(body ? "Couldn't reach SkreetOs, so this may not have gone through. Check before trying again." : "Couldn't reach SkreetOs.");
+    throw Object.assign(new Error(body ? "Couldn't reach SkreetOs, so this may not have gone through. Check before trying again." : "Couldn't reach SkreetOs."), { lost: true });
   } finally { clearTimeout(timer); }
   if (r.status === 401) signedOut(token);
   if (!r.ok) throw Object.assign(new Error(data.error || 'SkreetOs answered with an error (' + r.status + ').'), { secret: data.secret });
@@ -55,17 +56,17 @@ async function api(path, body) {
 }
 
 // Runs a change with its button disabled, and says how it went. The answer when it worked, else false.
-async function act(button, path, body) {
-  body = { ...body };   // what was checked is what Send anyway sends, even if you keep typing
+const act = (button, path, body) => attempt(button, { ...body }, b => api(path, b), r => { toast(r.message || 'Done'); return r; });
+
+// body: what was checked is what Send anyway sends, even if you keep typing.
+async function attempt(button, body, send, done) {
   if (button) button.disabled = true;
   try {
-    const r = await api(path, body).catch(async e => {
+    const r = await send(body).catch(async e => {
       if (!e.secret) throw e;
-      return await sendAnyway(e.secret) ? api(path, { ...body, sendAnyway: true }) : null;
+      return await sendAnyway(e.secret) ? send({ ...body, sendAnyway: true }) : null;
     });
-    if (!r) return false;   // Edit: the text is still in its box
-    toast(r.message || 'Done');
-    return r;
+    return r ? done(r) : false;   // null: Edit, and the text is still in its box
   }
   catch (e) { toast(e.message, true); return false; }
   finally { if (button) button.disabled = false; }
@@ -243,20 +244,23 @@ async function loadDetail(id) {
   if (detail === want && view.name === 'task') redraw();
 }
 
+// A task here goes by its number, one of another computer by its uid.
+const taskPath = id => (isUid(id) ? 'v2/tasks/' : 'tasks/') + encodeURIComponent(id);
+
 // The list stays while you go through its files, and is read again each time it's opened.
 async function loadChanges(id) {
   const want = changes = { id, data: changes?.id === id ? changes.data : null };
-  try { want.data = await api(`tasks/${encodeURIComponent(id)}/changes`); } catch (e) { want.problem = e.message; }
+  try { want.data = await api(taskPath(id) + '/changes'); } catch (e) { want.problem = e.message; }
   if (changes === want && view.name === 'changes') redraw();
 }
 
 async function loadDiff(id, file) {
   const want = diff = { id, file };
-  try { want.data = await api(`tasks/${encodeURIComponent(id)}/diff?file=${encodeURIComponent(file)}`); } catch (e) { want.problem = e.message; }
+  try { want.data = await api(`${taskPath(id)}/diff?file=${encodeURIComponent(file)}`); } catch (e) { want.problem = e.message; }
   if (diff === want && view.name === 'diff') redraw();
 }
 
-// ---------------- the hub's other computers, to look at only ----------------
+// ---------------- the hub's other computers ----------------
 const others = () => state.computers.filter(c => !c.here);
 const computer = uid => state.computers.find(c => c.uid === uid);
 const nameOf = uid => computer(uid)?.name || 'another computer';
@@ -270,25 +274,167 @@ function presence(c) {
 const computerHead = c => h('h2.computer', null, h('span.dot.' + (c.online ? 'Online' : 'Idle'), null, c.name), presence(c));
 // This hub's own part of a list. Only when there are others, so a page without any looks as it always did.
 const ownHead = () => { const c = state.computers.find(c => c.here); return c && others().length > 0 && h('h2.computer', null, h('span.dot.Online', null, c.name), h('span.end', null, 'This hub')); };
-const lookOnly = uid => h('p.note', null, `This is on ${nameOf(uid)}. You can only look at it here; to change it, use SkreetOs on that computer.`);
+
+const usable = uid => computer(uid)?.control === 'on';
+// Why it can't be used from here, or that what you do has to wait. Nothing when it's simply there.
+function controlNote(uid) {
+  const c = computer(uid), problem = controlProblem(c, nameOf(uid));
+  return problem ? h('p.note', null, problem) : !c.online && h('p.note', null, `${c.name} is offline. What you send or change here waits on the hub until it's back.`);
+}
+
+const hubOrders = orders(api);
+const written = {};   // what was sent from this page, by command id: a message that wasn't delivered can be put back. Only in memory
+const hidden = new Set((() => { try { return JSON.parse(localStorage.getItem('skreetos-hidden')) || []; } catch { return []; } })());
+function hide(id) {
+  hidden.add(id);
+  delete written[id];
+  try { localStorage.setItem('skreetos-hidden', JSON.stringify([...hidden].slice(-200))); } catch {}
+}
+
+// Asks another computer for something, and says how far it got. The command when it was done or is on its way, else false.
+// more: expect (the value you saw), files, draft. from: the view whose text this is.
+const unsure = {};    // the same for what was sent without hearing back, by command id
+const order = (button, target, command, args, more, from) => attempt(button, { target, command, args, ...more }, b => hubOrders.send(b).catch(e => {
+  const had = e.id && state.commands.find(c => c.id === e.id);
+  if (had) { hubOrders.seen([e.id]); return had; }   // the answers got lost, but the live updates say it's there
+  if (e.id && from) unsure[e.id] = sent(from, args, more);
+  throw e;
+}), c => {
+  toast(commandState(c, nameOf(c.owner), computer(c.owner)?.online, time(c.expiresUtc)), isBad(c));
+  if (from && isTaken(c)) written[c.id] = sent(from, args, more);
+  if (!isTaken(c)) {   // you just read why, and the text is still in its box; the hub has deleted its files
+    if (more?.files?.length) uploadAgain(Object.values(attached).flat().filter(f => more.files.includes(f.id)));
+    if (c.state !== 'Unknown') hide(c.id);
+    return false;
+  }
+  if (!state.commands.some(x => x.id === c.id)) state.commands = [c, ...state.commands];   // until the live update has it
+  return c;
+});
+
+const sent = (from, args, more) => ({ from, text: args.text ?? args.prompt, files: more?.files || [], form: from === 'new' && drafts.new ? { ...drafts.new } : null });
+// A message whose answers were lost turns out to be there: it leaves its box, unless you changed it meanwhile.
+// One that wasn't done stays in its box, or can be sent again from its card when the box has something else now.
+function gotThrough(c) {
+  const id = c.id, u = unsure[id];
+  if (!u) return;
+  delete unsure[id];
+  written[id] = u;
+  const same = (u.from === 'new' ? drafts.new?.prompt.trim() : drafts[u.from]?.trim() || '') === u.text.trim();
+  if (!isTaken(c)) {
+    if (u.files.length) uploadAgain((attached[u.from] || []).filter(f => u.files.includes(f.id)));
+    if (same && c.state !== 'Unknown') hide(id);
+    toast(commandState(c, nameOf(c.owner), computer(c.owner)?.online, time(c.expiresUtc)), true);
+    return;
+  }
+  forgetFiles(u.from, (attached[u.from] || []).filter(f => u.files.includes(f.id)));
+  if (!same) { toast('Your first message did get through. What you wrote since is still here.'); return; }
+  if (u.from === 'new') {
+    delete drafts.new;
+    if (view.name === 'new') location.hash = 'tasks';
+  } else {
+    delete drafts[u.from];
+    if (view.draft === u.from) { box.value = ''; grow(); }
+  }
+  toast('Your message did get through.');
+}
+
+// One thing that was asked for: how far it is, Cancel while it waits, and what to do when it wasn't done.
+function commandCard(c) {
+  const mine = written[c.id], again = isBad(c) && c.command !== 'chat.stop' && mine?.text;
+  return h('div.card.command' + (isBad(c) ? '.undone' : ''), null,
+    h('div.meta', null, h('span.dot.' + (isBad(c) ? 'Error' : c.state === 'Delivered' ? 'Working' : 'Idle'), null, commandNames[c.command] || 'Command'), h('span.end', null, time(c.atUtc))),
+    (c.text || mine?.text) && h('p', null, (c.text || mine.text).slice(0, 200)),
+    h('p.meta', null, commandState(c, nameOf(c.owner), computer(c.owner)?.online, time(c.expiresUtc))),
+    (c.state === 'Waiting' || isBad(c)) && h('div.row', null,
+      c.state === 'Waiting' && button('', 'Cancel', b => act(b, `v2/commands/${c.id}/cancel`, {})),
+      again && button('.main', 'Edit and send again', () => {
+        hide(c.id);
+        if (mine.from === 'new') { const now = drafts.new;   // what you were writing meanwhile stays, and so do its files
+          drafts.new = now?.prompt.trim() ? { ...now, prompt: now.prompt + '\n\n' + mine.text } : { ...newDraft(), ...mine.form, prompt: mine.text, draft: now?.draft || draftId() };
+          location.hash = 'new'; return;
+        }
+        drafts[mine.from] = [drafts[mine.from], mine.text].filter(Boolean).join('\n\n');
+        if (view.draft === mine.from) { box.value = drafts[mine.from]; grow(); box.focus(); draw(); } else location.hash = mine.from;
+      }),
+      isBad(c) && button('', 'Hide', () => { hide(c.id); badge(); draw(); })));
+}
+// What waits, is being done or wasn't done; oldest first, as it runs.
+const asked = which => state.commands.filter(c => (isOpen(c) || isBad(c)) && !hidden.has(c.id) && c.owner !== ownUid() && which(c)).reverse();
+const ownUid = () => state.computers.find(c => c.here)?.uid;
+const undone = () => asked(isBad).length;
+function askedLine(uid) {
+  const open = asked(c => c.about === uid && isOpen(c)).length, bad = asked(c => c.about === uid && isBad(c)).length;
+  return [open > 0 && h('p.meta', null, open === 1 ? '1 thing you asked for is on its way' : open + ' things you asked for are on their way'), bad > 0 && h('p.meta.critical', null, bad === 1 ? '1 thing you asked for wasn’t done' : bad + ' things you asked for weren’t done')];
+}
+
+// A chat that waits for review counts as read once you open it here, as it does on the computer itself.
+let readNow = null;
+function markRead(a) {
+  const c = computer(a.owner);
+  if (a.tone !== 'Review') { if (readNow === a.uid) readNow = null; return; }
+  if (readNow === a.uid || document.hidden || !c?.online || c.control !== 'on') return;
+  readNow = a.uid;
+  hubOrders.send({ target: a.owner, command: 'chat.read', args: { chat: a.uid } }).catch(() => {});
+}
+
+function renameTask(t) {
+  const title = h('input', { value: t.title, maxLength: 160, required: true, autocomplete: 'off', enterKeyHint: 'done' });
+  const ask = h('dialog', { 'aria-label': 'Rename task' }, h('h2', null, 'Rename ' + t.key), h('form', { onsubmit: async e => {
+    e.preventDefault();
+    if (title.value.trim() === t.title || await order(e.target.querySelector('button.main'), t.owner, 'task.rename', { task: t.uid, title: title.value.trim() }, { expect: t.title })) ask.close();
+  } }, h('label', null, 'Title', title), h('div.row', null, h('button.main', null, 'Rename'), button('', 'Cancel', () => ask.close()))));
+  ask.addEventListener('close', () => { ask.remove(); redraw(); });
+  document.body.append(ask);
+  ask.showModal();
+  title.focus();
+}
 
 const copiedTaskCard = t => h('a.card', { href: '#ptask/' + t.uid }, taskMeta(t), h('h2', null, t.title),
   t.agents.slice(-2).map(a => h('p.meta', null, h('span.dot.' + (a.tone || 'Idle'), null, a.text))),
-  t.schedule && h('p.meta', null, t.schedule));
+  t.schedule && h('p.meta', null, t.schedule), askedLine(t.uid));
 
 const copiedChatCard = c => h('a.card', { href: '#pchat/' + c.uid },
   h('div.meta', null, h('span.dot.' + (c.tone || 'Idle'), null, c.state), c.taskKey && h('span.mono', null, c.taskKey), h('span.end', null, c.tool)),
-  h('h2', null, c.name), c.title && c.title !== c.name && h('p', null, c.title), c.activity ? h('p.meta', null, c.activity) : !c.tone && h('p.meta', null, 'Used ', agoText(c.lastActiveUtc)));
+  h('h2', null, c.name), c.title && c.title !== c.name && h('p', null, c.title), c.activity ? h('p.meta', null, c.activity) : !c.tone && h('p.meta', null, 'Used ', agoText(c.lastActiveUtc)), askedLine(c.uid));
+
+// Answers that are on their way or were given, by request: a live update draws its buttons again, and only the first tap counts.
+const answers = {};   // true while it's being sent, then its command's id
+const answered = id => answers[id] === true || state.commands.some(c => c.id === answers[id] && isTaken(c));
 
 function copiedApproval(p) {
-  const left = h('span.end.countdown');
+  const left = h('span.end.countdown'), once = b => { b.disabled = answered(p.id); return b; };
+  const answer = choice => async b => {
+    if (answered(p.id)) return;
+    answers[p.id] = true;
+    const c = await order(b, p.owner, 'approval.answer', { approval: p.id, choice });
+    if (c) answers[p.id] = c.id; else delete answers[p.id];
+    redraw();
+  };
   left.dataset.until = p.expiresUtc;
   return h('div.card' + (p.risk === 'High' ? '.high' : ''), null,
     h('div.meta', null, h('span.dot.NeedsYou', null, p.agent + ' asks'), left),
     h('h3', null, inline(p.summary || p.tool)),
     p.risk !== 'Low' && h('p' + (p.risk === 'High' ? '.critical' : '.p-high'), null, (p.risk === 'High' ? 'High risk' : 'Check') + (p.riskReason ? ': ' + p.riskReason : '')),
     p.detail && h('pre.wrap', null, p.detail), p.folder && h('p.meta.mono', null, p.folder),
-    h('p.note', null, `Answer it on ${nameOf(p.owner)}.`));
+    !usable(p.owner) ? h('p.note', null, `Answer it on ${nameOf(p.owner)}. ${controlProblem(computer(p.owner), nameOf(p.owner))}`) : h('div.row', null,
+      once(p.risk === 'High' ? confirmButton('allow ' + p.id, '', 'Allow once', 'Tap again to allow', answer('allow')) : button('.main', 'Allow once', answer('allow'))),
+      once(button('', 'Deny', answer('deny'))),
+      p.canStop && once(button('.bad', 'Deny and stop', answer('stop')))));
+}
+
+// A computer's orchestrator chat.
+async function loadPlanning(c) {
+  const want = planning;
+  if (want.loading) return;
+  want.loading = true;
+  try { want.messages = await api(`v2/computers/${encodeURIComponent(c.uid)}/orchestrator`); want.problem = null; want.rev = c.orchestratorRev; }
+  catch (e) {
+    want.problem = e.message;
+    want.failed = Date.now();
+    setTimeout(() => planning === want && view.name === 'pplan' && redraw(), copyRetry);   // which asks again
+  }
+  want.loading = false;
+  if (planning === want && view.name === 'pplan') redraw();
 }
 
 async function loadCopiedDetail(uid) {
@@ -356,7 +502,7 @@ const views = {
     const shown = state.tasks.filter(groups[filter]), all = [...state.tasks, ...state.otherTasks];
     const notice = state.computers.find(c => c.here)?.notice;
     return {
-      title: 'Tasks', tab: 'tasks', parts: ['tasks', 'computers', 'otherTasks'],
+      title: 'Tasks', tab: 'tasks', parts: ['tasks', 'computers', 'otherTasks', 'commands'],
       action: { label: 'New task', run: () => location.hash = 'new' },
       nodes: [
         newAgent(),
@@ -369,7 +515,7 @@ const views = {
         !shown.length && h('p.empty', null, !loaded ? 'Loading…' : filter === 'Open' ? 'No open tasks. Tap New task to file one.' : 'Nothing here.'),
         others().map(c => {
           const theirs = state.otherTasks.filter(t => t.owner === c.uid && groups[filter](t));
-          return [computerHead(c), theirs.map(copiedTaskCard), !theirs.length && h('p.none', null, c.copiedUtc ? filter === 'Open' ? 'No open tasks.' : 'Nothing here.' : 'Nothing copied yet.')];
+          return [computerHead(c), asked(x => x.owner === c.uid && x.command === 'task.create').map(commandCard), theirs.map(copiedTaskCard), !theirs.length && h('p.none', null, c.copiedUtc ? filter === 'Open' ? 'No open tasks.' : 'Nothing here.' : 'Nothing copied yet.')];
         })
       ]
     };
@@ -410,15 +556,30 @@ const views = {
     const t = state.otherTasks.find(t => t.uid === uid), c = t && computer(t.owner);
     if (!t) return { title: 'Task', tab: 'tasks', back: 'tasks', parts: ['otherTasks'], nodes: [h('p.empty', null, loaded ? 'The hub has no copy of that task any more.' : 'Loading…')] };
     if (copyDetail?.uid !== uid) loadCopiedDetail(uid);
-    const d = copyDetail.data;
+    const d = copyDetail.data, on = usable(t.owner), running = t.agents.some(a => a.tone === 'Working' || a.tone === 'NeedsYou');
+    const change = (command, args, expect) => b => order(b, t.owner, command, { task: uid, ...args }, expect == null ? {} : { expect });
     return {
-      title: t.key, tab: 'tasks', back: 'tasks', parts: ['otherTasks', 'computers'],
+      title: t.key, tab: 'tasks', back: 'tasks', parts: ['otherTasks', 'computers', 'commands'],
       nodes: [
-        c && computerHead(c), h('h2', null, t.title), taskMeta(t), t.schedule && h('p.meta', null, t.schedule), lookOnly(t.owner),
+        c && computerHead(c), h('h2', null, t.title), taskMeta(t), t.schedule && h('p.meta', null, t.schedule), controlNote(t.owner), asked(x => x.about === uid).map(commandCard),
         d?.summary && h('p.lead', null, d.summary),
         t.agents.length > 0 && h('p.section', null, 'Agents'),
         t.agents.map(a => h(a.chatUid ? 'a.card' : 'div.card', { href: a.chatUid && '#pchat/' + a.chatUid }, h('span.dot.' + (a.tone || 'Idle'), null, a.text))),
-        t.branch && h('p.section', null, 'Branch'), t.branch && h('p.mono.meta', null, t.branch),
+        t.branch && h('p.section', null, on && t.worktree ? 'Changes' : 'Branch'),
+        t.branch && (on && t.worktree && c.online ? h('a.card', { href: '#changes/' + uid }, h('h2', null, 'Review changes'), h('p.meta.mono', null, t.branch)) : h('p.mono.meta', null, t.branch)),
+        on && t.worktree && !c.online && h('p.none', null, `Its changes can be shown while ${c.name} is online.`),
+        on && h('p.section', null, 'Move to'),
+        on && h('div.row', null, t.moves.map(to => {
+          const go = change('task.move', { to }, t.status);
+          return to === 'Cancelled' ? confirmButton('cancel ' + uid, '.bad', 'Cancelled', 'Tap again to cancel the task', go) : button('', columns[to], go);
+        })),
+        on && !running && h('p.section', null, closed(t) ? 'Reopen it with a new agent' : 'Start an agent on its prompt'),
+        on && !running && h('div.row', null, c.providers.map(p => confirmButton('launch ' + uid + p.id, '', p.name, 'Tap again to start ' + p.name, change('task.launch', { provider: p.id })))),
+        on && h('p.section', null, 'Task'),
+        on && h('div.row', null, button('', t.pinned ? 'Unpin' : 'Pin', change('task.pin', { pinned: !t.pinned }, String(t.pinned))), button('', 'Rename', () => renameTask(t))),
+        on && h('p.section', null, 'Priority'),
+        on && h('div.filters', { role: 'group', 'aria-label': 'Priority' }, ['critical', 'high', 'medium', 'low'].map(p =>
+          h('button', { type: 'button', 'aria-pressed': String(p === t.priority), onclick: e => p !== t.priority && change('task.priority', { priority: p }, t.priority)(e.currentTarget) }, p[0].toUpperCase() + p.slice(1)))),
         d?.prompt && h('p.section', null, 'Prompt'), d?.prompt && h('pre.wrap', null, d.prompt),
         d?.folder && h('p.section', null, 'Folder'), d?.folder && h('p.mono.meta', null, d.folder)
       ]
@@ -431,20 +592,46 @@ const views = {
     if (copy?.uid !== uid) copy = { uid };
     if (!a.rev) copy = { uid };   // turned off meanwhile: what was read goes too
     else if (copyDue(a)) loadCopy(a);
-    const working = a.tone === 'Working' || a.tone === 'NeedsYou';
+    const working = a.tone === 'Working' || a.tone === 'NeedsYou', on = usable(a.owner), open = !c?.online || a.open;   // offline: found out when it's back
+    markRead(a);
     return {
-      title: a.name, tab: 'agents', back: 'agents', parts: ['otherChats', 'otherApprovals', 'computers'], follow: true,
+      title: a.name, tab: 'agents', back: 'agents', parts: ['otherChats', 'otherApprovals', 'computers', 'commands'], follow: true,
+      composer: on && open ? { hint: !c.online ? `Message for when ${c.name} is back` : working ? 'Queue a message for after this turn' : 'Message ' + a.name, attach: uid, hub: true,
+        send: (text, files) => order($('send'), a.owner, 'chat.send', { chat: uid, text }, { files }, 'pchat/' + uid) } : null,
       nodes: [
         c && computerHead(c),
         h('div.meta', null, h('span.dot.' + (a.tone || 'Idle'), null, a.state), h('span', null, a.tool), a.taskUid && h('a.mono', { href: '#ptask/' + a.taskUid }, a.taskKey || 'Task')),
-        lookOnly(a.owner),
+        controlNote(a.owner),
+        on && !open && h('p.note', null, `This chat isn't open on ${c.name}. Open it there to go on with it, or start a new agent.`),
         !a.rev && h('p.empty', null, !c?.chatText ? `${nameOf(a.owner)} doesn't copy its chat messages. To see them here, turn it on there: Settings → Connections → SkreetOs hub → Also copy chat messages.` : 'No messages of this chat were copied yet.'),
         a.rev && copy.earlier && h('div.row.middle', null, button('', 'Show earlier messages', loadEarlier)),
         a.rev && copy.first > 0 && !copy.earlier && h('p.none', null, 'Older messages are only on that computer.'),
         a.rev && (copy.messages?.map(message) ?? h('p.empty', null, copy.problem || 'Loading…')),
         a.rev && copy.messages && copy.problem && h('p.note', null, 'The newest messages couldn’t be loaded: ' + copy.problem),
         state.otherApprovals.filter(p => p.chatUid === uid).map(copiedApproval),
-        working && h('p.meta', null, h('span', null, a.activity), a.queued > 0 && h('span', null, a.queued + ' queued'))
+        asked(x => x.about === uid).map(commandCard),
+        working && h('p.meta', null, h('span', null, a.activity), a.queued > 0 && h('span', null, a.queued + ' queued')),
+        working && on && a.turnId && h('div.row', null, confirmButton('stop ' + a.turnId, '.bad', 'Stop', 'Tap again to stop it', b => order(b, a.owner, 'chat.stop', { chat: uid, turn: a.turnId })))
+      ]
+    };
+  },
+
+  // The orchestrator of another computer: it plans with that computer's own projects.
+  pplan(uid) {
+    const c = computer(uid);
+    if (!c || c.here) return { title: 'Orchestrator', tab: 'chat', back: 'chat', parts: ['computers'], nodes: [h('p.empty', null, loaded ? "That computer isn't on this hub any more." : 'Loading…')] };
+    if (planning?.uid !== uid) planning = { uid, rev: false };   // read once, also when nothing was said
+    if (planning.rev !== c.orchestratorRev && !(Date.now() - planning.failed < copyRetry)) loadPlanning(c);
+    return {
+      title: 'Orchestrator', tab: 'chat', back: 'chat', parts: ['computers', 'commands'], follow: true,
+      composer: usable(uid) ? { hint: c.online ? `What should ${c.name} do?` : `Message for when ${c.name} is back`, busy: c.online && c.orchestratorBusy,
+        send: text => order($('send'), uid, 'orchestrator.send', { text }, {}, 'pplan/' + uid) } : null,
+      nodes: [
+        computerHead(c), controlNote(uid),
+        planning.messages?.map(message) ?? h('p.empty', null, planning.problem || 'Loading…'),
+        planning.messages?.length === 0 && !c.orchestratorBusy && h('p.empty', null, 'Nothing was said to it yet.'),
+        c.online && c.orchestratorBusy && h('p.meta', null, h('span.dot.Working', null, 'Thinking…')),
+        asked(x => x.owner === uid && x.command === 'orchestrator.send').map(commandCard)
       ]
     };
   },
@@ -453,7 +640,7 @@ const views = {
     if (changes?.id !== id || changes.stale) loadChanges(id);
     const d = changes.data, problem = changes.problem || d?.problem;
     return {
-      title: 'Changes', tab: 'tasks', back: 'task/' + id, parts: [],
+      title: 'Changes', tab: 'tasks', back: (isUid(id) ? 'ptask/' : 'task/') + id, parts: [],
       action: { label: 'Refresh', run: () => { loadChanges(id); toast('Reading the changes…'); } },
       nodes: [
         d && h('p.meta', null, h('span', null, d.files === 1 ? '1 file' : d.files + ' files'), h('span.mono.counts', null, counts(d)),
@@ -489,8 +676,14 @@ const views = {
   // #new files a task and can start an agent on it; #new/agent is the same form, cut down to starting one.
   new(what) {
     const agent = what === 'agent';
-    const o = state.options, d = drafts.new ||= { prompt: '', title: '', priority: '', launch: true, worktree: false, draft: draftId() };
-    d.folder ||= o.folder; d.provider ||= o.provider;
+    const o = state.options, d = drafts.new ||= newDraft();
+    const places = others().filter(c => c.control === 'on'), there = places.find(c => c.uid === d.computer);   // another computer; none = this one
+    const gone = !!d.computer && !there;   // it was meant for one that can't be used any more: never quietly for this one instead
+    d.folder ||= o.folder;
+    const agents = there ? [{ id: '', name: 'As set there' }, ...there.providers] : o.providers;
+    if (there ? !agents.some(p => p.id === d.provider) : !d.provider) d.provider = there ? '' : o.provider;
+    if (there && !there.projects.some(p => p.uid === d.project)) d.project = there.projects[0]?.uid;
+    const stored = there ? 'v2/chats/' : 'agents/';
     const keep = k => e => { d[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; };
     const pick = (k, items) => h('select', { onchange: keep(k) }, items.map(([v, text]) => h('option', { value: v, selected: v === d[k] }, text)));
     const known = h('input', { value: d.folder || '', required: true, spellcheck: false, autocapitalize: 'off', placeholder: '~/projects/app', oninput: keep('folder') });
@@ -498,27 +691,41 @@ const views = {
     known.setAttribute('list', 'folders');   // the property is read-only
     return {
       title: agent ? 'New agent' : 'New task', tab: agent ? 'agents' : 'tasks', back: agent ? 'agents' : 'tasks', parts: [],
-      attach: { to: d.draft, key: 'new', box: files },
+      attach: { to: d.draft, at: stored + d.draft, key: 'new', box: files },
       nodes: [h('form', { onsubmit: async e => {
         e.preventDefault();
         const sent = [...attached.new || []], launch = agent || d.launch, here = view.key;
         if (sent.length && !launch) { toast('Photos go to the agent when it starts. Tick Start the agent now, or remove them.', true); return; }
-        if (!filesReady(sent)) return;
-        const r = await act(e.target.querySelector('button.main'), 'tasks', { ...d, launch, files: sent.map(f => f.id) });
-        if (!r) return;   // everything stays to try again
+        if (!filesReady(sent) || gone || sending.has('new')) return;
+        const send = e.target.querySelector('button.main'), { computer: at, project, ...own } = d, ids = sent.map(f => f.id);
+        sending.add('new');   // the form may be drawn again meanwhile, with a button that works
+        let r;
+        try { r = !there ? await act(send, 'tasks', { ...own, launch, files: ids })
+          : await order(send, there.uid, 'task.create', { project: d.project, prompt: d.prompt, title: agent ? '' : d.title, priority: agent ? '' : d.priority, provider: d.provider, launch, worktree: d.worktree },
+              { files: ids, ...ids.length && { draft: d.draft } }, 'new'); }
+        finally { sending.delete('new'); }
+        const again = () => { if (view.name === 'new' && !send.isConnected) draw(); };   // drawn meanwhile, with its button off
+        if (!r) { again(); return; }   // everything stays to try again
         forgetFiles('new', sent);
         for (const f of [...attached.new]) removeFile('new', f);   // added while it was being sent
         delete drafts.new;
-        if (view.key !== here) return;
+        if (view.key !== here) { again(); return; }
         filter = 'Open';
         started = r.agentId;
         location.hash = r.agentId ? 'agent/' + r.agentId : agent ? 'agents' : 'tasks';
       } },
+        (places.length > 0 || gone) && h('label', null, 'Computer', h('select', { onchange: e => {
+          d.computer = e.target.value; d.provider = '';
+          draw();
+          for (const f of attached.new || []) moveUpload(f, view.attach);   // they wait where the message goes
+        } }, [{ uid: '', name: (state.computers.find(c => c.here)?.name || 'This hub') + ' · this hub', online: true }, ...places, ...gone ? [{ uid: d.computer, name: nameOf(d.computer) + ' · can’t be used', online: true }] : []].map(c => h('option', { value: c.uid, selected: c.uid === d.computer }, c.name + (c.online ? '' : ' · offline'))))),
+        gone && h('p.problem', { role: 'alert' }, controlProblem(computer(d.computer), nameOf(d.computer)) + ' Or pick another computer.'),
+        there && !there.online && h('p.note', null, `${there.name} is offline. This waits on the hub until it's back: up to a day with an agent, else a week.`),
         h('label', null, agent ? 'First message' : 'What should be done?', h('textarea', { rows: agent ? 5 : 6, maxLength: 20000, required: true, value: d.prompt, oninput: keep('prompt') })),
         files,
         h('div.row', null,
           button('', 'Add photos', () => pickFiles('image/*')),
-          button('', 'Add project', async () => {
+          !there && button('', 'Add project', async () => {
             const folder = await addProject();
             if (!folder) return;
             d.folder = folder;
@@ -527,14 +734,15 @@ const views = {
           })),
         !agent && h('label', null, 'Title (optional)', h('input', { maxLength: 160, value: d.title, oninput: keep('title') })),
         // On Linux this page is SkreetOs's own window, so a folder it doesn't know yet can be typed in.
-        o.anyFolder
+        there ? h('label', null, 'Project', there.projects.length ? pick('project', there.projects.map(p => [p.uid, p.name])) : h('p.note', null, `${there.name} has no projects yet. Start one there first.`))
+          : o.anyFolder
           ? h('label', null, 'Project folder', known, h('datalist', { id: 'folders' }, o.folders.map(f => h('option', { value: f }))))
           : h('label', null, 'Project folder', pick('folder', o.folders.map(f => [f, folderName(f) + ' · ' + f]))),
         !agent && h('label', null, 'Priority', pick('priority', [['', 'Automatic'], ['critical', 'Critical'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']])),
-        h('label', null, 'Agent', pick('provider', o.providers.map(p => [p.id, p.name]))),
+        h('label', null, 'Agent', pick('provider', agents.map(p => [p.id, p.name]))),
         !agent && h('label.check', null, h('input', { type: 'checkbox', checked: d.launch, onchange: keep('launch') }), 'Start the agent now'),
         h('label.check', null, h('input', { type: 'checkbox', checked: d.worktree, onchange: keep('worktree') }), 'Work in its own git worktree'),
-        h('div.row', null, h('button.main', null, agent ? 'Start agent' : 'Create task')))]
+        h('div.row', null, h('button.main', { disabled: gone || !!there && !there.projects.length || sending.has('new') }, agent ? 'Start agent' : 'Create task')))]
     };
   },
 
@@ -542,14 +750,14 @@ const views = {
     const rank = { Error: 0, NeedsYou: 1, Review: 2, Working: 3 };
     const sorted = list => [...list].sort((a, b) => (rank[a.tone] ?? 4) - (rank[b.tone] ?? 4)), list = sorted(state.agents);
     return {
-      title: 'Agents', tab: 'agents', parts: ['agents', 'computers', 'otherChats'],
+      title: 'Agents', tab: 'agents', parts: ['agents', 'computers', 'otherChats', 'commands'],
       nodes: [newAgent(), ownHead(), list.map(a => h('a.card', { href: '#agent/' + a.id },
         h('div.meta', null, h('span.dot.' + a.tone, null, a.state), a.taskKey && h('span.mono', null, a.taskKey), h('span.end', null, a.tool)),
         h('h2', null, a.name), h('p', null, a.title), a.activity && h('p.meta', null, a.activity))),
         !list.length && h('p.empty', null, loaded ? 'No agents are open.' : 'Loading…'),
         others().map(c => {
           const theirs = state.otherChats.filter(x => x.owner === c.uid), open = sorted(theirs.filter(x => x.tone || x.state === 'Was working')), rest = theirs.filter(x => !open.includes(x));
-          return [computerHead(c), open.map(copiedChatCard),
+          return [computerHead(c), asked(x => x.owner === c.uid && x.command === 'task.create').map(commandCard), open.map(copiedChatCard),
             rest.length > 0 && h('details.more', null, h('summary', null, rest.length === 1 ? '1 chat that isn’t open' : rest.length + ' chats that aren’t open'), rest.map(copiedChatCard)),
             !theirs.length && h('p.none', null, c.copiedUtc ? 'No chats in the last 30 days.' : 'Nothing copied yet.')];
         })]
@@ -580,7 +788,7 @@ const views = {
 
   needs() {
     return {
-      title: 'Needs you', tab: 'needs', parts: ['needs', 'approvals', 'tasks', 'computers', 'otherNeeds', 'otherApprovals'],
+      title: 'Needs you', tab: 'needs', parts: ['needs', 'approvals', 'tasks', 'computers', 'otherNeeds', 'otherApprovals', 'commands'],
       nodes: [
         state.approvals.map(approvalCard),
         state.needs.map(x => h('div.card', null,
@@ -591,14 +799,17 @@ const views = {
             state.tasks.some(t => t.id === x.taskId) && button('', 'Open ' + x.taskKey, () => location.hash = 'task/' + x.taskId),
             button('', 'Done', b => act(b, `needs/${x.id}/done`))))),
         others().map(c => {
-          const asks = state.otherApprovals.filter(p => p.owner === c.uid), needs = state.otherNeeds.filter(x => x.owner === c.uid);
-          return asks.length + needs.length > 0 && [computerHead(c), asks.map(copiedApproval), needs.map(x => h('div.card', null,
+          const asks = state.otherApprovals.filter(p => p.owner === c.uid), needs = state.otherNeeds.filter(x => x.owner === c.uid), mine = asked(x => x.owner === c.uid), on = usable(c.uid);
+          return asks.length + needs.length + mine.length > 0 && [computerHead(c), asks.length + needs.length > 0 && controlNote(c.uid), asks.map(copiedApproval), needs.map(x => h('div.card', null,
             h('div.meta', null, h('span.dot.NeedsYou', null, x.reason || 'decision'), x.taskKey && h('span.mono', null, x.taskKey), h('span.end', null, time(x.atUtc))),
             h('p', null, x.text),
-            x.taskUid && h('div.row', null, button('', 'Open ' + (x.taskKey || 'task'), () => location.hash = 'ptask/' + x.taskUid)),
-            h('p.note', null, `Answer it on ${c.name}.`)))];
+            h('div.row', null,
+              on && button('.main', 'Reply', () => { drafts['pplan/' + c.uid] = `About ${x.taskKey || '“' + x.text.slice(0, 80) + '”'}: `; location.hash = 'pplan/' + c.uid; }),
+              x.taskUid && button('', 'Open ' + (x.taskKey || 'task'), () => location.hash = 'ptask/' + x.taskUid),
+              on && button('', 'Done', b => order(b, c.uid, 'need.resolve', { need: x.uid })))))
+            , mine.length > 0 && h('p.section', null, 'What you asked for'), mine.map(commandCard)];
         }),
-        !waiting() && h('p.empty', null, loaded ? 'Nothing needs you. Permission requests and decisions show up here.' : 'Loading…')
+        !waiting() && !asked(() => true).length && h('p.empty', null, loaded ? 'Nothing needs you. Permission requests and decisions show up here.' : 'Loading…')
       ]
     };
   },
@@ -606,9 +817,11 @@ const views = {
   chat() {
     const o = state.orchestrator;
     return {
-      title: 'Orchestrator', tab: 'chat', parts: ['orchestrator'], follow: true,
+      title: 'Orchestrator', tab: 'chat', parts: ['orchestrator', 'computers'], follow: true,
       composer: { hint: 'What do you want done?', busy: o.busy, send: text => act($('send'), 'orchestrator', { text }) },
       nodes: [
+        others().length > 0 && h('p.none', null, `This is ${computer(ownUid())?.name || 'this hub'}'s orchestrator. The others:`),
+        others().length > 0 && h('div.filters', { role: 'group', 'aria-label': 'Orchestrators of other computers' }, others().map(c => button('', c.name, () => location.hash = 'pplan/' + c.uid))),
         o.messages.map(message),
         o.busy && h('p.meta', null, h('span.dot.Working', null, 'Thinking…')),
         !o.messages.length && !o.busy && h('p.empty', null, loaded ? 'Describe what you want done. It files the tasks, starts the agents and keeps track.' : 'Loading…')
@@ -662,14 +875,14 @@ function draw() {
   if (!paired) { if (name !== 'pair') [name, rest] = ['pair', []]; }
   else if (name === 'pair' || !Object.hasOwn(views, name)) name = 'tasks';
   const arg = rest.join('/'), key = name + '/' + arg, same = view.key === key;
-  if (!same) { detail = diff = copyDetail = null; if (changes) changes.stale = true; }   // read again each time they're opened
+  if (!same) { detail = diff = copyDetail = null; readNow = null; if (changes) changes.stale = true; }   // read again each time they're opened
   const next = views[name](arg);
   const stick = next.follow && (!same || main.scrollHeight - main.scrollTop - main.clientHeight < 80), top = main.scrollTop;
   const open = same ? [...main.querySelectorAll('details')].map(d => d.open) : [];
   const focused = same ? controls().indexOf(document.activeElement) : -1;
 
   view = { ...next, name, key, draft: next.composer && (name === 'chat' ? 'chat' : key) };
-  if (next.composer?.attach) view.attach = { to: next.composer.attach, key: view.draft, box: $('files') };
+  if (next.composer?.attach) view.attach = { to: next.composer.attach, at: (next.composer.hub ? 'v2/chats/' : 'agents/') + next.composer.attach, key: view.draft, box: $('files') };
   main.replaceChildren(...next.nodes.flat(Infinity).filter(n => n));
   if (!same || next.attach) showFiles();   // a form is drawn anew, the composer stays; before the focus is put back
   main.querySelectorAll('details').forEach((d, i) => { if (open[i]) d.open = true; });
@@ -686,7 +899,7 @@ function draw() {
   if (next.composer) {
     box.placeholder = next.composer.hint;
     box.setAttribute('aria-label', next.composer.hint);
-    $('send').disabled = !!next.composer.busy;
+    $('send').disabled = !!next.composer.busy || sending.has(view.draft);
     $('attach').hidden = !next.composer.attach;
     if (!same) { box.value = drafts[view.draft] || ''; grow(); }
   }
@@ -704,7 +917,7 @@ addEventListener('pointerdown', () => touching = true, true);
 for (const up of ['pointerup', 'pointercancel']) addEventListener(up, () => setTimeout(() => { touching = false; settle(); }, 60), true);
 document.addEventListener('selectionchange', settle);
 
-const waiting = () => state.needs.length + state.approvals.length + state.otherNeeds.length + state.otherApprovals.length;
+const waiting = () => state.needs.length + state.approvals.length + state.otherNeeds.length + state.otherApprovals.length + undone();
 function badge() {
   const n = waiting(), b = $('badge');
   b.hidden = !n; b.textContent = n;
@@ -735,7 +948,12 @@ function connect(all) {
     heard = Date.now(); wait = 1000; $('offline').hidden = true;
     if (!Object.hasOwn(state, part)) return;   // a ping
     state[part] = JSON.parse(data);
-    if (/needs|approvals/i.test(part)) badge();
+    if (part === 'commands') {
+      const found = hubOrders.seen(state.commands.map(c => c.id));
+      state.commands.filter(c => found.includes(c.id)).forEach(gotThrough);
+      for (const c of state.commands) if (!isOpen(c) && !isBad(c)) delete written[c.id];   // done or cancelled: no need to keep its text
+    }
+    if (/needs|approvals|commands/i.test(part)) badge();
     const first = part === 'options' && !loaded;   // options come last in the first batch: everything is here now
     if (first) loaded = true;
     if (first || view.parts.includes(part)) soon();
@@ -808,8 +1026,12 @@ composer.addEventListener('submit', async e => {
   e.preventDefault();
   const text = box.value.trim(), from = view.draft, files = [...attached[from] || []];
   if (!text && !files.length || $('send').disabled || !view.composer) return;
-  if (!filesReady(files)) return;
-  if (!await view.composer.send(text, files.map(f => f.id))) return;   // it stays in the box to try again
+  if (sending.has(from) || !filesReady(files)) return;
+  sending.add(from);
+  let went = false;
+  try { went = await view.composer.send(text, files.map(f => f.id)); }
+  finally { sending.delete(from); $('send').disabled = !!view.composer?.busy || sending.has(view.draft); }
+  if (!went) return;   // it stays in the box to try again
   if (files.length) forgetFiles(from, files);
   if (drafts[from]?.trim() === text) delete drafts[from];
   if (view.draft === from && box.value.trim() === text) { box.value = ''; grow(); }
@@ -822,6 +1044,7 @@ const maxFile = 2 * 1024 ** 3, maxFiles = 20;   // as in RemoteUploads.cs
 const size = n => n < 1024 ** 2 ? Math.max(1, Math.round(n / 1024)) + ' KB' : n < 1024 ** 3 ? (n / 1024 ** 2).toFixed(1) + ' MB' : (n / 1024 ** 3).toFixed(1) + ' GB';
 
 // Unlike crypto.randomUUID, this also works without HTTPS. RemoteUploads.IsDraft knows the shape.
+const newDraft = () => ({ prompt: '', title: '', priority: '', launch: true, worktree: false, draft: draftId() });
 const draftId = () => 'new-' + [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 
 function showFiles() {
@@ -841,11 +1064,11 @@ function showThumb(f) {
 
 function addFiles(files) {
   if (!view.attach) return;
-  const { to: agent, key } = view.attach, list = attached[key] ||= [];
+  const { at, key } = view.attach, list = attached[key] ||= [];
   for (const file of files) {
     if (list.length >= maxFiles) { toast(`Up to ${maxFiles} files fit in one message.`, true); break; }
     if (file.size > maxFile) { toast(file.name + ' is over 2 GB.', true); continue; }
-    const f = { file, agent, state: h('span.state', null, 'Waiting'), thumb: h('span.thumb', { 'aria-hidden': 'true' }) };
+    const f = { file, at, state: h('span.state', null, 'Waiting'), thumb: h('span.thumb', { 'aria-hidden': 'true' }) };
     f.retry = button('.quiet', 'Retry', () => queueUpload(f));
     f.retry.hidden = true;
     f.row = h('div.file', null, f.thumb, h('span.name', null, file.name), f.state, f.retry,
@@ -857,7 +1080,7 @@ function addFiles(files) {
   showFiles();
 }
 
-const discard = f => api(`agents/${f.agent}/discard`, { file: f.id }).catch(() => {});   // otherwise the PC clears it after a day
+const discard = f => api(f.at + '/discard', { file: f.id }).catch(() => {});   // otherwise the PC clears it after a day
 
 function removeFile(key, f) {
   forgetFiles(key, [f]);
@@ -872,6 +1095,18 @@ function forgetFiles(key, files) {
   for (const f of files) if (f.src) { URL.revokeObjectURL(f.src); f.src = null; }
   showFiles();
 }
+
+// The message goes to another computer now, so its files have to wait somewhere else.
+function moveUpload(f, to) {
+  if (!to || f.at === to.at) return;
+  if (f.id) discard(f);
+  f.at = to.at;
+  if (f.id || f.failed) { f.id = null; queueUpload(f); }
+  // else it's on its way or waiting: startUpload sees that the place changed
+}
+
+// The hub deletes a message's files once it's over, so what's still in the box goes there again.
+function uploadAgain(files) { for (const f of files) if (!f.removed) { discard(f); f.id = null; queueUpload(f); } }
 
 // Whether a message with these files can go; says why not.
 function filesReady(files) {
@@ -902,7 +1137,9 @@ const startUpload = uploadQueue(async f => {
     }
     show('0%');
     f.headers = signIn.headers();
-    f.id = await sendFile(f, `/api/agents/${encodeURIComponent(f.agent)}/files?name=${encodeURIComponent(f.file.name)}`, show);
+    const at = f.at, id = await sendFile(f, `/api/${f.at}/files?name=${encodeURIComponent(f.file.name)}`, show);
+    if (f.at !== at) { api(at + '/discard', { file: id }).catch(() => {}); queueUpload(f); return; }   // it has to wait elsewhere now
+    f.id = id;
     show(size(f.file.size));
     if (f.removed) discard(f);
   } catch (e) {

@@ -334,7 +334,7 @@ namespace SkreetOs
             return await LaunchFromPhone(r.Launch, r.Provider, (provider, prefs) => new NewTaskRequest
             {
                 Prompt = r.Prompt, Folder = folder, Title = string.IsNullOrWhiteSpace(r.Title) ? null : Util.OneLine(r.Title, 160), Priority = NormalPriority(r.Priority),
-                Launch = r.Launch, Worktree = r.Launch && r.Worktree, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = r.Files
+                Launch = r.Launch, Worktree = r.Launch && r.Worktree, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = r.Files, PhoneUtc = DateTime.UtcNow
             });
         });
 
@@ -354,7 +354,7 @@ namespace SkreetOs
             return await LaunchFromPhone(true, provider, (id, prefs) => new NewTaskRequest
             {
                 TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(prompt) ? t.Prompt ?? t.Title : prompt, Folder = t.WorkFolder,
-                Launch = true, Provider = id, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
+                Launch = true, Provider = id, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, PhoneUtc = DateTime.UtcNow
             });
         });
 
@@ -385,7 +385,7 @@ namespace SkreetOs
         {
             if (RemotePane(agentId) is not ChatPane p) return NoAgent;
             bool queued = p.Busy;
-            return p.SendRemote(text, files) is string problem ? Couldnt(problem) : Did(queued ? "Queued: it goes out after this turn" : "Sent");
+            return p.SendRemote(text, files, DateTime.UtcNow) is string problem ? Couldnt(problem) : Did(queued ? "Queued: it goes out after this turn" : "Sent");
         });
 
         Task<RemoteResult> IRemoteHost.StopAgent(string agentId) => OnUi(() =>

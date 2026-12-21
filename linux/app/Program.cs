@@ -362,9 +362,12 @@ namespace SkreetOs
                 try
                 {
                     hub = new SyncHub(SkreetStore.Shared, Profiles.Current, Profiles.DeviceId, Path.Combine(Platform.DataDir, "sync", "hub-key.p12"), MainUpdates.InstalledRevision ?? "") { Tailscale = tailscale };
+                    hub.Commands.Paired = auth.IsPaired;
+                    hub.Commands.Serve(host);   // the phone names this computer's own things by uid too
                     await Task.Run(() => socket is ulong fd ? hub.StartAsync(fd, config.Remote.Port + 10, "tailscale") : hub.StartAsync(new[] { System.Net.IPAddress.Loopback }, syncPort.Value, "local"));
                     sync = hub;
-                    server.Others = new SyncView(hub) { Notice = () => PhoneNotice };
+                    host.ShowUids = true;
+                    server.Others = new SyncView(hub, SkreetStore.Shared) { Notice = () => PhoneNotice };
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ProfileException or InvalidOperationException or System.Net.Sockets.SocketException or System.Security.Cryptography.CryptographicException)
                 {
@@ -442,6 +445,7 @@ namespace SkreetOs
             public void Stop()
             {
                 foreach (var t in timers) t.Dispose();
+                sync?.Commands.Closing();   // before the agents stop: what's queued in them from the phone comes again after the next start
                 host.StopAll();
                 Task.WhenAll(Task.Run(server.StopAsync), Task.Run(() => sync?.StopAsync() ?? Task.CompletedTask)).Wait(TimeSpan.FromSeconds(5));
             }

@@ -34,7 +34,9 @@ namespace SkreetOs
         static readonly string[] ImageTypes = { ".png", ".jpg", ".jpeg", ".gif", ".webp" };
 
         readonly AgentServices services;
-        readonly Queue<(string Prompt, List<string> Images)> queued = new();
+        // From: the command a message from the phone came with, when that went through the sync list (Sync/SyncCommands.cs). Phone: when it was written there.
+        sealed record Message(string Prompt, List<string> Images, DateTime? Phone, PhoneCommand From);
+        Queue<Message> queued = new();
         readonly HashSet<string> grantDirs = new(Platform.PathComparer);   // folders of attached files
         readonly HashSet<string> allowedLive = new(StringComparer.OrdinalIgnoreCase);   // tools you allowed during this turn
         Process process;
@@ -76,6 +78,7 @@ namespace SkreetOs
 
         // Claude in Auto mode answers its own permission requests.
         public bool DecidesPermissionsItself => Tool == "claude" && (Permission ?? Provider.DefaultPermission) == "auto";
+        public Guid? TurnId => Busy ? tracker?.Id : null;
         public bool Owns(ApprovalRequest r) => hookToken != null && r.Token == hookToken;
 
         public string Detail => tracker != null && !Domain.IsTerminal(tracker.State) ? tracker.Latest?.Detail : null;
@@ -86,15 +89,16 @@ namespace SkreetOs
             : Failed ? AgentTone.Error : refused ? AgentTone.NeedsYou : Unread ? AgentTone.Review : AgentTone.Idle;
 
         // Sends a message, or queues it while a turn runs. Returns why it couldn't, or null.
-        public string Send(string text, IReadOnlyList<string> files = null)
+        public string Send(string text, IReadOnlyList<string> files = null, DateTime? phone = null, PhoneCommand from = null)
         {
             if (stopping) return Name + " is stopping. Try again in a moment.";
             if (!Busy && services.Availability(Tool) is string problem) return problem;
             if (!Directory.Exists(Folder)) return "Its folder doesn't exist any more.";
-            var message = Attach((text ?? "").Trim(), files ?? Array.Empty<string>());
-            if (message.Prompt == "") return "Write a message first.";
+            var (prompt, images) = Attach((text ?? "").Trim(), files ?? Array.Empty<string>());
+            if (prompt == "") return "Write a message first.";
+            var message = new Message(prompt, images, phone, from);
             if (Busy) queued.Enqueue(message);
-            else _ = Work(message.Prompt, message.Images);
+            else if (from?.Begin() != false) _ = Work(message);
             return null;
         }
 
@@ -112,6 +116,16 @@ namespace SkreetOs
             return ((prompt == "" ? "Look at these files." : prompt) + "\n\nAttached files:\n" + string.Join("\n", listed.Select(f => "- " + f)), images);
         }
 
+        // Messages whose time ran out, or that may not be sent any more.
+        public void DropEnded() => queued = new(queued.Where(m => m.From?.Over != true));
+
+        // The next one that may still go out, or null.
+        Message Next()
+        {
+            while (queued.TryDequeue(out var m)) if (m.From?.Begin() != false) return m;
+            return null;
+        }
+
         public void Stop()
         {
             if (!Busy || stopping) return;
@@ -125,7 +139,7 @@ namespace SkreetOs
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { }   // it just ended
         }
 
-        async Task Work(string prompt, List<string> images)
+        async Task Work(Message message)
         {
             Busy = true;
             Failed = Stopped = Unread = refused = false;
@@ -135,15 +149,22 @@ namespace SkreetOs
                 while (true)
                 {
                     code = -1;
-                    code = await Turn(prompt, images);
+                    code = await Turn(message);
                     if (queued.Count == 0 || code != 0 || stopping || string.IsNullOrEmpty(Chat.SessionId)) break;
-                    (prompt, images) = queued.Dequeue();
+                    if (Next() is not Message next) break;
+                    message = next;
                 }
             }
             catch (Exception ex) { Note("Could not run the CLI: " + ex.Message); }
             finally
             {
-                while (queued.Count > 0) Note("This message wasn't sent, because the agent stopped first:\n\n" + queued.Dequeue().Prompt);
+                message.From?.NotSent("Its agent couldn't be started there.");   // says nothing once one was
+                DropEnded();
+                while (queued.TryDequeue(out var unsent))
+                {
+                    unsent.From?.NotSent("The turn it waited for was stopped or failed.");
+                    Note("This message wasn't sent, because the agent stopped first:\n\n" + unsent.Prompt);
+                }
                 Stopped = stopping;
                 Failed = !stopping && code != 0;
                 Unread = !stopping;
@@ -154,15 +175,16 @@ namespace SkreetOs
             TurnFinished?.Invoke(this);
         }
 
-        async Task<int> Turn(string prompt, List<string> images)
+        async Task<int> Turn(Message message)
         {
+            var (prompt, images, phone, from) = message;
             var loop = services.Loop;
             refused = false;
             allowedLive.Clear();
             LastPrompt = prompt;
             Chat.Messages.Add(new ChatMessage
             {
-                Role = "user", Ts = DateTime.UtcNow, Text = prompt + (images.Count > 0 ? "\n\nAttached files:\n" + string.Join("\n", images.Select(i => "- " + i)) : "")
+                Role = "user", Ts = DateTime.UtcNow, PhoneUtc = phone, Text = prompt + (images.Count > 0 ? "\n\nAttached files:\n" + string.Join("\n", images.Select(i => "- " + i)) : "")
             });
             var run = tracker = new RunTracker();
             run.Move(RunState.Starting);
@@ -185,9 +207,10 @@ namespace SkreetOs
                 m => loop.Post(() => { m.ProjectFolder = Folder; Chat.Messages.Add(m); }),
                 (_, _) => { },
                 text => loop.Post(() => OnRefused(text)),
-                p => { process = p; if (stopping) Kill(); },   // Stop was pressed while it was starting
+                p => { process = p; from?.Sent(); if (stopping) Kill(); },   // Stop was pressed while it was starting
                 () => stopping,
                 () => loop.Post(() => { if (run == tracker) run.Observe(new StatusObservation(ObservationSource.Stream, RunState.Running, DateTime.UtcNow)); }));
+                if (code == 0) from?.Sent();
                 return code;
             }
             finally

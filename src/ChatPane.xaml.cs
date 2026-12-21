@@ -920,7 +920,9 @@ namespace SkreetOs
 
         static ChatMessage Note(string text) => new ChatMessage { Role = "assistant", Speaker = "SkreetOs", IsNote = true, Text = text, Ts = DateTime.UtcNow };
 
-        readonly LinkedList<string> queued = new();
+        // Phone: when you wrote it there. From: the command it came with, when that went through the hub.
+        sealed record QueuedMessage(string Text, DateTime? Phone = null, PhoneCommand From = null);
+        readonly LinkedList<QueuedMessage> queued = new();
         public int QueuedCount => queued.Count;
         bool stopping, interrupting;
         string originalId;
@@ -929,21 +931,44 @@ namespace SkreetOs
         {
             QueueBar.Visibility = queued.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             QueueBar.IsEnabled = !stopping;
-            QueueText.Text = queued.Count == 0 ? "" : $"{queued.Count} queued · {Util.OneLine(queued.First.Value, 100)}";
-            QueueText.ToolTip = string.Join("\n", queued.Select((q, i) => $"{i + 1}. {Util.OneLine(q, 120)}"));
+            QueueText.Text = queued.Count == 0 ? "" : $"{queued.Count} queued · {Util.OneLine(queued.First.Value.Text, 100)}";
+            QueueText.ToolTip = string.Join("\n", queued.Select((q, i) => $"{i + 1}. {(q.Phone != null ? "From your phone: " : "")}{Util.OneLine(q.Text, 120)}"));
             Changed?.Invoke(this);
         }
 
-        void Recall_Click(object sender, RoutedEventArgs e) => RecallQueued();
+        void Recall_Click(object sender, RoutedEventArgs e) => RecallQueued("It was taken out of the queue there and put back in that chat's message box.");
 
-        void RecallQueued()
+        void RecallQueued(string why = "The turn it waited for was stopped or failed there.")
         {
+            DropEnded();
             if (queued.Count == 0) return;
-            var drafts = string.Join("\n\n", queued);
+            var drafts = string.Join("\n\n", queued.Select(q => q.Text));
+            foreach (var q in queued) q.From?.NotSent(why);
             Input.Text = drafts + (Input.Text.Length == 0 ? "" : "\n\n" + Input.Text);
             Input.CaretIndex = Input.Text.Length;
             queued.Clear();
             UpdateQueue();
+        }
+
+        // Messages from the phone whose time ran out, or that may not be sent from there any more.
+        internal void DropEnded()
+        {
+            var over = queued.Where(q => q.From?.Over == true).ToList();
+            foreach (var q in over) queued.Remove(q);
+            if (over.Count > 0) UpdateQueue();
+        }
+
+        // The next one that may still go out, or null.
+        QueuedMessage NextQueued()
+        {
+            QueuedMessage next = null;
+            while (next == null && queued.First is { } first)
+            {
+                queued.RemoveFirst();
+                if (first.Value.From?.Begin() != false) next = first.Value;
+            }
+            UpdateQueue();
+            return next;
         }
 
         void Input_KeyDown(object sender, KeyEventArgs e)
@@ -985,7 +1010,7 @@ namespace SkreetOs
             if (!RequestStop()) return;
             interrupting = true;
             CaptureFacts(Input.Text);   // your own words only (ChatPane.Context.cs)
-            queued.AddFirst(prompt);
+            queued.AddFirst(new QueuedMessage(prompt));
             Input.Clear();
             UpdateQueue();
         }
@@ -1058,23 +1083,28 @@ namespace SkreetOs
         }
 
         // A message from the phone (MainWindow.Remote.cs): sent, or queued while a turn runs. What you were writing here,
-        // attached files included, stays as it is. sent: files that came with it, attached like your own. Returns why it couldn't be sent, or null.
-        internal string SendRemote(string text, IReadOnlyList<string> sent)
+        // attached files included, stays as it is. sent: files that came with it, attached like your own.
+        // phone: when it was written there. from: the command it came with. Returns why it couldn't be sent, or null; then from says how it goes on.
+        internal string SendRemote(string text, IReadOnlyList<string> sent, DateTime? phone = null, PhoneCommand from = null)
         {
             if (stopping) return PaneName + " is stopping. Try again in a moment.";
             if (!Busy && ChatRunner.Availability(Tool) is string problem) return problem;
             if (!Busy && !Directory.Exists(Folder)) return "Its folder doesn't exist any more.";
+            if (!Busy && from?.Begin() == false) return null;   // too late, and it has said so
             var (draft, caret) = (Input.Text, Input.CaretIndex);
             var files = chips.Where(c => !c.IsFolder).ToList();
             foreach (var f in files) chips.Remove(f);
             foreach (var f in sent) AddChip(f, false);
-            _ = SendAsync(text);   // takes the prompt and files before its first await, so the draft can go straight back
+            _ = SendAsync(text, false, phone, from);   // takes the prompt and files before its first await, so the draft can go straight back
+            if (!Busy) from?.NotSent("It couldn't be sent there.");
             foreach (var f in files) chips.Add(f);
             Input.Text = draft; Input.CaretIndex = caret;
             return null;
         }
 
-        public async Task SendAsync(string text, bool typed = false)
+        public Task SendAsync(string text, bool typed = false) => SendAsync(text, typed, null, null);
+
+        async Task SendAsync(string text, bool typed, DateTime? phone, PhoneCommand from)
         {
             var images = new List<string>();
             var raw = (text ?? "").Trim();
@@ -1083,7 +1113,7 @@ namespace SkreetOs
             if (Busy)
             {
                 if (typed) CaptureFacts(raw);
-                queued.AddLast(WithAttachments(raw, null));
+                queued.AddLast(new QueuedMessage(WithAttachments(raw, null), phone, from));
                 Input.Clear();
                 UpdateQueue();
                 return;
@@ -1125,7 +1155,7 @@ namespace SkreetOs
                 while (true)
                 {
                     originalId = chat.SessionId;
-                    chat.Messages.Add(new ChatMessage { Role = "user", Text = prompt + (opts.Images.Count > 0 ? "\n\n" + string.Join("\n", opts.Images.Select(i => "🖼 " + Path.GetFileName(i))) : ""), Ts = DateTime.UtcNow });
+                    chat.Messages.Add(new ChatMessage { Role = "user", Text = prompt + (opts.Images.Count > 0 ? "\n\n" + string.Join("\n", opts.Images.Select(i => "🖼 " + Path.GetFileName(i))) : ""), Ts = DateTime.UtcNow, PhoneUtc = phone });
                     needsYou = false; // a new turn (first or queued) supersedes an earlier refusal
                     SetState("Working", ToolName + " is starting…");
                     SetActivity("Current request · waiting for activity", chat.Messages.Last().Text);
@@ -1149,21 +1179,19 @@ namespace SkreetOs
                             Alert?.Invoke(this, "permission", denials.Count == chat.Denials.Count ? a
                                 : "Claude wants permission to: " + string.Join(" · ", denials.Select(x => x.What)));
                         }),
-                        p => process = p, wasStopped: () => stopping,
+                        p => { process = p; from?.Sent(); }, wasStopped: () => stopping,
                         onLine: () => Dispatcher.BeginInvoke(() => ObserveStream(run)));
                     EndRun(run, code, stopping);   // stopped or interrupted: cancelled, not failed
                     process = null;
                     opts.Images = new List<string>(); // images belong to the first prompt only
                     if (CanResume) opts.Fork = forkNext = false;
                     if (chat != Chat || queued.Count == 0 || !CanResume || (!interrupting && (code != 0 || stopping))) break;
-                    if (!Directory.Exists(opts.Folder)) break;
+                    if (!Directory.Exists(opts.Folder) || NextQueued() is not QueuedMessage next) break;
                     // The previous CLI has exited. Only now may the next one resume its session.
                     if (interrupting) AddLive(chat, Note("Interrupted. Sending your next prompt."));
                     interrupting = stopping = false;
                     InterruptBtn.IsEnabled = SendBtn.IsEnabled = true;
-                    prompt = queued.First.Value;
-                    queued.RemoveFirst();
-                    UpdateQueue();
+                    (prompt, phone, from) = next;
                     if (Provider.NeedsFileFolders)
                         opts.AddDirs = opts.AddDirs.Concat(grantDirs).Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                     code = -1;
@@ -1173,6 +1201,7 @@ namespace SkreetOs
             finally
             {
                 process = null;
+                from?.NotSent("Its agent couldn't be started there.");   // says nothing once one was
                 stoppedByUser = stopping && !interrupting;
                 EndRun(tracker, code, stoppedByUser);   // a turn that threw still ends its run
                 Busy = stopping = interrupting = false;
@@ -1239,6 +1268,14 @@ namespace SkreetOs
         {
             State = state;
             StatusText.Text = status;
+            UpdateHeader();
+        }
+
+        // You're reading it on your phone. A refusal still waits for you here.
+        internal void ReadOnPhone()
+        {
+            if (!Unread || Busy) return;
+            Unread = false;
             UpdateHeader();
         }
 

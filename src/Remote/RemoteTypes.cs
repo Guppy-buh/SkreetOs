@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 
 namespace SkreetOs
@@ -8,7 +10,8 @@ namespace SkreetOs
     // JSON. Nothing here may carry a secret: no hook tokens, pairing codes or device tokens.
     public sealed record RemoteTaskAgent(string Text, string Tone, string AgentId);   // AgentId: its open pane, or null
     public sealed record RemoteTask(long Id, string Key, string Title, string Status, string Priority, bool Pinned, string Project,
-                                    string Branch, string Schedule, IReadOnlyList<string> Moves, IReadOnlyList<RemoteTaskAgent> Agents);
+                                    string Branch, string Schedule, IReadOnlyList<string> Moves, IReadOnlyList<RemoteTaskAgent> Agents,
+                                    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string Uid = null);   // Uid: only on a hub, where /api/v2 knows it by that
     public sealed record RemoteTaskDetail(long Id, string Prompt, string Summary, string Folder);
     // What a task's agent changed in its worktree (RemoteDiffs.cs). Id stands for the file when asking for its diff.
     // Kind: added · modified · deleted · renamed (from OldPath). Note: "binary" or "large" when there's no text to show.
@@ -19,9 +22,11 @@ namespace SkreetOs
     public sealed record RemoteDiff(RemoteChange File, IReadOnlyList<DiffLine> Lines, bool More, string Note);
     // Rev changes whenever the chat does, so an open chat knows when to fetch its messages again.
     public sealed record RemoteAgent(string Id, string Name, string Tool, string Title, string Tone, string State, string Activity,
-                                     string Folder, long? TaskId, string TaskKey, int Queued, string Rev);
+                                     string Folder, long? TaskId, string TaskKey, int Queued, string Rev,
+                                     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string ChatUid = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string TurnId = null);
     public sealed record RemoteMessage(string Role, string Who, string Text, IReadOnlyList<string> Tools, DateTime? AtUtc);
-    public sealed record RemoteNeed(long Id, long? TaskId, string TaskKey, string Agent, string Reason, string Text, DateTime AtUtc);
+    public sealed record RemoteNeed(long Id, long? TaskId, string TaskKey, string Agent, string Reason, string Text, DateTime AtUtc,
+                                    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string Uid = null);
     public sealed record RemoteApproval(string Id, string AgentId, string Agent, string Tool, string Summary, string Detail, string Folder,
                                         string Risk, string RiskReason, bool CanStop, DateTime ExpiresUtc);
     public sealed record RemoteOrchestrator(bool Busy, bool Watching, IReadOnlyList<RemoteMessage> Messages);
@@ -39,24 +44,36 @@ namespace SkreetOs
     // Folder: the project folder that was made.
     public sealed record RemoteResult(bool Ok, string Message, string AgentId = null, string Folder = null);
 
-    // The phone's second interface, /api/v2 (docs/SYNC.md 7.8): the other computers of a hub's profile, to look at only. Everything is named by
-    // its uid. The hub's own tasks and agents stay in the types above, which is where you can do something with them.
+    // The phone's second interface, /api/v2 (docs/SYNC.md 7.8): the other computers of a hub's profile. Everything is named by its uid, and
+    // changed by a command (RemoteOrder). The hub's own tasks and agents are in the types above too; there they carry their uid as well.
     // Here: the hub itself. Since: when it connected. CopiedUtc: how new the copy is. ChatText: its messages are copied. Notice: what's missing.
-    public sealed record RemoteComputer(string Uid, string Name, bool Here, bool Online, DateTime? SinceUtc, DateTime? LastSeenUtc, DateTime? CopiedUtc, bool ChatText, string Notice = null);
+    // Control: on · off (not allowed there yet) · update (its SkreetOs is too old). OrchestratorRev changes with its orchestrator chat.
+    public sealed record RemoteComputer(string Uid, string Name, bool Here, bool Online, DateTime? SinceUtc, DateTime? LastSeenUtc, DateTime? CopiedUtc, bool ChatText, string Notice = null,
+                                        string Control = null, IReadOnlyList<RemoteProject> Projects = null, IReadOnlyList<RemoteProvider> Providers = null, bool OrchestratorBusy = false, string OrchestratorRev = null);
+    public sealed record RemoteProject(string Uid, string Name);
     public sealed record RemoteOtherAgent(string Text, string Tone, string ChatUid);
     public sealed record RemoteOtherTask(string Uid, string Owner, string Key, string Title, string Status, string Priority, bool Pinned, string Project,
-                                         string Branch, string Schedule, IReadOnlyList<RemoteOtherAgent> Agents);
+                                         string Branch, string Schedule, IReadOnlyList<RemoteOtherAgent> Agents, IReadOnlyList<string> Moves = null, bool Worktree = false);
     public sealed record RemoteOtherTaskDetail(string Uid, string Prompt, string Summary, string Folder);
     // Rev: null = there are no messages of it here. Tone: null = its computer isn't connected, or the chat isn't open there.
     public sealed record RemoteOtherChat(string Uid, string Owner, string Name, string Tool, string Title, string Tone, string State, string Activity,
-                                         string TaskUid, string TaskKey, int Queued, string Rev, DateTime LastActiveUtc);
+                                         string TaskUid, string TaskKey, int Queued, string Rev, DateTime LastActiveUtc, string TurnId = null, bool Open = false);
     // First: the number of the first of these; ask for what's before it when Earlier says there's more.
     public sealed record RemoteOtherMessages(long First, bool Earlier, IReadOnlyList<RemoteMessage> Messages);
     public sealed record RemoteOtherNeed(string Uid, string Owner, string TaskUid, string TaskKey, string Agent, string Reason, string Text, DateTime AtUtc);
     public sealed record RemoteOtherApproval(string Id, string Owner, string ChatUid, string Agent, string Tool, string Summary, string Detail, string Folder,
-                                             string Risk, string RiskReason, DateTime ExpiresUtc);
+                                             string Risk, string RiskReason, DateTime ExpiresUtc, bool CanStop = false);
     public sealed record RemoteOthers(IReadOnlyList<RemoteComputer> Computers, IReadOnlyList<RemoteOtherTask> Tasks, IReadOnlyList<RemoteOtherChat> Chats,
-                                      IReadOnlyList<RemoteOtherNeed> Needs, IReadOnlyList<RemoteOtherApproval> Approvals);
+                                      IReadOnlyList<RemoteOtherNeed> Needs, IReadOnlyList<RemoteOtherApproval> Approvals, IReadOnlyList<RemoteCommand> Commands = null);
+
+    // What a phone asks for (Sync\SyncCommand.cs says what there is). Id: made by the phone, so asking again doesn't do it twice. Files: ids of
+    // uploads, made for this chat, or for Draft when the agent doesn't exist yet.
+    public sealed record RemoteOrder(string Id, string Target, string Command, JsonElement Args, string Expect, bool Anyway, IReadOnlyList<string> Files, string Draft, string Device);
+    // State: Waiting · Delivered · Done · Refused · NotSent · Expired · Cancelled · Unknown (docs/SYNC.md 7.6). About: the uid of what it's about.
+    // Text: the start of what was written, while the hub still has it.
+    public sealed record RemoteCommand(string Id, string Owner, string Command, string About, string State, string Message, string Text, DateTime AtUtc, DateTime? EndedUtc, DateTime ExpiresUtc);
+    // Command: it's on its way. Else why it wasn't taken: Secret when the text looks like a key, Problem (with an HTTP status) for anything else.
+    public sealed record RemoteOrdered(RemoteCommand Command, string Problem = null, int Status = 200, SecretHit Secret = null);
 
     // Only a hub has one (Sync\SyncView.cs). Called from server threads.
     public interface IRemoteComputers
@@ -65,6 +82,13 @@ namespace SkreetOs
         RemoteOthers State();
         RemoteOtherTaskDetail Task(string uid);                                // null = no such task
         RemoteOtherMessages Messages(string chatUid, long? before = null);     // null = no such chat, or no messages of it here
+        IReadOnlyList<RemoteMessage> Orchestrator(string computerUid);         // null = no such computer
+        Task<(RemoteChanges Changes, string Problem)> TaskChanges(string uid); // straight from its computer, never kept
+        Task<(RemoteDiff Diff, string Problem)> TaskDiff(string uid, string fileId);
+        Task<RemoteOrdered> Order(RemoteOrder order);                          // waits a moment for how it ended
+        bool Cancel(string commandId);                                         // false = too late
+        RemoteUploads Files { get; }                                           // where files wait for the command they go with
+        bool TakesFiles(string chatUid);
     }
 
     // MainWindow implements it (MainWindow.Remote.cs), and so does the Linux app (linux/app/WebHost.cs); tests use a fake. Called from server threads: the host marshals.

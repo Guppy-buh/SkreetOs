@@ -84,7 +84,7 @@ static class SyncCardLive
         Set("syncOffer", new SyncOffer(Profile.Personal, "100.64.0.10:8387", 3, 1204, 1));
         typeof(MainWindow).GetMethod("RenderSync", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(w, null);
         Shoot("question");
-        Check(Named<StackPanel>("SyncAsk").IsVisible && !Named<StackPanel>("SyncLinkRow").IsVisible && Named<TextBlock>("SyncAskText").Text is var ask && ask.Contains("1,204 tasks") && ask.Contains("titles of 1 chat ") && ask.Contains("Chat messages aren't copied unless") && ask.Contains("permission requests"), "says what is copied before it pairs");
+        Check(Named<StackPanel>("SyncAsk").IsVisible && !Named<StackPanel>("SyncLinkRow").IsVisible && Named<TextBlock>("SyncAskText").Text is var ask && ask.Contains("1,204 tasks") && ask.Contains("titles of 1 chat ") && ask.Contains("Chat messages aren't copied, and your phone can't control this PC, unless you turn that on") && ask.Contains("permission requests"), "says what is copied before it pairs");
 
         // Paired, in every state a pairing can be in. The database is the made-up one; nothing connects.
         Set("syncOffer", null);
@@ -134,6 +134,24 @@ static class SyncCardLive
             Render();
             Shoot("chat-messages-deleting");
             Check(on.IsVisible && !off.IsVisible && chatText.Text.Contains("as soon as this PC reaches it"), "says that the hub still has to delete them");
+            // Control from the phone: its own question, no until the click, and says what a yes allows.
+            var control = Named<TextBlock>("SyncControlText");
+            Button allow = Named<Button>("SyncControlOnBtn"), forbid = Named<Button>("SyncControlOffBtn");
+            typeof(SyncPc).GetProperty("Status").SetValue(pc, new SyncStatus(SyncState.Connected, UpToDate: true, Synced: at));
+            typeof(SyncPc).GetProperty("HubTakesCommands").SetValue(pc, true);
+            Render();
+            Shoot("control-no");
+            Check(allow.IsVisible && !forbid.IsVisible && !pc.ControlAllowed && control.Text.StartsWith("Your phone can only look at this PC.") &&
+                  new[] { "start, message and stop agents", "permission requests", "change tasks", "look at the code", "permission mode you saved here", "turn it off again" }.All(control.Text.Contains), "says plainly what a yes allows");
+            allow.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Shoot("control-yes");
+            Check(pc.ControlAllowed && !allow.IsVisible && forbid.IsVisible && control.Text.StartsWith("Your phone can control this PC") && personal.ChatText() != ChatTextAnswer.Yes, "one click is the yes, and it isn't one for chat messages");
+            typeof(SyncPc).GetProperty("HubTakesCommands").SetValue(pc, false);
+            Render();
+            Check(control.Text.Contains("once the hub is updated"), "says when the hub is too old for it");
+            forbid.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Settle();
+            Check(!pc.ControlAllowed && allow.IsVisible && !forbid.IsVisible, "and one click turns it off");
             Named<Button>("SyncReplaceBtn").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Shoot("replace");
             Check(Named<StackPanel>("SyncLinkRow").IsVisible && (string)Named<Button>("SyncPairBtn").Content == "Replace hub" && !Named<StackPanel>("SyncPairedRow").IsVisible && !Named<StackPanel>("SyncChatRow").IsVisible, "Replace hub asks for the new link");

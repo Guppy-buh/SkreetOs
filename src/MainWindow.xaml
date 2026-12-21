@@ -1701,6 +1701,11 @@
                                     <Button x:Name="SyncChatOnBtn" Content="Also copy chat messages" Click="SyncChatOn_Click" HorizontalAlignment="Left"/>
                                     <Button x:Name="SyncChatOffBtn" Content="Stop copying chat messages" Click="SyncChatOff_Click" HorizontalAlignment="Left" Visibility="Collapsed"/>
                                 </StackPanel>
+                                <StackPanel x:Name="SyncControlRow" Visibility="Collapsed" Margin="0,0,0,12">
+                                    <TextBlock x:Name="SyncControlText" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
+                                    <Button x:Name="SyncControlOnBtn" Content="Allow control from my phone" Click="SyncControlOn_Click" HorizontalAlignment="Left"/>
+                                    <Button x:Name="SyncControlOffBtn" Content="Stop control from my phone" Click="SyncControlOff_Click" HorizontalAlignment="Left" Visibility="Collapsed"/>
+                                </StackPanel>
                                 <StackPanel x:Name="SyncPairedRow" Orientation="Horizontal" Visibility="Collapsed">
                                     <Button x:Name="SyncRetryBtn" Content="Try again" Click="SyncRetry_Click" Margin="0,0,8,0"/>
                                     <Button x:Name="SyncUnpairBtn" Content="Unpair" Click="SyncUnpair_Click" Margin="0,0,8,0"/>

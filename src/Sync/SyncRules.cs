@@ -35,7 +35,7 @@ namespace SkreetOs
 
     internal static class SyncRules
     {
-        public const string Protocol = "1.2";   // 1.1: records. 1.2: live state and chat text
+        public const string Protocol = "1.3";   // 1.1: records. 1.2: live state and chat text. 1.3: commands
         public const int MaxMessage = 1024 * 1024;
         public const string RefusedHeader = "X-SkreetOs-Refused", OlderHeader = "X-SkreetOs-Older";
         public static readonly TimeSpan Ping = TimeSpan.FromSeconds(15), Silence = TimeSpan.FromSeconds(30);   // 45 seconds in all
@@ -57,6 +57,9 @@ namespace SkreetOs
 
         // Whether that side takes live state and chat text.
         public static bool HasChats(string protocol) => HasRecords(protocol) && protocol != "1.1";
+
+        // Whether that side knows commands: a PC that says whether it allows them, and a hub that passes them on.
+        public static bool HasCommands(string protocol) => HasChats(protocol) && protocol != "1.2";
 
         // Checks 4 to 7 of section 9, in that order. Null when all are fine.
         public static string Check(SyncClaims pc, string protocol, Profile hub, string profileId)
@@ -133,7 +136,7 @@ namespace SkreetOs
     }
 
     // What goes first when several messages wait for a busy connection (docs/SYNC.md 7.5).
-    internal enum SyncOrder { Live, Records, Text, Snapshot }
+    internal enum SyncOrder { Command, Live, Records, Text, Snapshot }
 
     // Lets one through at a time: whoever has the lowest order, and among those whoever came first.
     internal sealed class SyncTurns

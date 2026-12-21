@@ -7,7 +7,7 @@ you can edit SkreetOs there too.
 It targets SteamOS 3 (x86_64, KDE Plasma desktop), and other 64-bit distributions should work the same way.
 
 > **Its checks pass on the Steam Machine** (2026-12-21), as both `skreetos-personal` and `skreetos-work`, with no group skipped.
-> That covers everything up to sync step 3, and nothing newer.
+> That covers everything up to sync step 3. Steps 4 and 5 were added later and passed there too (step 5 on 2026-12-21).
 > Run `bash run-linux.sh --test` after setup: it checks the parts that only exist on Linux.
 
 ## What works, and what doesn't
@@ -180,7 +180,7 @@ that is only a bookmark after a week without use.
 
 ### Hold the phone's ports with systemd
 
-> This has never run on the Steam Machine yet. Do it with no agents running: it restarts both hubs.
+> Done on the Steam Machine on 2026-12-21. Do it with no agents running: it restarts both hubs.
 
 Without this the hubs work as before, but while one is down, another program on the machine could take its port and the phone
 would talk to that. The page and `--pair` say so until it's done. systemd opens the ports on every network the machine is on;
@@ -250,6 +250,9 @@ sudo -u skreetos-personal env -i HOME=/home/skreetos-personal XDG_RUNTIME_DIR=/r
    one until you click **Replace hub** there.
 5. Chat messages stay on the PC until you click **Also copy chat messages** on that card. It says what is copied. **Stop copying
    chat messages** there deletes them on the hub.
+6. The phone can only look at the PC until you click **Allow control from my phone** on that card. Then it can start, message and stop
+   agents, answer approvals, change tasks and look at changed code there. What you ask while the PC is off waits on the hub. **Stop
+   control from my phone** turns it off at once.
 
 The same command with `--list-pcs` instead of `--pair-pc` shows the paired PCs, their ids, when each last synced and how much of it
 is copied here. `--remove-pc ID` cuts one off at once and deletes its copies on the hub. The copies are in `sync/replica.db` in the

@@ -116,6 +116,18 @@ if (args.Contains("--sync-store"))
     return;
 }
 
+if (args.Contains("--sync-pairing"))
+{
+    using var scratch = new ScratchFolder();
+    await PairingChecks(scratch.Path);
+    if (Array.IndexOf(args, "--live") is int at && at >= 0 && at + 1 < args.Length)
+    {
+        using var store = SyncPairingTests.PersonalStore();
+        SyncCardLive.Run(args[at + 1], store);
+    }
+    return;
+}
+
 if (args.Contains("--chat-scroll"))
 {
     ChatScrollTests.Run();
@@ -385,6 +397,7 @@ ApprovalTests.Run(); Console.WriteLine("Approval checks passed.");
 OrchestratorTests.Run(temp.Path); Console.WriteLine("Orchestrator checks passed.");
 DbBackupTests.Run(temp.Path); Console.WriteLine("Database backup checks passed.");
 SyncStoreTests.Run(temp.Path); Console.WriteLine("Sync store checks passed.");
+await PairingChecks(temp.Path);
 SyncTests.Run();
 await ProfileTests.Run(temp.Path, () => new RemoteTests.FakeHost()); Console.WriteLine("Profile checks passed.");
 SecretTests.Run(); Console.WriteLine("Secret warning checks passed.");
@@ -682,6 +695,24 @@ if (args.Contains("--live-hooks"))
 if (args.Contains("--live-approvals")) await LiveApprovals.Run(temp.Path, args.Contains("--orchestrator-only"));
 
 ChatPaneIdTests.Run(temp.Path); Console.WriteLine("Chat pane id checks passed.");
+
+static async Task PairingChecks(string folder)
+{
+    // The one part that touches Windows itself: a made-up value under a name of its own, removed again.
+    var vault = new CredentialVault("SkreetOs test " + Guid.NewGuid().ToString("N"));
+    try
+    {
+        if (vault.Read() != null) throw new InvalidOperationException("Nothing is saved yet");
+        vault.Save("made up 1");
+        vault.Save("made up 2");
+        if (vault.Read() != "made up 2") throw new InvalidOperationException("Credential Manager gives back what was saved last");
+    }
+    finally { vault.Delete(); }
+    vault.Delete();   // also when it's gone already
+    if (vault.Read() != null) throw new InvalidOperationException("Deleted from Credential Manager");
+    await SyncPairingTests.Run(folder, () => new RemoteTests.FakeHost());
+    Console.WriteLine("Sync pairing checks passed.");
+}
 
 sealed class ScratchFolder : IDisposable
 {

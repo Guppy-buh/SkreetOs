@@ -66,6 +66,10 @@ try
     Group("Database");
     SyncStoreTests.Run(temp);
     Group("Sync store");
+    await SyncPairingTests.Run(temp);
+    Group("Sync pairing");
+    HandedPort();
+    Group("Port from systemd");
     Loop();
     Group("Main loop");
     await Copies();
@@ -107,6 +111,17 @@ static async Task Until(Func<bool> done, string what)
 }
 
 string Folder(string name) => Directory.CreateDirectory(Path.Combine(temp, name)).FullName;
+
+// Which of the sockets systemd hands over is the sync port, and whether they're meant for this process at all.
+static void HandedPort()
+{
+    Check(SystemdSocket.Find("10", "1", "sync", 10, 1, "sync") == (1, 0), "Started by systemd itself");
+    Check(SystemdSocket.Find("10", "2", "phone:sync", 11, 10, "sync") == (2, 1), "Started by the updater");
+    Check(SystemdSocket.Find("10", "1", "sync", 12, 11, "sync") == (0, -1), "Meant for another process");
+    Check(SystemdSocket.Find("10", "1", "other", 10, 1, "sync") == (1, -1) && SystemdSocket.Find("10", "2", "sync", 10, 1, "sync") == (2, -1), "Not the sync port, or unclear");
+    foreach (var count in new[] { null, "", "0", "-1", "x", "99" }) Check(SystemdSocket.Find("10", count, "sync", 10, 1, "sync") == (0, -1), "No sockets: " + count);
+    Check(SystemdSocket.Find(null, null, null, 10, 1, "sync") == (0, -1), "Not started by systemd");
+}
 
 void Paths()
 {

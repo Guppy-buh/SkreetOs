@@ -36,6 +36,7 @@
   <!-- The engine. Files with a few WPF lines leave them out here (#if !SKREETOS_WEB). -->
   <ItemGroup>
     <Compile Include="../../src/Remote/*.cs" LinkBase="Engine/Remote" />
+    <Compile Include="../../src/Sync/*.cs" LinkBase="Engine/Sync" />
     <Compile Include="../../src/Accounts.cs" LinkBase="Engine" />
     <Compile Include="../../src/AgentLimit.cs" LinkBase="Engine" />
     <Compile Include="../../src/AgentProfiles.cs" LinkBase="Engine" />
@@ -77,6 +78,7 @@
     <Compile Include="../../src/Store.cs" LinkBase="Engine" />
     <Compile Include="../../src/Store.Attention.cs" LinkBase="Engine" />
     <Compile Include="../../src/Store.Chats.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Store.Pairing.cs" LinkBase="Engine" />
     <Compile Include="../../src/Store.Sync.cs" LinkBase="Engine" />
     <Compile Include="../../src/Store.Tasks.cs" LinkBase="Engine" />
     <Compile Include="../../src/TaskLaunchQueue.cs" LinkBase="Engine" />

@@ -1,6 +1,8 @@
 # SkreetOs sync: design
 
-**Status: design only. Nothing here is built.** It describes how a Windows PC, the always-on Linux hub (the Steam
+**Status: steps 1 and 2 of [section 14](#14-order-of-work) are built: the groundwork, and pairing a PC with a hub while refusing the
+wrong profile. No tasks, chats or other records are copied yet.** [Section 15](#15-what-step-2-built) says where step 2 stops short
+of this design. It describes how a Windows PC, the always-on Linux hub (the Steam
 Machine) and the phone share one profile's tasks and chats. A later wave implements it. Choices that belong to you are
 marked **D1** to **D10** and collected in [section 13](#13-decisions), which also records the ones you've settled.
 
@@ -299,7 +301,8 @@ A project without a `repo` stands alone.
   - Saved as PKCS#12 and loaded again, the key gives the same fingerprint, so it survives a restart. On Windows a
     certificate made in code must go through PKCS#12 once before Kestrel can use its private key.
   - **Not tried yet: the server side on Linux** (OpenSSL instead of Windows' TLS). That's where the hub runs, so
-    `linux/tests` needs the same check before step 2 of [section 14](#14-order-of-work).
+    `linux/tests` has the same check now (`SyncPairingTests`), but it has only been run on Windows so far. Run it on the Steam
+    Machine before pairing a PC there.
 - The sync port uses the same guards as `RemoteServer`: tailnet addresses only, no Funnel, a known host name, size limits.
 - Messages are JSON, at most 1 MB each. Attachments use HTTPS requests on the same port.
 
@@ -740,3 +743,26 @@ Each step works and can be tested by itself:
 6. **Hub records in Windows.** Then the whole plan again, and 12.5 on the real machines.
 
 P1 and the W tests run again at every later step. Pair the Work PC only after P1–P13 pass.
+
+## 15. What step 2 built
+
+`src/Sync/` holds both sides (`SyncHub`, `SyncPc`), the shared rules and sentences (`SyncRules`) and the hub's key (`HubKey`).
+`src/Store.Pairing.cs` has the tables (database version 6), `src/MainWindow.Sync.cs` the card in Settings, and
+`linux/app/SystemdSocket.cs` takes the port from systemd. `tests/SyncPairingTests.cs` covers P2 to P8, P10, P12, P13 and W4, on
+Windows and in the Linux checks. For P8 only `skreetos.db` exists so far.
+
+Where this document left something open, or step 2 does less than it says:
+
+- **Ports.** The sync port is the phone's port plus 10: 8387 for Personal, 8388 for Work.
+- **No socket, no sync port.** A hub service never opens the port itself. Until its socket unit is installed, `--pair-pc` says so and
+  no PC can connect. The *phone's* ports aren't opened by systemd yet, so P11 is still open for them; it's needed before step 4.
+- **`--sync-port N`** accepts PCs from the same computer only (127.0.0.1), for trying pairing out.
+- **Task number blocks** are handed out and saved at pairing, but new tasks don't use them yet. That comes with the records.
+- **Change tracking** (the triggers) isn't switched on at pairing. The first copy is a snapshot anyway, and until something is sent
+  the list of changes would only grow.
+- ***Replace hub*** isn't built. A PC that was confirmed once refuses every other hub, also after unpairing.
+- **Pausing a cloned PC** (8.3) isn't built. The newest connection replaces the older one.
+- **An unconfirmed pairing** ends on the hub after an hour.
+- **Refusals are logged** in each side's `events` table: time and code, and on the hub the PC's id, at most 60 an hour.
+- **A lost hub key**: the hub doesn't make a new one while it has paired PCs, because they would all refuse it.
+- **The PC accepts only the hub's own records** for now, because the hub doesn't list the profile's other computers yet.

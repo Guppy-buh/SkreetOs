@@ -311,7 +311,7 @@ static class SyncStoreTests
         Thread.Sleep(500);
         Check(!opening.IsCompleted && Backups(file).Count == 0, "no backup while someone is still writing");
         other.Exec("COMMIT");
-        Check(opening.GetAwaiter().GetResult() is (null, SkreetStore.SyncSchema), "then it goes on");
+        Check(opening.GetAwaiter().GetResult() is (null, var version) && version == SkreetStore.Migrations.Length, "then it goes on");
         using (var copy = new SqliteDb(Backups(file).Single())) Check((string)copy.Scalar("SELECT title FROM tasks") == "Saved at the last moment", "the backup has the last change");
 
         // One that never lets go: this start works on the old version.

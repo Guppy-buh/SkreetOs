@@ -22,6 +22,10 @@ namespace SkreetOs
               --listen WHO          local: this computer only (default) · tailscale: also your tailnet · all: also your home
                                     network. Remembered
               --pair                print an address and a code for another device (needs --listen tailscale or all)
+              --pair-pc             print a link that pairs one Windows PC of the same profile (docs/LINUX.md)
+              --list-pcs            the PCs paired with this hub, with their ids
+              --remove-pc ID        cut a paired PC off
+              --sync-port N         also accept PCs, from this computer only: for trying pairing out
               --no-browser          don't open a browser; the address and code are printed
               --data DIR            keep settings and data in DIR instead of ~/.config/skreetos and ~/.local/share/skreetos
               --update-main       supervise this user's hub with --no-browser and update when idle
@@ -32,7 +36,8 @@ namespace SkreetOs
         sealed class Arguments
         {
             public string Folder, Listen, Data, Problem, Hub;
-            public int? Port;
+            public string Ask;   // --pair-pc, --list-pcs or --remove-pc: a question for the running copy
+            public int? Port, SyncPort;
             public Profile? Profile;
             public bool Update, Worker, Pair, NoBrowser, Check, Help;
         }
@@ -43,6 +48,15 @@ namespace SkreetOs
             for (int i = 0; i < args.Length && a.Problem == null; i++)
             {
                 string Value() { if (++i < args.Length) return args[i]; a.Problem = args[i - 1] + " needs a value."; return null; }
+                int? PortValue()
+                {
+                    var option = args[i];
+                    if (Value() is not string text) return null;
+                    if (int.TryParse(text, out var n) && RemoteNetwork.Port(n) == n) return n;
+                    a.Problem = option + " takes a number from 1024 to 65535.";
+                    return null;
+                }
+                void Ask(string what) { if (a.Ask == null) a.Ask = what; else a.Problem = "Use one of --pair-pc, --list-pcs and --remove-pc at a time."; }
                 switch (args[i])
                 {
                     case "--hub":
@@ -58,10 +72,14 @@ namespace SkreetOs
                         a.Listen = Value();
                         if (a.Listen != null && !RemoteNetwork.Modes.Contains(a.Listen)) a.Problem = "--listen takes local, tailscale or all.";
                         break;
-                    case "--port":
-                        if (Value() is string text) { if (int.TryParse(text, out var n) && RemoteNetwork.Port(n) == n) a.Port = n; else a.Problem = "--port takes a number from 1024 to 65535."; }
-                        break;
+                    case "--port": a.Port = PortValue(); break;
+                    case "--sync-port": a.SyncPort = PortValue(); break;
                     case "--pair": a.Pair = true; break;
+                    case "--pair-pc": Ask("pair-pc"); break;
+                    case "--list-pcs": Ask("list-pcs"); break;
+                    case "--remove-pc":
+                        if (Value() is string pc) { if (Profiles.IsDeviceId(pc)) Ask("remove-pc " + pc); else a.Problem = "--remove-pc takes an id from --list-pcs."; }
+                        break;
                     case "--no-browser": a.NoBrowser = true; break;
                     case "--update-main": a.Update = true; break;
                     case "--hub-worker": a.Worker = true; break;
@@ -88,10 +106,10 @@ namespace SkreetOs
             {
                 int hubPort = HubPort(a.Hub, Environment.UserName, Platform.Home);
                 string runtime = "/run/skreetos-" + a.Hub;
-                if (hubPort == 0 || args.Length != (a.Pair || a.Update || a.Worker ? 3 : 2) ||
+                if (hubPort == 0 || args.Length != (a.Ask?.StartsWith("remove-pc") == true ? 4 : a.Pair || a.Update || a.Worker || a.Ask != null ? 3 : 2) ||
                     Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") != runtime || !Directory.Exists(runtime))
                 {
-                    Console.Error.WriteLine("Use --hub personal or work with its matching service account, home and runtime directory, optionally --pair or --update-main.");
+                    Console.Error.WriteLine("Use --hub personal or work with its matching service account, home and runtime directory, optionally --pair, --pair-pc, --list-pcs, --remove-pc or --update-main.");
                     return 2;
                 }
                 Platform.UseFolder(Path.Combine(Platform.Home, ".local/share/skreetos-hub"));
@@ -111,6 +129,13 @@ namespace SkreetOs
             if (a.Check && !a.Update && !a.Worker) return Check(a.Profile);
             try { Profiles.Begin(a.Profile, Console.IsInputRedirected ? null : AskProfile); }
             catch (ProfileException ex) { return Refused(ex); }
+            if (a.Ask != null)
+            {
+                var reply = RunningCopy.Ask(a.Ask);
+                if (reply == null) { Console.Error.WriteLine("SkreetOs isn't running here, so it can't be asked. Start it first."); return 1; }
+                foreach (var line in reply.Split('\t')) Console.WriteLine(line);
+                return 0;
+            }
             if (a.Hub != null && a.Pair)
             {
                 var reply = RunningCopy.Ask("pair");
@@ -173,7 +198,7 @@ namespace SkreetOs
             {
                 try
                 {
-                    session = new Session(loop, config, a.Hub);
+                    session = new Session(loop, config, a.Hub, a.SyncPort);
                     await session.Start(!a.NoBrowser, a.Pair, stop.Token,
                         a.Worker ? () => { code = HubUpdates.Swap; stop.Cancel(); } : null, stop.Cancel);
                 }
@@ -242,14 +267,18 @@ namespace SkreetOs
             readonly List<Timer> timers = new();
             TailscaleInfo tailscale = TailscaleInfo.None;
             bool checking;
+            SyncHub sync;   // where PCs of this profile pair and connect; null = off, and syncProblem says why
+            string syncProblem = "This SkreetOs doesn't accept PCs. The hub services do (docs/LINUX.md); to try it on one computer, start it with --sync-port 8397.";
 
             string Mode => config.Remote.Enabled ? config.Remote.Listen : "local";
             string Local => $"http://127.0.0.1:{config.Remote.Port}";
 
             readonly string profile;
+            readonly int? syncPort;
 
-            public Session(MainLoop loop, AppConfig config, string profile)
+            public Session(MainLoop loop, AppConfig config, string profile, int? syncPort)
             {
+                this.syncPort = syncPort;
                 this.loop = loop;
                 this.config = config;
                 host = new WebHost(new AgentServices { Loop = loop }) { LocalOnly = Mode == "local" };
@@ -266,15 +295,21 @@ namespace SkreetOs
 
             public async Task Start(bool browser, bool pair, CancellationToken stop, Action swap, Action quit)
             {
+                var socket = SystemdSocket.Take("sync");   // before any agent can start
                 await Listen();
                 if (swap != null)
                 {
                     if (!HubUpdates.Accept(Local)) { quit(); return; }
                     _ = Task.Run(() => HubUpdates.Commands(loop, host, swap, quit));
                 }
+                await ListenForPcs(socket);
                 timers.Add(new Timer(_ => loop.Post(host.Tick), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2)));
                 if (Mode != "local") timers.Add(new Timer(_ => loop.Post(() => _ = CheckTailscale()), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15)));
-                _ = RunningCopy.Listen(command => loop.Do(() => command switch { "pair" => Pair(), "address" => Address(), _ => Open() }), stop);
+                _ = RunningCopy.Listen(command => loop.Do(() => command switch
+                {
+                    "pair" => Pair(), "pair-pc" => PairPc(), "list-pcs" => ListPcs(), "address" => Address(),
+                    _ when command?.StartsWith("remove-pc ") == true => RemovePc(command.Substring(10)), _ => Open()
+                }), stop);
                 if (profile != null) return;   // Only issue a pairing code on explicit request.
                 foreach (var p in Providers.All.Where(p => p.Availability() != null)) Console.WriteLine($"{p.Name}: {p.Availability()}");
                 if (pair) Console.WriteLine(Pair());
@@ -307,10 +342,53 @@ namespace SkreetOs
                 return $"On the other device open {tailscale.ServeUrl ?? $"http://{name}:{config.Remote.Port}"} and type the code {auth.NewCode()} (it works once, for 10 minutes).";
             }
 
+            // ---------------- PCs (src/Sync/SyncHub.cs) ----------------
+            // The hub services only use the port systemd holds for them (docs/SYNC.md 5.2). Trouble here never stops the phone's page.
+            async Task ListenForPcs(ulong? socket)
+            {
+                if (profile != null && socket == null)
+                {
+                    syncProblem = $"PCs can't connect to this hub yet: its port isn't set up. Install linux/skreetos@{profile}.socket as described in docs/LINUX.md.";
+                    return;
+                }
+                if (profile == null && syncPort == null) return;
+                SyncHub hub = null;
+                try
+                {
+                    hub = new SyncHub(SkreetStore.Shared, Profiles.Current, Profiles.DeviceId, Path.Combine(Platform.DataDir, "sync", "hub-key.p12"), MainUpdates.InstalledRevision ?? "") { Tailscale = tailscale };
+                    await Task.Run(() => socket is ulong fd ? hub.StartAsync(fd, config.Remote.Port + 10, "tailscale") : hub.StartAsync(new[] { System.Net.IPAddress.Loopback }, syncPort.Value, "local"));
+                    sync = hub;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ProfileException or InvalidOperationException or System.Net.Sockets.SocketException or System.Security.Cryptography.CryptographicException)
+                {
+                    hub?.Dispose();
+                    Console.Error.WriteLine(syncProblem = "PCs can't connect: " + ex.Message);
+                }
+            }
+
+            string PairPc()
+            {
+                if (sync == null) return syncProblem;
+                var name = profile == null ? "127.0.0.1" : tailscale.DnsName ?? tailscale.Addresses.FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)?.ToString();
+                if (name == null) return "This hub has no Tailscale address yet. Is Tailscale connected? Try again shortly.";
+                return $"This is the {Profiles.Name(Profiles.Current)} hub. On a Windows PC set to {Profiles.Name(Profiles.Current)}, open Settings, Connections, SkreetOs hub and paste this link." +
+                    "\tIt works once, for 10 minutes. Don't put it in a chat or a file.\t" + sync.NewLink(name);
+            }
+
+            string ListPcs()
+            {
+                var all = SkreetStore.Shared.Computers();
+                return all.Count == 0 ? "No PCs are paired with this hub." : string.Join('\t', all.Select(c =>
+                    $"{c.DeviceId}  {c.Name}  {(!c.Confirmed ? "not confirmed" : sync?.IsConnected(c.DeviceId) == true ? "connected" : c.LastSeenUtc is DateTime seen ? $"last seen {seen:yyyy-MM-dd HH:mm} UTC" : "never connected")}"));
+            }
+
+            string RemovePc(string id) => (sync?.Remove(id) ?? SkreetStore.Shared.RemoveComputer(id)) ? "Removed. That PC can't connect any more." : "No paired PC has that id.";
+
             async Task Listen()
             {
                 tailscale = Mode == "local" ? TailscaleInfo.None : await RemoteNetwork.Find(config.Remote.Port);
                 server.Tailscale = tailscale;
+                if (sync != null) sync.Tailscale = tailscale;
                 var (on, port, mode) = (RemoteNetwork.ListenOn(Mode, tailscale.Addresses), config.Remote.Port, Mode);
                 await Task.Run(() => server.StartAsync(on, port, mode));
             }
@@ -326,6 +404,7 @@ namespace SkreetOs
                     var now = await Task.Run(RemoteNetwork.TailscaleAddresses);
                     if (!server.Running || !now.SequenceEqual(tailscale.Addresses)) await Listen();
                     else server.Tailscale = tailscale = await RemoteNetwork.WithName(tailscale, () => RemoteNetwork.Find(config.Remote.Port));
+                    if (sync != null) sync.Tailscale = tailscale;
                 }
                 catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or InvalidOperationException) { Console.Error.WriteLine("SkreetOs couldn't listen on its new address: " + ex.Message); }
                 finally { checking = false; }
@@ -336,7 +415,7 @@ namespace SkreetOs
             {
                 foreach (var t in timers) t.Dispose();
                 host.StopAll();
-                Task.Run(server.StopAsync).Wait(TimeSpan.FromSeconds(5));
+                Task.WhenAll(Task.Run(server.StopAsync), Task.Run(() => sync?.StopAsync() ?? Task.CompletedTask)).Wait(TimeSpan.FromSeconds(5));
             }
         }
     }

@@ -277,6 +277,8 @@ namespace SkreetOs
         public OrchestratorSettings Orchestrator { get; set; } = new OrchestratorSettings();
         // Using SkreetOs from a phone over Tailscale (Remote\RemoteServer.cs).
         public RemoteSettings Remote { get; set; } = new RemoteSettings();
+        // The hub this PC is paired with: a copy of what the database says, for reading (Store.Pairing.cs). Null = none.
+        public SyncBinding Sync { get; set; }
 #if !SKREETOS_WEB
         // Appearance (Themes.cs): mode, background, highlight, glass, corners, density. Null in older files: Load fills it.
         public AppearanceSettings Appearance { get; set; }

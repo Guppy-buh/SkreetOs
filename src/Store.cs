@@ -316,6 +316,38 @@ namespace SkreetOs
               deleted INTEGER NOT NULL DEFAULT 0,
               at TEXT NOT NULL);
             CREATE INDEX sync_changes_record ON sync_changes(type, uid, rev)
+            """,
+            // 6: pairing a PC with a hub (docs/SYNC.md 8; Store.Pairing.cs). sync_binding: on a PC, the one hub it belongs to.
+            // sync_hub and sync_computers: on a hub, who it is and which PCs it knows, with token hashes only.
+            """
+            CREATE TABLE sync_binding(
+              id INTEGER PRIMARY KEY CHECK(id = 1),
+              profile_id TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              hub_device_id TEXT,
+              hub_key TEXT,
+              address TEXT,
+              confirmed INTEGER NOT NULL DEFAULT 0,
+              bound INTEGER NOT NULL DEFAULT 0,
+              block_start INTEGER,
+              block_end INTEGER);
+            CREATE TABLE sync_hub(
+              id INTEGER PRIMARY KEY CHECK(id = 1),
+              profile_id TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              hub_key TEXT NOT NULL,
+              block_start INTEGER,
+              block_end INTEGER,
+              next_block INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE sync_computers(
+              device_id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              token_hash TEXT NOT NULL UNIQUE,
+              block_start INTEGER NOT NULL,
+              block_end INTEGER NOT NULL,
+              confirmed INTEGER NOT NULL DEFAULT 0,
+              paired_at TEXT NOT NULL,
+              last_seen_at TEXT)
             """
         };
 

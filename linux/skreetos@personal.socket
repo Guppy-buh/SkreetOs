@@ -1,0 +1,9 @@
+[Unit]
+Description=SkreetOs personal hub: the port PCs pair and connect on
+
+[Socket]
+ListenStream=8387
+FileDescriptorName=sync
+
+[Install]
+WantedBy=sockets.target

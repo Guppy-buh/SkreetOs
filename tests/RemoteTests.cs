@@ -19,6 +19,7 @@ internal static class RemoteTests
         Network();
         TailscaleOutput();
         FileNames();
+        Projects();
         await Server();
         await StalledUpload();
         WebClient();
@@ -134,6 +135,28 @@ internal static class RemoteTests
         Check(RemoteUploads.SafeName(new string('x', 400) + ".mov") == new string('x', 80) + ".mov", "Long names keep their extension");
     }
 
+    static void Projects()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "SkreetOs-projects-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // Free space is asked where the files go, not at "/": SteamOS's is small and full while /home has room.
+            Directory.CreateDirectory(root);
+            Check(RemoteUploads.MeasureAt(Path.Combine(root, "not", "yet"), windows: false) == root && RemoteUploads.MeasureAt(root, windows: false) == root, "Linux: the disk the folder is on");
+            if (OperatingSystem.IsWindows()) Check(RemoteUploads.MeasureAt(root, windows: true) == Path.GetPathRoot(root), "Windows: the drive");
+            Check(new RemoteUploads(Path.Combine(root, "phone")).HasRoom(1), "Room for a photo");
+
+            var settings = new TaskSettings { ProjectsFolder = Path.Combine(root, "projects") };
+            foreach (var bad in new[] { null, " ", "..", ".git", "-x", "a/b", "a\\b", "../up", "C:\\x", "a\nb", "CON", "end.", new string('x', 81) })
+                Check(ProjectFolders.Create(settings, bad) is { Folder: null, Problem: not null }, "Not a project name: " + bad);
+            Check(!Directory.Exists(settings.ProjectsFolder) && settings.Projects.Count == 0, "Bad names make nothing");
+            var (made, _) = ProjectFolders.Create(settings, " My app ");
+            Check(made == Path.Combine(settings.ProjectsFolder, "My app") && Directory.Exists(made) && settings.Projects.SequenceEqual(new[] { made }), "A project folder is made and remembered");
+            Check(ProjectFolders.Create(settings, "My app") is { Folder: null } again && again.Problem.Contains("already"), "Not twice");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     // ---------------- over HTTP ----------------
     static async Task Server()
     {
@@ -191,7 +214,7 @@ internal static class RemoteTests
 
             // Nothing without pairing.
             foreach (var path in new[] { "state", "events", "tasks/1", "tasks/1/changes", "tasks/1/diff?file=0123456789abcdef", "agents/a-1/messages", "nonsense" }) await Expect(401, "Unpaired GET " + path, "/api/" + path);
-            foreach (var path in new[] { "tasks", "tasks/1/move", "tasks/1/launch", "agents/a-1/messages", "agents/a-1/files", "agents/a-1/discard", "agents/a-1/stop", "orchestrator", "needs/5/done", "approvals/ap1", "unpair" })
+            foreach (var path in new[] { "tasks", "projects", "tasks/1/move", "tasks/1/launch", "agents/a-1/messages", "agents/a-1/files", "agents/a-1/discard", "agents/a-1/stop", "orchestrator", "needs/5/done", "approvals/ap1", "unpair" })
                 await Expect(401, "Unpaired POST " + path, "/api/" + path, new { text = "hi" }, r => { if (path.EndsWith("/files")) r.Content = Bytes(new byte[10]); });
             Check(!Directory.Exists(folder), "An unpaired phone writes nothing");
             Check((await Ask("/api/session")).Body.Contains("false") && host.Calls.Count == 0, "Nothing reached SkreetOs");
@@ -540,6 +563,7 @@ internal static class RemoteTests
         public Task<IReadOnlyList<RemoteMessage>> AgentMessages(string id) =>
             Task.FromResult<IReadOnlyList<RemoteMessage>>(id == "a-1" ? new[] { new RemoteMessage("agent", "Claude", "Hello", null, null) } : null);
         public Task<RemoteResult> CreateTask(RemoteNewTask t) { Files = t.Files; return Did($"create {t.Title}|{t.Prompt}|{t.Folder}|{t.Priority}|{t.Provider}|{t.Launch}|{t.Worktree}"); }
+        public Task<RemoteResult> CreateProject(string name) => Did("project " + name);
         public Task<RemoteResult> MoveTask(long id, string to) => Did($"move {id} {to}");
         public Task<RemoteResult> LaunchTask(long id, string provider, string prompt) => Did($"launch {id} {provider}");
         public Task<RemoteResult> SendToAgent(string id, string text, IReadOnlyList<string> files) { Files = files; return Did($"send {id} {text}"); }

@@ -44,6 +44,8 @@ namespace SkreetOs
     {
         public string Provider { get; set; } = "claude";    // the framework "New task" launches with
         public string Folder { get; set; }                  // the project folder it last used
+        public List<string> Projects { get; set; } = new();   // folders made with the phone's Add project (ProjectFolders.cs)
+        public string ProjectsFolder { get; set; }          // where those go; null = ~/projects
         public bool LaunchNow { get; set; } = true;
         public bool Worktree { get; set; }                  // "Work in its own git worktree" (Git.cs) for new tasks
         public bool RailPinned { get; set; }                // the task queue stays out instead of hiding (MainWindow.TitleBar.cs)

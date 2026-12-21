@@ -36,7 +36,8 @@ namespace SkreetOs
                                        IReadOnlyList<string> Files = null);   // Files: full paths of what the phone uploaded for its agent
 
     // Message is for the person: what happened, or why it couldn't. AgentId: the agent that was started, if it's open already.
-    public sealed record RemoteResult(bool Ok, string Message, string AgentId = null);
+    // Folder: the project folder that was made.
+    public sealed record RemoteResult(bool Ok, string Message, string AgentId = null, string Folder = null);
 
     // MainWindow implements it (MainWindow.Remote.cs), and so does the Linux app (linux/app/WebHost.cs); tests use a fake. Called from server threads: the host marshals.
     public interface IRemoteHost
@@ -47,6 +48,7 @@ namespace SkreetOs
         Task<RemoteDiff> TaskDiff(long taskId, string fileId);                // null = not one of that task's changed files
         Task<IReadOnlyList<RemoteMessage>> AgentMessages(string agentId);     // null = no such agent
         Task<RemoteResult> CreateTask(RemoteNewTask task);
+        Task<RemoteResult> CreateProject(string name);                        // a new, empty project folder
         Task<RemoteResult> MoveTask(long taskId, string to);
         Task<RemoteResult> LaunchTask(long taskId, string provider, string prompt);
         Task<RemoteResult> SendToAgent(string agentId, string text, IReadOnlyList<string> files);   // files: full paths of what the phone uploaded

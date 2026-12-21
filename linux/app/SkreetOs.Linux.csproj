@@ -66,6 +66,7 @@
     <Compile Include="../../src/DbBackup.cs" LinkBase="Engine" />
     <Compile Include="../../src/ProfileBackup.cs" LinkBase="Engine" />
     <Compile Include="../../src/Profiles.cs" LinkBase="Engine" />
+    <Compile Include="../../src/ProjectFolders.cs" LinkBase="Engine" />
     <Compile Include="../../src/Providers.cs" LinkBase="Engine" />
     <Compile Include="../../src/SecretWarning.cs" LinkBase="Engine" />
     <Compile Include="../../src/Sources.cs" LinkBase="Engine" />

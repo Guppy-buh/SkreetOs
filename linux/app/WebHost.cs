@@ -253,7 +253,7 @@ namespace SkreetOs
         }
 
         List<string> KnownFolders() =>
-            new[] { Config.Tasks.Folder, Config.ChatFolder }.Concat(open.SelectMany(t => new[] { t.ProjectFolder, t.WorkFolder })).Concat(agents.Select(a => a.Folder))
+            new[] { Config.Tasks.Folder, Config.ChatFolder }.Concat(Config.Tasks.Projects).Concat(open.SelectMany(t => new[] { t.ProjectFolder, t.WorkFolder })).Concat(agents.Select(a => a.Folder))
                 .Select(FullFolder).Where(f => f != null && Directory.Exists(f)).Distinct(Platform.PathComparer).ToList();
 
         string KnownFolder(string folder) => FullFolder(folder) is string want ? KnownFolders().FirstOrDefault(f => f.Equals(want, Platform.PathComparison)) : null;
@@ -348,6 +348,15 @@ namespace SkreetOs
                 Prompt = r.Prompt, Folder = folder, Title = string.IsNullOrWhiteSpace(r.Title) ? null : Util.OneLine(r.Title, 160), Priority = TaskRules.NormalPriority(r.Priority),
                 Launch = r.Launch, Worktree = r.Launch && r.Worktree, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = r.Files
             });
+        });
+
+        Task<RemoteResult> IRemoteHost.CreateProject(string name) => loop.Do(() =>
+        {
+            var (folder, problem) = ProjectFolders.Create(Config.Tasks, name);
+            if (folder == null) return Couldnt(problem);
+            SaveConfig();
+            options = null;
+            return new(true, "Made " + folder, Folder: folder);
         });
 
         Task<RemoteResult> IRemoteHost.LaunchTask(long taskId, string provider, string prompt) => loop.Do(async () =>

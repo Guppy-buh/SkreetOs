@@ -240,6 +240,7 @@ namespace SkreetOs
                     await WithFiles(c, device, draft, files, paths => host.CreateTask(new RemoteNewTask(Util.Str(body, "title"), prompt, Util.Str(body, "folder"), Util.Str(body, "priority"),
                                                                           Util.Str(body, "provider"), Util.Bool(body, "launch"), Util.Bool(body, "worktree"), paths)));
                     break;
+                case "POST projects": await Done(c, await host.CreateProject(Util.Str(body, "name"))); break;
                 case "POST tasks * move": await Done(c, await host.MoveTask(number, Util.Str(body, "to"))); break;
                 case "POST tasks * launch": await Done(c, await host.LaunchTask(number, Util.Str(body, "provider"), prompt)); break;
                 case "POST agents * messages":
@@ -411,7 +412,7 @@ namespace SkreetOs
         Task Done(HttpContext c, RemoteResult r)
         {
             Wake();
-            return r.Ok ? Send(c, 200, new { message = r.Message, agentId = r.AgentId }) : Error(c, 409, r.Message);
+            return r.Ok ? Send(c, 200, new { message = r.Message, agentId = r.AgentId, folder = r.Folder }) : Error(c, 409, r.Message);
         }
 
         // src\Web, embedded as "web/<file>". The service worker gets a hash of all of them as its cache's version.

@@ -87,6 +87,30 @@ function sendAnyway(secret) {
   });
 }
 
+// Asks for a name and makes a new, empty project folder. Its path, or null when you cancel.
+function addProject() {
+  return new Promise(answer => {
+    const name = h('input', { maxLength: 80, required: true, autocomplete: 'off', spellcheck: false, enterKeyHint: 'done' });
+    const problem = h('p.problem', { role: 'alert' }), make = h('button.main', null, 'Create folder');
+    let folder = null;
+    const ask = h('dialog', { 'aria-label': 'Add project' }, h('h2', null, 'Add project'), h('p.lead', null, 'Makes a new, empty folder for it.'),
+      h('form', { onsubmit: async e => {
+        e.preventDefault();
+        make.disabled = true; problem.textContent = '';
+        try {
+          const r = await api('projects', { name: name.value });
+          folder = r.folder;
+          toast(r.message);
+          ask.close();
+        } catch (x) { problem.textContent = x.message; make.disabled = false; name.focus(); }
+      } }, h('label', null, 'Name', name), problem, h('div.row', null, make, button('', 'Cancel', () => ask.close()))));
+    ask.addEventListener('close', () => { ask.remove(); answer(folder); });
+    document.body.append(ask);
+    ask.showModal();
+    name.focus();
+  });
+}
+
 const button = (cls, label, run) => h('button' + cls, { type: 'button', onclick: e => run(e.currentTarget) }, label);
 
 // Buttons for risky or final steps ask for a second tap. `armed` outlives redraws, so a live update doesn't undo the first.
@@ -354,8 +378,14 @@ const views = {
         h('label', null, agent ? 'First message' : 'What should be done?', h('textarea', { rows: agent ? 5 : 6, maxLength: 20000, required: true, value: d.prompt, oninput: keep('prompt') })),
         files,
         h('div.row', null,
-          matchMedia('(pointer: coarse)').matches && button('', 'Take photo', () => pickFiles('image/*', true)),
-          button('', 'Add photos', () => pickFiles('image/*'))),
+          button('', 'Add photos', () => pickFiles('image/*')),
+          button('', 'Add project', async () => {
+            const folder = await addProject();
+            if (!folder) return;
+            d.folder = folder;
+            if (!state.options.folders.includes(folder)) state.options.folders.push(folder);   // the next live update has it too
+            if (view.name === 'new') draw();
+          })),
         !agent && h('label', null, 'Title (optional)', h('input', { maxLength: 160, value: d.title, oninput: keep('title') })),
         // On Linux this page is SkreetOs's own window, so a folder it doesn't know yet can be typed in.
         o.anyFolder
@@ -483,6 +513,7 @@ function draw() {
   view = { ...next, name, key, draft: next.composer && (name === 'chat' ? 'chat' : key) };
   if (next.composer?.attach) view.attach = { to: next.composer.attach, key: view.draft, box: $('files') };
   main.replaceChildren(...next.nodes.flat().filter(n => n));
+  if (!same || next.attach) showFiles();   // a form is drawn anew, the composer stays; before the focus is put back
   main.querySelectorAll('details').forEach((d, i) => { if (open[i]) d.open = true; });
   if (focused >= 0) controls()[focused]?.focus({ preventScroll: true });
   $('title').textContent = next.title;
@@ -501,7 +532,6 @@ function draw() {
     $('attach').hidden = !next.composer.attach;
     if (!same) { box.value = drafts[view.draft] || ''; grow(); }
   }
-  if (!same || next.attach) showFiles();   // a form is drawn anew, the composer stays
   const to = stick ? main.scrollHeight - main.clientHeight : same ? top : 0;
   if (Math.abs(main.scrollTop - to) > 1) main.scrollTop = to;
   if (!same && paired) main.focus({ preventScroll: true });
@@ -715,14 +745,8 @@ const startUpload = uploadQueue(async f => {
   }
 });
 
-// Always the same input, so what comes back is handled in one place.
-function pickFiles(accept, camera) {
-  const p = $('pick');
-  p.accept = accept;
-  p.multiple = !camera;
-  if (camera) p.setAttribute('capture', 'environment'); else p.removeAttribute('capture');
-  p.click();
-}
+// Always the same input, so what comes back is handled in one place. For pictures a phone offers its camera as well.
+function pickFiles(accept) { $('pick').accept = accept; $('pick').click(); }
 $('attach').onclick = () => pickFiles('');
 $('pick').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };   // emptied, so the same file can be picked again
 document.addEventListener('paste', e => { if (view.attach && e.clipboardData?.files.length) { e.preventDefault(); addFiles([...e.clipboardData.files]); } });

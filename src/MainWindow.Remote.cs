@@ -300,7 +300,7 @@ namespace SkreetOs
         {
             if (remoteOptions != null && DateTime.UtcNow - remoteOptionsAt < TimeSpan.FromSeconds(30)) return remoteOptions;
             remoteOptionsAt = DateTime.UtcNow;
-            var folders = new[] { App.Config.Tasks.Folder, App.Config.ChatFolder }
+            var folders = new[] { App.Config.Tasks.Folder, App.Config.ChatFolder }.Concat(App.Config.Tasks.Projects)
                 .Concat(openTasks.Select(t => t.ProjectFolder)).Concat(panes.Select(p => p.CurrentFolder))
                 .Select(KnownFolder).Where(f => f != null).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var providers = SkreetOs.Providers.All.Where(p => ChatRunner.Availability(p.Id) == null).Select(p => new RemoteProvider(p.Id, p.Name)).ToList();
@@ -336,6 +336,15 @@ namespace SkreetOs
                 Prompt = r.Prompt, Folder = folder, Title = string.IsNullOrWhiteSpace(r.Title) ? null : Util.OneLine(r.Title, 160), Priority = NormalPriority(r.Priority),
                 Launch = r.Launch, Worktree = r.Launch && r.Worktree, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = r.Files
             });
+        });
+
+        Task<RemoteResult> IRemoteHost.CreateProject(string name) => OnUi(() =>
+        {
+            var (folder, problem) = ProjectFolders.Create(App.Config.Tasks, name);
+            if (folder == null) return Couldnt(problem);
+            if (!App.Snapshot) App.Config.Save();
+            remoteOptions = null;
+            return new(true, "Made " + folder, Folder: folder);
         });
 
         Task<RemoteResult> IRemoteHost.LaunchTask(long taskId, string provider, string prompt) => OnUi(async () =>

@@ -268,7 +268,7 @@ namespace SkreetOs
             var want = Norm(folder);
             var known = openTasks.SelectMany(t => new[] { t.WorkFolder, t.ProjectFolder })
                 .Concat(panes.Select(p => p.CurrentFolder))
-                .Concat(new[] { App.Config.Tasks.Folder, App.Config.ChatFolder })
+                .Concat(new[] { App.Config.Tasks.Folder, App.Config.ChatFolder }).Concat(App.Config.Tasks.Projects)
                 .Where(f => !string.IsNullOrWhiteSpace(f)).Select(Norm).Where(f => f != null);
             return known.FirstOrDefault(f => string.Equals(f, want, StringComparison.OrdinalIgnoreCase) && System.IO.Directory.Exists(f));
         }

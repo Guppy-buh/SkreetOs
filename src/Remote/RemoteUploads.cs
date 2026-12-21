@@ -34,8 +34,19 @@ namespace SkreetOs
 
         public bool HasRoom(long size)
         {
-            try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))).AvailableFreeSpace - size > SpareDisk; }
+            try { return new DriveInfo(MeasureAt(root, OperatingSystem.IsWindows())).AvailableFreeSpace - size > SpareDisk; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return true; }   // can't tell: let the write decide
+        }
+
+        // Where to ask for the free space. Windows: the drive. On Linux every path starts at "/", which needn't be the disk the
+        // files go to: SteamOS keeps "/" small and nearly full, and your files on /home. So ask at the folder itself, or
+        // the nearest one above it that exists yet.
+        internal static string MeasureAt(string folder, bool windows)
+        {
+            folder = Path.GetFullPath(folder);
+            if (windows) return Path.GetPathRoot(folder);
+            while (!Directory.Exists(folder) && Path.GetDirectoryName(folder) is string above) folder = above;
+            return folder;
         }
 
         // Saves the body under a safe version of the phone's name. Null when fewer or more bytes arrived than announced.

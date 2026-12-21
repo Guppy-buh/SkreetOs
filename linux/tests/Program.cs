@@ -482,6 +482,21 @@ async Task Web()
         var again = await loop.Do(() => new WebHost(services));
         Check(await loop.Do(() => again.Agents.Count > 0 && again.Agents.All(a => a.Name == host.Agents[0].Name && a.Chat.SessionId != null)), "Agents come back after a restart");
 
+        // Add project: a new folder that an agent can start in, also when folders can't be typed.
+        App.Config.Tasks.ProjectsFolder = Folder("made");
+        await loop.Do(() => host.LocalOnly = false);
+        var project = (await Ask("projects", new { name = "Fresh" })).GetProperty("folder").GetString();
+        await Ask("projects", new { name = "Fresh" }, 409);
+        await Ask("projects", new { name = "../out" }, 409);
+        Check((await State()).GetProperty("options").GetProperty("folders").EnumerateArray().Any(f => f.GetString() == project), "The new project can be picked");
+        Check(AppConfig.Load().Tasks.Projects.Contains(project), "And is remembered");
+        await Ask("tasks", new { title = "In it", prompt = "Begin", folder = project, launch = true, provider = "claude" });
+        turn = Next();
+        Check(turn.Folder == project, "The agent starts in the new project: " + turn.Folder);
+        turn.End.SetResult(0);
+        await Until(() => loop.Do(() => host.Agents.All(a => !a.Busy)).Result, "the new project's agent to finish");
+        await loop.Do(() => host.LocalOnly = true);
+
         // A new agent with photos: uploaded before it exists, and its first message comes with them and may read their folder.
         var draft = "new-" + new string('b', 32);
         var photo = new ByteArrayContent(new byte[] { 0xFF, 0xD8, 0xFF, 1 });

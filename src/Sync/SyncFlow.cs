@@ -226,15 +226,19 @@ namespace SkreetOs
             if (!answers.Writer.TryWrite(new { type = "ack", profileId, owner = Id(Owner(m)), rev = at.Rev, changeId = at.ChangeId })) throw SyncRules.Refusal(SyncCode.Malformed);
         }
 
+        // The task numbers a hub says are taken, by prefix.
+        internal static Dictionary<string, long> KeysOf(JsonElement m)
+        {
+            var seen = new Dictionary<string, long>();
+            if (Util.Has(m, "keys", out var keys) && keys.ValueKind == JsonValueKind.Object)
+                foreach (var k in keys.EnumerateObject().Take(10000)) if (k.Value.ValueKind == JsonValueKind.Number && k.Value.TryGetInt64(out var n)) seen[k.Name] = n;
+            return seen;
+        }
+
         void Have(JsonElement m)
         {
             if (!Util.Has(m, "owners", out var list) || list.ValueKind != JsonValueKind.Array) throw new JsonException();
-            if (KeysSeen != null && Util.Has(m, "keys", out var keys) && keys.ValueKind == JsonValueKind.Object)
-            {
-                var seen = new Dictionary<string, long>();
-                foreach (var k in keys.EnumerateObject().Take(10000)) if (k.Value.ValueKind == JsonValueKind.Number && k.Value.TryGetInt64(out var n)) seen[k.Name] = n;
-                KeysSeen(seen);
-            }
+            KeysSeen?.Invoke(KeysOf(m));
             var at = new Dictionary<Guid, Place>();
             foreach (var o in list.EnumerateArray()) if (o.ValueKind == JsonValueKind.Object) at[Owner(o)] = new(SyncWire.Position(o), Seen(o));   // one that makes no sense: a snapshot
             have.TrySetResult(at);

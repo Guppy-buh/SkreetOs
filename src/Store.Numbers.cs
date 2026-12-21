@@ -76,9 +76,12 @@ namespace SkreetOs
 
         // The highest number in this PC's block that the hub knows, for each prefix. It comes from another computer, so what can't be
         // right is ignored.
+        static bool IsPrefix(string p) => p is { Length: >= 2 and <= 5 } && p.All(char.IsAsciiLetterUpper);
+        const int MostPrefixes = 2000;   // in one message
+
         internal void NoteHighestKeys(IReadOnlyDictionary<string, long> highest)
         {
-            var good = (highest ?? new Dictionary<string, long>()).Where(h => h.Key is { Length: >= 2 and <= 5 } p && p.All(char.IsAsciiLetterUpper) && h.Value is > 0 and <= HighestNumber).ToList();
+            var good = (highest ?? new Dictionary<string, long>()).Where(h => IsPrefix(h.Key) && h.Value is > 0 and <= HighestNumber).ToList();
             if (good.Count == 0) return;
             Db.InTransaction(() =>
             {
@@ -103,7 +106,8 @@ namespace SkreetOs
             if (block == null) return highest;
             var own = Db.Query($"SELECT substr(key, 1, instr(key, '-') - 1) AS prefix, MAX({NumberOfKey}) AS highest FROM tasks WHERE {NumberOfKey} BETWEEN ? AND ? GROUP BY 1", (long)block.Start, (long)block.End)
                 .Select(r => new KeyValuePair<string, long>((string)r["prefix"], (long)r["highest"]));
-            foreach (var (prefix, number) in own.Concat(seen).Where(k => k.Value >= block.Start && k.Value <= block.End)) highest[prefix] = Math.Max(number, highest.GetValueOrDefault(prefix));
+            foreach (var (prefix, number) in own.Concat(seen).Where(k => IsPrefix(k.Key) && k.Value >= block.Start && k.Value <= block.End))
+                if (highest.Count < MostPrefixes || highest.ContainsKey(prefix)) highest[prefix] = Math.Max(number, highest.GetValueOrDefault(prefix));
             return highest;
         }
 

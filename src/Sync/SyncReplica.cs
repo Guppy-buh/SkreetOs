@@ -314,16 +314,20 @@ namespace SkreetOs
             {
                 file = Path.GetFullPath(file);
                 if (!IsKind(file, kind)) return 0;
-                var blocks = Look(file, "SELECT data FROM records WHERE type='computer'").Select(r => JsonSerializer.Deserialize<SyncComputer>(r["data"], JsonSerializerOptions.Web).KeyBlock?.End ?? 0L);
+                var blocks = Look(file, "SELECT data FROM records WHERE type='computer'").Select(r => JsonSerializer.Deserialize<SyncComputer>(r["data"], JsonSerializerOptions.Web)?.KeyBlock?.End ?? 0L);
                 var keys = Look(file, "SELECT highest FROM highest_keys").Select(r => long.Parse(r["highest"], CultureInfo.InvariantCulture));
                 return blocks.Concat(keys).DefaultIfEmpty().Max();
             }
-            catch (Exception ex) when (ex is DamagedException or SyncTroubleException or SyncRefusedException or JsonException or FormatException) { return 0; }
+            catch (Exception) { return 0; }   // damaged, busy or someone else's: then it says nothing
         }
 
         // Those with a complete copy.
         public IReadOnlyList<Guid> Owners() =>
             Do(CouldNotRead, () => db.Query("SELECT owner FROM owners ORDER BY owner").Select(r => SyncId.FromDatabase((string)r["owner"])).ToList());
+
+        // Of every owner, also ones whose first copy was broken off.
+        public IReadOnlyList<KeyValuePair<string, long>> HighestKeys() =>
+            Do(CouldNotRead, () => db.Query("SELECT prefix, highest FROM highest_keys").Select(r => new KeyValuePair<string, long>((string)r["prefix"], (long)r["highest"])).ToList());
 
         public IReadOnlyDictionary<string, long> HighestKeys(Guid owner) =>
             Do(CouldNotRead, () => db.Query("SELECT prefix, highest FROM highest_keys WHERE owner=?", Id(owner)).ToDictionary(r => (string)r["prefix"], r => (long)r["highest"], StringComparer.Ordinal));
@@ -416,7 +420,8 @@ namespace SkreetOs
 
         // Always from the oldest on, without gaps: whoever still finds its position also finds everything after it.
         void Prune(string owner, DateTime now) =>
-            db.Exec("DELETE FROM lines WHERE owner=? AND rev < (SELECT MAX(rev) FROM lines WHERE owner=? AND at < ?)", owner, owner, now - KeepLines);
+            // Up to where the copy ends: a line of LineSeen can be further on.
+            db.Exec("DELETE FROM lines WHERE owner=? AND rev < (SELECT MAX(rev) FROM lines WHERE owner=? AND at < ? AND rev <= (SELECT rev FROM owners WHERE owner=?))", owner, owner, now - KeepLines, owner);
 
         // ---------------- a whole new copy ----------------
         public void BeginSnapshot(Guid owner, string id, SyncPosition at)
@@ -532,6 +537,7 @@ namespace SkreetOs
             var id = Id(owner);
             bool Has(SyncPosition x) => db.Scalar("SELECT 1 FROM lines WHERE owner=? AND rev=? AND change_id=?", id, x.Rev, x.ChangeId) != null;
             if (CopyOf(id)?.At is not SyncPosition end || !Has(p) || seen != null && !Has(seen)) return null;
+            if (p.Rev > end.Rev) return new SyncBatch(p, p, Array.Empty<ISyncRecord>(), seen);   // further than this copy, which was restored from a backup: it catches up first
             // Each record once, at its latest line. One more than fits, to see whether this is the end.
             var lines = db.Query("SELECT * FROM lines l WHERE owner=? AND rev > ? AND type IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lines n WHERE n.owner = l.owner AND n.type = l.type AND n.uid = l.uid AND n.rev > l.rev) ORDER BY rev LIMIT ?",
                 id, p.Rev, SyncWire.MaxRecords + 1);

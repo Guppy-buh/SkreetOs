@@ -227,7 +227,8 @@ namespace SkreetOs
             {
                 var (kind, id) = Self();
                 if (store.Binding() is not { Paired: true, Binding: { Confirmed: false } b } row || vault.Read() is not string token) throw SyncRules.Refusal(SyncCode.Unpaired);
-                await Post(b.Address, b.HubKey, "confirm", Claims(kind, id, b.ProfileId), token, kind, stop);
+                var answer = await Post(b.Address, b.HubKey, "confirm", Claims(kind, id, b.ProfileId), token, kind, stop);
+                store.NoteHighestKeys(SyncFlow.KeysOf(answer));
                 b = b with { Confirmed = true };
                 store.SaveBinding(b, row.Block);
                 writeCopy(b);
@@ -413,13 +414,13 @@ namespace SkreetOs
                     bool low = block != null && store.NeedsBlock();
                     if (block == null || !always && (!low || block == asked)) return;
                     if (low) asked = block;
-                    await ws.Send(new { type = "block", profileId = hub.ProfileId, start = block.Start, end = block.End, low }, stop);
+                    await ws.Send(new { type = "block", profileId = hub.ProfileId, start = block.Start, end = block.End, low, blocks = store.BlocksInUse() }, stop);
                 }
                 var flow = new SyncFlow(hub.ProfileId, copies, m => ws.Send(m, stop))
                 {
                     Own = records ? Prepare(id) : null, Every = Every, KeysSeen = store.NoteHighestKeys, AfterOwn = () => Numbers(false),
                     UpToDate = all => { if (all) connected(); Reached(all); },
-                    Listed = list => { from = list.Where(o => o != me).ToHashSet(); copies.KeepOnly(from); },
+                    Listed = list => { from = list.Where(o => o != me).ToHashSet(); Remember(kind); copies.KeepOnly(from); },
                     Writing = (owners, write) => { if (owners.Any(o => !from.Contains(o))) throw SyncRules.Refusal(SyncCode.NotOwner); write(); }
                 };
                 async Task Receive(CancellationToken end)

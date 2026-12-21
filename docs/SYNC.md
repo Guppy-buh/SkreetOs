@@ -799,14 +799,14 @@ update. After `ready`:
 | `have {owners[], keys}` | Where the sender's copies end. From the hub also the highest number it knows in this PC's block, for each prefix: from its copies and its own tasks |
 | `changes`, `snapshot.begin`, `snapshot.records`, `snapshot.end`, `ack` | As in [7.3](#73-records). `changes`, `snapshot.end` and `have` also carry `seen` |
 | `synced {owner}` | The sender's own records are all there. Sent after changes, and once a minute |
-| `block {start, end, low}` | From the PC: its block of task numbers, and whether it's nearly used up. The hub answers with a block when the PC needs another |
+| `block {start, end, low, blocks[]}` | From the PC: its block of task numbers, whether it's nearly used up, and every block it has numbers in. The hub answers with a block when the PC needs another |
 | `problem` | The hub couldn't save or read its copy, for example because its disk is full. The PC tries again later |
 
 Where this document left something open, or step 3 does less than it says:
 
 - **Pruning** keeps only the newest line older than 30 days, not one for each receiver.
 - **`repo`** is read from git in the background each time the PC connects, not when the remote changes.
-- **A project in a folder of the other profile** is sent without its folder and `repo`.
+- **A project in a folder of the other profile** is sent without its folder and `repo`. Its name and prefix are this profile's own data and do go.
 - **A record over about 1 MB** isn't accepted, because it couldn't be passed on. This version never makes one that large.
 - **Long text** is cut to just under 20,000 characters, and short fields such as names to 1,000.
 - **A record type an older version doesn't know** is skipped, and isn't fetched again after that version is updated. A new type needs a

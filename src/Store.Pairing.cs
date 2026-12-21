@@ -89,7 +89,7 @@ namespace SkreetOs
         internal SyncKeyBlock AddComputer(string deviceId, string name, string tokenHash, long highest, DateTime now, IReadOnlyList<long> inUse = null) => Db.InTransaction(() =>
         {
             highest = Math.Clamp(highest, 0, HighestNumber);
-            var used = (inUse ?? Array.Empty<long>()).Take(1000).Where(i => i >= 0 && i <= HighestNumber / BlockSize).ToHashSet();
+            var used = Blocks(inUse);
             // The first block that is above everything it reports. 0: nothing above the first PC's own block.
             var above = Math.Max(Above(highest), used.Any(i => i > 0) ? used.Max() + 1 : 0);
             var block = Db.Query("SELECT block_start, block_end FROM sync_computers WHERE device_id=?", deviceId).Select(BlockOf).FirstOrDefault();
@@ -136,16 +136,21 @@ namespace SkreetOs
         // A PC says which block it's numbering in. Null: that's right. Otherwise the one it should have: the hub gave it a newer one, and it
         // hasn't heard yet. Blocks only go up, so if the PC's is the newer one, this hub was restored from a backup and has forgotten it.
         // Then it stays the PC's, also when someone else was given it since.
-        internal SyncKeyBlock CheckBlock(string deviceId, long start, long end) => Db.InTransaction(() =>
+        // inUse: every block it has numbers in; the hub may have forgotten more than one.
+        internal SyncKeyBlock CheckBlock(string deviceId, long start, long end, IReadOnlyList<long> inUse = null) => Db.InTransaction(() =>
         {
             if (Computers().FirstOrDefault(c => c.Confirmed && c.DeviceId == deviceId)?.Block is not SyncKeyBlock given || start == given.Start && end == given.End) return null;
             long index = start / BlockSize;
             if (start < given.Start || index > HighestNumber / BlockSize || BlockAt(index) != new SyncKeyBlock((int)start, (int)Math.Min(end, int.MaxValue))) return given;
-            Db.Exec("UPDATE sync_hub SET next_block=MAX(next_block, ?)", index + 1);
+            var used = Blocks(inUse).Append(index).ToHashSet();
+            Db.Exec("UPDATE sync_hub SET next_block=MAX(next_block, ?)", used.Max() + 1);
             Db.Exec("UPDATE sync_computers SET block_start=?, block_end=? WHERE device_id=?", start, end, deviceId);
-            MakeWay(deviceId, new HashSet<long> { index });
+            MakeWay(deviceId, used);
             return null;
         });
+
+        // What another computer reports, within limits.
+        static HashSet<long> Blocks(IReadOnlyList<long> reported) => (reported ?? Array.Empty<long>()).Take(1000).Where(i => i >= 0 && i <= HighestNumber / BlockSize).ToHashSet();
 
         // The next block nobody has had. Only inside a transaction.
         SyncKeyBlock TakeBlock()

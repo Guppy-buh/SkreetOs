@@ -45,6 +45,10 @@ static class SyncRecordsTests
     {
         RestoredInTheMiddle();
         SnapshotAndBatch();
+        SeenFurtherOn();
+        BrokenFirstCopy();
+        TakenNumbers();
+        BesideGit();
         await TooMuch();
         await OneSession();
         await DamagedWhileIdle();
@@ -58,6 +62,7 @@ static class SyncRecordsTests
         await HubHadNumbers();
         await ThreePcsNewHub();
         await RestoredHub();
+        await LeftBefore();
         await StaysQuick();
     }
 
@@ -653,6 +658,86 @@ static class SyncRecordsTests
         Close(pc, hub);
     }
 
+    // What was seen but hasn't come yet has a place in the hub's list, further on than its copy. It's not where the copy ends.
+    static void SeenFurtherOn()
+    {
+        Side hub = NewSide(Profile.Personal, true);
+        var owner = Guid.NewGuid();
+        SyncPosition P(long rev) => new(rev, SkreetStore.NewUid());
+        SyncPosition start = P(10), seen = P(600), end = P(400);
+        var now = DateTime.UtcNow;
+        var id = SkreetStore.NewUid();
+        hub.Copies.BeginSnapshot(owner, id, start);
+        hub.Copies.EndSnapshot(owner, id, 0, now.AddDays(-40), seen);
+        var source = hub.Copies.Source(owner);
+        Check(source.After(seen, seen) is { Records.Count: 0 } wait && wait.To == seen, "someone who is further than a restored hub waits for it");
+        hub.Copies.Apply(owner, new SyncBatch(start, end, [], P(800)), now);
+        Check(source.After(end, hub.Copies.Seen(owner)) is { Records.Count: 0 } none && none.To == end, "an old place further on doesn't push out the end of the copy");
+        Close(hub);
+    }
+
+    // The first copy breaks off, and the PC goes back to a backup: the numbers that were in it are still taken.
+    static void BrokenFirstCopy()
+    {
+        Side pc = NewSide(Profile.Personal), hub = NewSide(Profile.Personal, true);
+        pc.Store.CreateTask(pc.Store.ProjectFor(Path.Combine(root, "broken")), "One");
+        try { Whole(hub.Copies, new HalfOwner(new SyncOwner(pc.Store, G(pc.Device)))); } catch (IOException) { }
+        Check(hub.Copies.Position(G(pc.Device)) == null && hub.Store.HighestIn(new SyncKeyBlock(1, 4999), hub.Copies.HighestKeys()).GetValueOrDefault("BRO") == 1, "a number from half a copy counts");
+        Close(pc, hub);
+    }
+    // Everything but the end.
+    sealed class HalfOwner(ISyncSource whole) : ISyncSource
+    {
+        public Guid Owner => whole.Owner;
+        public SyncBatch After(SyncPosition p, SyncPosition seen = null) => null;
+        public SyncSnapshot Snapshot() { var s = whole.Snapshot(); return s with { Seen = () => throw new IOException("cut") }; }
+    }
+
+    // Only prefixes that can be right, and never so many that a message gets too large.
+    static void TakenNumbers()
+    {
+        Side hub = NewSide(Profile.Personal, true);
+        IEnumerable<KeyValuePair<string, long>> Many()
+        {
+            for (char a = 'A'; a <= 'Z'; a++) for (char b = 'A'; b <= 'Z'; b++) for (char c = 'A'; c <= 'Z'; c++) yield return new($"{a}{b}{c}", 7);
+        }
+        var taken = hub.Store.HighestIn(new SyncKeyBlock(1, 4999), new KeyValuePair<string, long>[] { new(new string('X', 5000), 5), new("a-b", 5), new("OK", 5), new("OK", 6000) }.Concat(Many()));
+        Check(taken["OK"] == 5 && taken.Keys.All(k => k.Length is 2 or 3) && JsonSerializer.Serialize(taken).Length < 60_000, $"{taken.Count} prefixes");
+
+        // A copy that makes no sense says nothing, instead of stopping Unpair.
+        var file = SyncReplica.FileFor(hub.Store);
+        var id = SkreetStore.NewUid();
+        hub.Copies.BeginSnapshot(Guid.NewGuid(), id, new(1, SkreetStore.NewUid()));
+        using (var other = new SqliteDb(file)) other.Exec("INSERT INTO records(owner, type, uid, rev, change_id, data) VALUES('x', 'computer', 'x', 1, 'x', 'null')");
+        Check(SyncReplica.HighestNumber(file, Profile.Personal) == 0, "a computer without anything in it");
+        Close(hub);
+    }
+
+    // A worktree here whose repository is in the other profile's folder: git isn't asked for that one's address.
+    static void BesideGit()
+    {
+        if (!Git.Available) return;
+        var before = Platform.Home;
+        var side = NewSide(Profile.Personal);
+        try
+        {
+            Platform.UseHome(Directory.CreateDirectory(Path.Combine(root, "stand-in home")).FullName);
+            var foreign = Directory.CreateDirectory(Path.Combine(Platform.DataDirOf(Profiles.Other(Profiles.Current)), "repo")).FullName;
+            var here = Path.Combine(root, "linked worktree");
+            void Do(params string[] args) { var r = Git.Run(foreign, args); Check(r.Ok, "git " + args[0] + ": " + r.Message); }
+            Do("init", "-q");
+            Do("-c", "user.name=Test", "-c", "user.email=test@host.test", "commit", "-q", "--allow-empty", "-m", "x");
+            Do("remote", "add", "origin", "https://host.test/foreign/repo");
+            Do("worktree", "add", "-q", "-b", "side", here);
+            Check(Profiles.Refusal(here) == null && Profiles.Refusal(foreign) != null, "only the repository is the other profile's");
+            long id = side.Store.ProjectFor(here);
+            side.Store.Db.Exec("UPDATE projects SET folder=? WHERE id=?", here, id);
+            new SyncOwner(side.Store, G(side.Device)).RefreshRepos();
+            Check(side.Store.Db.Scalar("SELECT repo FROM projects WHERE id=?", id) == null, "its address isn't read");
+        }
+        finally { Platform.UseHome(before); Close(side); }
+    }
+
     // What a paired computer may not do to the memory of the other, or to what's passed on.
     static async Task TooMuch()
     {
@@ -776,6 +861,15 @@ static class SyncRecordsTests
         var keys = Enumerable.Range(0, 3).Select(_ => hub.Store.CreateTask(hub.Store.ProjectFor(folder), "Hub").Key).ToList();
         await pc.Join(hub);
         keys.Add(pc.Store.CreateTask(pc.Store.ProjectFor(folder), "PC").Key);
+        // Another PC, with a task made the moment it's paired, before anything was copied.
+        await using var second = await Hub.Start(Profile.Personal);
+        using var quick = new Pc(Profile.Personal);
+        second.Store.CreateTask(second.Store.ProjectFor(folder), "Hub");
+        await quick.Sync.Pair(second.Link());
+        var confirmed = quick.Sync.Confirm();
+        await Until(() => quick.Store.Binding().Binding.Confirmed, "confirmed");
+        Check(quick.Store.CreateTask(quick.Store.ProjectFor(folder), "PC").Key == "EAR-002", "it knows from the start which are taken");
+        await confirmed;
         keys.Add(hub.Store.CreateTask(hub.Store.ProjectFor(folder), "Hub").Key);
         Check(keys[3] == "EAR-004" && keys.Distinct().Count() == 5, "the PC goes on above the hub's: " + string.Join(" ", keys));
     }
@@ -812,6 +906,25 @@ static class SyncRecordsTests
         }
     }
 
+    // A computer that left the old hub, and whose copies are gone everywhere, still had its numbers.
+    static async Task LeftBefore()
+    {
+        await using var old = await Hub.Start(Profile.Personal);
+        await using var next = await Hub.Start(Profile.Personal);
+        using var one = new Pc(Profile.Personal);
+        using var two = new Pc(Profile.Personal);
+        using var three = new Pc(Profile.Personal);
+        foreach (var pc in new[] { one, two, three }) await pc.Join(old);
+        var block = three.Store.Binding().Block;
+        var file = SyncReplica.FileFor(one.Store);
+        await Until(() => SyncReplica.HighestNumber(file, Profile.Personal) == block.End, "one knows the third one's block");
+        await three.Sync.Unpair();
+        await Until(() => one.Store.Binding().KnownTo == block.End && SyncReplica.HighestNumber(file, Profile.Personal) < block.End, "its copy goes, its numbers stay known");
+        await one.Sync.Pair(next.Link(), replace: true);
+        await one.Sync.Confirm();
+        Check(one.Store.Binding().Block.Start > block.End && next.Store.Hub().Block.Start > block.End, "the new hub gives out none of them");
+    }
+
     // The hub's own database put back from a backup: it has forgotten a block it gave out. That one stays its PC's.
     static async Task RestoredHub()
     {
@@ -828,6 +941,9 @@ static class SyncRecordsTests
         await one.Sync.Stop(); await two.Sync.Stop();
         var was = hub.Store.Hub();
         // As the backup has it: before "one" got a new block.
+        var early = hub.Store.AnotherBlock(one.Device);   // and one before that, which has numbers too
+        one.Store.SaveBlock(early);
+        Make(one);
         var given = hub.Store.AnotherBlock(one.Device);
         one.Store.SaveBlock(given);
         Make(one);
@@ -835,14 +951,14 @@ static class SyncRecordsTests
         hub.Store.Db.Exec("UPDATE sync_computers SET block_start=1, block_end=4999 WHERE device_id=?", one.Device);
         // "two" gets that same block before "one" is back.
         var twice = hub.Store.AnotherBlock(two.Device);
-        Check(twice == given, "the restored hub gives it out again");
+        Check(twice == early, "the restored hub gives it out again");
         two.Sync.Start();
         await Copied(two, hub, "two is back");
         Make(two);   // may repeat one: nobody could know yet
         keys = keys.Distinct().ToList();
         one.Sync.Start();
         await Copied(one, hub, "one is back");
-        await Until(() => two.Store.Binding().Block != given, "two goes on in another block");
+        await Until(() => two.Store.Binding().Block != early, "two goes on in another block");
         Check(one.Store.Binding().Block == given && hub.Store.Computers().Single(c => c.DeviceId == one.Device).Block == given, "one keeps its own");
         await three.Join(hub);
         Make(one, two, three);

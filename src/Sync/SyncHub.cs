@@ -166,11 +166,11 @@ namespace SkreetOs
         // The hub's own changes are listed only while it has a PC to send them to.
         void Track(bool prepare)
         {
-            var me = prepare ? SyncOwner.Describe(version, store.Hub().Block) : null;
+            var me = prepare ? SyncOwner.Describe(version, null) : null;   // looks for programs, so not under the lock
             lock (tracking)
             {
                 if (!store.Computers().Any(c => c.Confirmed)) store.StopTracking();
-                else if (prepare) { own.Prepare(me); told = me.KeyBlock; }
+                else if (prepare) { told = store.Hub().Block; own.Prepare(me with { KeyBlock = told }); }
             }
         }
 
@@ -209,6 +209,8 @@ namespace SkreetOs
                 using (var copies = SyncReplica.Open(SyncReplica.FileFor(store), kind, hub.ProfileId)) copies.Remove(IdOf(device));
             return known;
         }
+
+        bool Current(string device, Session session) => sessions.TryGetValue(device, out var s) && s == session;
 
         void End(string device)
         {
@@ -331,7 +333,8 @@ namespace SkreetOs
                 await Task.Run(() => Track(true));
             }
             else Remove(pc.DeviceId);
-            await c.Response.WriteAsJsonAsync(new { ok = true }, JsonSerializerOptions.Web, c.RequestAborted);
+            // Before the PC gives out its first number in its block.
+            await c.Response.WriteAsJsonAsync(new { ok = true, keys = confirm ? TakenNumbers(pc.DeviceId) : null }, JsonSerializerOptions.Web, c.RequestAborted);
         }
 
         // ---------------- a session ----------------
@@ -366,7 +369,7 @@ namespace SkreetOs
                 var flow = Flow(pc.DeviceId, session, m => ws.Send(m, end.Token));
                 await SyncFlow.Session(async stop =>
                 {
-                    while (await ws.Receive(stop) is JsonElement message) await Take(ws, flow, pc.DeviceId, message, end.Token);
+                    while (await ws.Receive(stop) is JsonElement message) await Take(ws, flow, pc.DeviceId, session, message, end.Token);
                 }, async stop =>
                 {
                     try { await flow.Run(stop); }
@@ -394,7 +397,7 @@ namespace SkreetOs
         SyncFlow Flow(string device, Session session, Func<object, Task> send) => new(ProfileId, copies, send)
         {
             Own = own, Now = now, Every = Every,
-            Keys = () => store.HighestIn(store.Computers().FirstOrDefault(c => c.DeviceId == device)?.Block, copies.Owners().SelectMany(copies.HighestKeys)),
+            Keys = () => TakenNumbers(device),
             AfterOwn = () => { if (store.Hub().Block != told) Track(true); return Task.CompletedTask; },   // it went on in another block
             Relayed = () => store.Computers().Where(c => c.Confirmed && c.DeviceId != device).Select(c => copies.Source(IdOf(c.DeviceId))).ToList(),
             // Only its own records, and only while it's paired.
@@ -403,20 +406,23 @@ namespace SkreetOs
                 if (owners.Any(o => o != IdOf(device))) throw SyncRules.Refusal(SyncCode.NotOwner);
                 lock (keeping)
                 {
-                    if (!sessions.TryGetValue(device, out var current) || current != session) throw new OperationCanceledException();
+                    if (!Current(device, session)) throw new OperationCanceledException();
                     if (!Paired(device)) throw SyncRules.Refusal(SyncCode.Unpaired);
                     write();
                 }
             }
         };
 
+        IReadOnlyDictionary<string, long> TakenNumbers(string device) => store.HighestIn(store.Computers().FirstOrDefault(c => c.DeviceId == device)?.Block, copies.HighestKeys());
+
         // Null when the PC has the right block of task numbers and enough of it left. Asking again after an answer got lost doesn't use up another.
-        SyncKeyBlock Block(string device, JsonElement m)
+        SyncKeyBlock Block(string device, Session session, JsonElement m)
         {
             lock (keeping)
             {
+                if (!Current(device, session)) throw new OperationCanceledException();   // replaced: the answer would go nowhere
                 if (!Paired(device)) return null;
-                if (Blocks(device, () => store.CheckBlock(device, Util.Num(m, "start"), Util.Num(m, "end"))) is SyncKeyBlock given) return given;
+                if (Blocks(device, () => store.CheckBlock(device, Util.Num(m, "start"), Util.Num(m, "end"), Numbers(m, "blocks"))) is SyncKeyBlock given) return given;
                 return Util.Has(m, "low", out var low) && low.ValueKind == JsonValueKind.True ? store.AnotherBlock(device) : null;
             }
         }
@@ -427,14 +433,14 @@ namespace SkreetOs
         }
 
         // Every message is checked, whatever it is; the first wrong one ends the session. A type this version doesn't know is ignored.
-        async Task Take(SyncSocket ws, SyncFlow flow, string device, JsonElement message, CancellationToken stop)
+        async Task Take(SyncSocket ws, SyncFlow flow, string device, Session session, JsonElement message, CancellationToken stop)
         {
             CheckProfile(message);
             if (flow.Take(message)) return;
             switch (Util.Str(message, "type"))
             {
                 case "block":
-                    if (Block(device, message) is SyncKeyBlock b) await ws.Send(new { type = "block", profileId = ProfileId, start = b.Start, end = b.End }, stop);
+                    if (Block(device, session, message) is SyncKeyBlock b) await ws.Send(new { type = "block", profileId = ProfileId, start = b.Start, end = b.End }, stop);
                     break;
                 case "command":   // none can be carried out yet
                     var target = Util.Str(message, "target");

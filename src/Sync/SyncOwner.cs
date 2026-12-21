@@ -63,6 +63,10 @@ namespace SkreetOs
                 if (p["folder"] is not string folder) continue;
                 if (Profiles.Refusal(folder) != null) { Safely(() => { store.SetRepo((long)p["id"], null); return 0; }); continue; }
                 if (!Directory.Exists(folder)) continue;
+                // A worktree's repository can be somewhere else.
+                var home = Git.Run(folder, GitLimit, "rev-parse", "--path-format=absolute", "--git-common-dir");
+                if (!home.Ok) continue;
+                if (Profiles.Refusal(home.Out?.Trim()) != null) { Safely(() => { store.SetRepo((long)p["id"], null); return 0; }); continue; }
                 var said = Git.Run(folder, GitLimit, "remote", "-v");
                 if (!said.Ok) continue;   // no answer: what was known stays
                 var remotes = Regex.Matches(said.Out ?? "", @"^([^\t\r\n]+)\t([^\r\n]*?) \(fetch\)", RegexOptions.Multiline).Select(m => (Name: m.Groups[1].Value, Url: m.Groups[2].Value)).ToList();

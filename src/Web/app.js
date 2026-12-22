@@ -55,12 +55,20 @@ async function api(path, body) {
   return data;
 }
 
-// Runs a change with its button disabled, and says how it went. The answer when it worked, else false.
+// A button whose change is on its way: disabled, and its spinner (button.busy in style.css) stands in for the label.
+function busy(b, on) {
+  if (!b) return;
+  b.disabled = on;
+  b.classList.toggle('busy', on);
+  on ? b.setAttribute('aria-busy', 'true') : b.removeAttribute('aria-busy');
+}
+
+// Runs a change with its button busy, and says how it went. The answer when it worked, else false.
 const act = (button, path, body) => attempt(button, { ...body }, b => api(path, b), r => { toast(r.message || 'Done'); return r; });
 
 // body: what was checked is what Send anyway sends, even if you keep typing.
 async function attempt(button, body, send, done) {
-  if (button) button.disabled = true;
+  busy(button, true);
   try {
     const r = await send(body).catch(async e => {
       if (!e.secret) throw e;
@@ -69,7 +77,7 @@ async function attempt(button, body, send, done) {
     return r ? done(r) : false;   // null: Edit, and the text is still in its box
   }
   catch (e) { toast(e.message, true); return false; }
-  finally { if (button) button.disabled = false; }
+  finally { busy(button, false); }
 }
 
 // SkreetOs held a message back because it looks like it contains a key. True for Send anyway; Edit (or Esc) goes back to the text.
@@ -100,13 +108,13 @@ function addProject() {
     const ask = h('dialog', { 'aria-label': 'Add project' }, h('h2', null, 'Add project'), h('p.lead', null, 'Makes a new, empty folder for it.'),
       h('form', { onsubmit: async e => {
         e.preventDefault();
-        make.disabled = true; problem.textContent = '';
+        busy(make, true); problem.textContent = '';
         try {
           const r = await api('projects', { name: name.value });
           folder = r.folder;
           toast(r.message);
           ask.close();
-        } catch (x) { problem.textContent = x.message; make.disabled = false; name.focus(); }
+        } catch (x) { problem.textContent = x.message; busy(make, false); name.focus(); }
       } }, h('label', null, 'Name', name), problem, h('div.row', null, make, button('', 'Cancel', () => ask.close()))));
     ask.addEventListener('close', () => { ask.remove(); answer(folder); });
     document.body.append(ask);
@@ -115,16 +123,21 @@ function addProject() {
   });
 }
 
+// A page or part of one that is on its way: a spinner and its words (.state.busy in style.css).
+const spinner = text => h('p.state.busy', { role: 'status' }, text || 'Loading…');
+
 const button = (cls, label, run) => h('button' + cls, { type: 'button', onclick: e => run(e.currentTarget) }, label);
 
 // Buttons for risky or final steps ask for a second tap. `armed` outlives redraws, so a live update doesn't undo the first.
 let armed = {};
+// Armed, it's filled (button.confirm in style.css), so it can't be taken for the button it was.
 function confirmButton(id, cls, label, again, run) {
   const on = () => armed.id === id && Date.now() < armed.until;
-  return button(cls, on() ? again : label, b => {
-    if (on()) { armed = {}; b.textContent = label; run(b); return; }
+  return button(cls + (on() ? '.confirm' : ''), on() ? again : label, b => {
+    if (on()) { armed = {}; b.textContent = label; b.classList.remove('confirm'); run(b); return; }
     armed = { id, until: Date.now() + 4000 };
     b.textContent = again;
+    b.classList.add('confirm');
     const where = view.key;
     setTimeout(() => { if (armed.id === id && !on() && view.key === where) { armed = {}; redraw(); } }, 4050);
   });
@@ -488,7 +501,7 @@ async function loadCopy(c) {
 
 async function loadEarlier(b) {
   const want = copy, load = want.load;
-  b.disabled = true;
+  busy(b, true);
   try {
     const r = await api(`v2/chats/${encodeURIComponent(want.uid)}/messages?before=${want.first}`);
     if (copy !== want || want.load !== load || r.first + r.messages.length !== want.first) return;   // it changed meanwhile
@@ -497,7 +510,7 @@ async function loadEarlier(b) {
     draw();
     main.scrollTop = main.scrollHeight - from;   // what you were reading stays where it is
   } catch (e) { toast(e.message, true); }
-  finally { b.disabled = false; }
+  finally { busy(b, false); }
 }
 
 const counts = c => [h('span.added', null, '+' + c.added), h('span.removed', null, '−' + c.removed)];
@@ -531,7 +544,7 @@ const views = {
         notice && h('p.note', null, notice),
         ownHead(),
         shown.map(taskCard),
-        !shown.length && h('p.empty', null, !loaded ? 'Loading…' : filter === 'Open' ? 'No open tasks. Tap New task to file one.' : 'Nothing here.'),
+        !shown.length && (!loaded ? spinner() : h('p.empty', null, filter === 'Open' ? 'No open tasks. Tap New task to file one.' : 'Nothing here.')),
         others().map(c => {
           const theirs = state.otherTasks.filter(t => t.owner === c.uid && groups[filter](t));
           return [computerHead(c), asked(x => x.owner === c.uid && x.command === 'task.create').map(commandCard), theirs.map(copiedTaskCard), !theirs.length && h('p.none', null, c.copiedUtc ? filter === 'Open' ? 'No open tasks.' : 'Nothing here.' : 'Nothing copied yet.')];
@@ -552,14 +565,14 @@ const views = {
           h('h2', null, c.name),
           h('div.row', null, c.allowed ? button('.bad', 'Take back', b => act(b, `v2/computers/${c.uid}/allow`, { on: false })) : button('', 'Allow…', () => allowPc(c))))),
         allowedPcs().length > 0 && h('p.note', null, 'Taking it back works at once. What that PC asked for and hasn’t started yet is cancelled; an agent that’s already working goes on.'),
-        !others().length && h('p.empty', null, loaded ? 'No PC is paired with this hub.' : 'Loading…')
+        !others().length && (loaded ? h('p.empty', null, 'No PC is paired with this hub.') : spinner())
       ]
     };
   },
 
   task(id) {
     const t = state.tasks.find(t => String(t.id) === id);
-    if (!t) return { title: 'Task', tab: 'tasks', back: 'tasks', parts: ['tasks'], nodes: [h('p.empty', null, loaded ? "That task isn't in the queue any more." : 'Loading…')] };
+    if (!t) return { title: 'Task', tab: 'tasks', back: 'tasks', parts: ['tasks'], nodes: [loaded ? h('p.empty', null, "That task isn't in the queue any more.") : spinner()] };
     if (detail?.id !== t.id) loadDetail(t.id);
     const d = detail.data, running = t.agents.some(a => a.tone === 'Working' || a.tone === 'NeedsYou');
     return {
@@ -590,7 +603,7 @@ const views = {
   // A task and a chat of another computer.
   ptask(uid) {
     const t = state.otherTasks.find(t => t.uid === uid), c = t && computer(t.owner);
-    if (!t) return { title: 'Task', tab: 'tasks', back: 'tasks', parts: ['otherTasks'], nodes: [h('p.empty', null, loaded ? 'The hub has no copy of that task any more.' : 'Loading…')] };
+    if (!t) return { title: 'Task', tab: 'tasks', back: 'tasks', parts: ['otherTasks'], nodes: [loaded ? h('p.empty', null, 'The hub has no copy of that task any more.') : spinner()] };
     if (copyDetail?.uid !== uid) loadCopiedDetail(uid);
     const d = copyDetail.data, on = usable(t.owner), running = t.agents.some(a => a.tone === 'Working' || a.tone === 'NeedsYou');
     const change = (command, args, expect) => b => order(b, t.owner, command, { task: uid, ...args }, expect == null ? {} : { expect });
@@ -624,7 +637,7 @@ const views = {
 
   pchat(uid) {
     const a = state.otherChats.find(c => c.uid === uid), c = a && computer(a.owner);
-    if (!a) return { title: 'Chat', tab: 'agents', back: 'agents', parts: ['otherChats'], nodes: [h('p.empty', null, loaded ? 'The hub has no copy of that chat any more.' : 'Loading…')] };
+    if (!a) return { title: 'Chat', tab: 'agents', back: 'agents', parts: ['otherChats'], nodes: [loaded ? h('p.empty', null, 'The hub has no copy of that chat any more.') : spinner()] };
     if (copy?.uid !== uid) copy = { uid };
     if (!a.rev) copy = { uid };   // turned off meanwhile: what was read goes too
     else if (copyDue(a)) loadCopy(a);
@@ -642,7 +655,7 @@ const views = {
         !a.rev && h('p.empty', null, !c?.chatText ? `${nameOf(a.owner)} doesn't copy its chat messages. To see them here, turn it on there: Settings → Connections → SkreetOs hub → Also copy chat messages.` : 'No messages of this chat were copied yet.'),
         a.rev && copy.earlier && h('div.row.middle', null, button('', 'Show earlier messages', loadEarlier)),
         a.rev && copy.first > 0 && !copy.earlier && h('p.none', null, 'Older messages are only on that computer.'),
-        a.rev && (copy.messages?.map(message) ?? h('p.empty', null, copy.problem || 'Loading…')),
+        a.rev && (copy.messages?.map(message) ?? (copy.problem ? h('p.empty', null, copy.problem) : spinner())),
         a.rev && copy.messages && copy.problem && h('p.note', null, 'The newest messages couldn’t be loaded: ' + copy.problem),
         state.otherApprovals.filter(p => p.chatUid === uid).map(copiedApproval),
         asked(x => x.about === uid).map(commandCard),
@@ -655,7 +668,7 @@ const views = {
   // The orchestrator of another computer: it plans with that computer's own projects.
   pplan(uid) {
     const c = computer(uid);
-    if (!c || c.here) return { title: 'Orchestrator', tab: 'chat', back: 'chat', parts: ['computers'], nodes: [h('p.empty', null, loaded ? "That computer isn't on this hub any more." : 'Loading…')] };
+    if (!c || c.here) return { title: 'Orchestrator', tab: 'chat', back: 'chat', parts: ['computers'], nodes: [loaded ? h('p.empty', null, "That computer isn't on this hub any more.") : spinner()] };
     if (planning?.uid !== uid) planning = { uid, rev: false };   // read once, also when nothing was said
     if (planning.rev !== c.orchestratorRev && !(Date.now() - planning.failed < copyRetry)) loadPlanning(c);
     return {
@@ -664,7 +677,7 @@ const views = {
         send: text => order($('send'), uid, 'orchestrator.send', { text }, {}, 'pplan/' + uid) } : null,
       nodes: [
         computerHead(c), controlNote(uid),
-        planning.messages?.map(message) ?? h('p.empty', null, planning.problem || 'Loading…'),
+        planning.messages?.map(message) ?? (planning.problem ? h('p.empty', null, planning.problem) : spinner()),
         planning.messages?.length === 0 && !c.orchestratorBusy && h('p.empty', null, 'Nothing was said to it yet.'),
         c.online && c.orchestratorBusy && h('p.meta', null, h('span.dot.Working', null, 'Thinking…')),
         asked(x => x.owner === uid && x.command === 'orchestrator.send').map(commandCard)
@@ -685,7 +698,7 @@ const views = {
         d?.changes.length > 0 && h('p.section', null, 'Files'),
         d?.changes.map(c => changeCard(id, c)),
         d?.files > d?.changes.length && h('p.empty', null, `The first ${d.changes.length} files are listed. See the rest on the PC.`),
-        !problem && !d?.files && h('p.empty', null, d ? 'No changes yet.' : 'Loading…')
+        !problem && !d?.files && (d ? h('p.empty', null, 'No changes yet.') : spinner())
       ]
     };
   },
@@ -704,7 +717,7 @@ const views = {
         d?.lines.length > 0 && h('div.diff', null, d.lines.map(l => h('div.' + l.kind, null, l.text || ' '))),
         d?.more && h('p.empty', null, 'This diff is long, so only the start is shown. See the rest on the PC.'),
         d?.note && h('p.empty', null, d.note),
-        diff.problem ? h('p.problem', { role: 'alert' }, diff.problem) : !d && h('p.empty', null, 'Loading…')
+        diff.problem ? h('p.problem', { role: 'alert' }, diff.problem) : !d && spinner()
       ]
     };
   },
@@ -778,7 +791,7 @@ const views = {
         h('label', null, 'Agent', pick('provider', agents.map(p => [p.id, p.name]))),
         !agent && h('label.check', null, h('input', { type: 'checkbox', checked: d.launch, onchange: keep('launch') }), 'Start the agent now'),
         h('label.check', null, h('input', { type: 'checkbox', checked: d.worktree, onchange: keep('worktree') }), 'Work in its own git worktree'),
-        h('div.row', null, h('button.main', { disabled: gone || !!there && !there.projects.length || sending.has('new') }, agent ? 'Start agent' : 'Create task')))]
+        h('div.row', null, h('button.main' + (sending.has('new') ? '.busy' : ''), { disabled: gone || !!there && !there.projects.length || sending.has('new'), 'aria-busy': sending.has('new') && 'true' }, agent ? 'Start agent' : 'Create task')))]
     };
   },
 
@@ -790,7 +803,7 @@ const views = {
       nodes: [newAgent(), ownHead(), list.map(a => h('a.card', { href: '#agent/' + a.id },
         h('div.meta', null, h('span.dot.' + a.tone, null, a.state), a.taskKey && h('span.mono', null, a.taskKey), h('span.end', null, a.tool)),
         h('h2', null, a.name), h('p', null, a.title), a.activity && h('p.meta', null, a.activity))),
-        !list.length && h('p.empty', null, loaded ? 'No agents are open.' : 'Loading…'),
+        !list.length && (loaded ? h('p.empty', null, 'No agents are open.') : spinner()),
         others().map(c => {
           const theirs = state.otherChats.filter(x => x.owner === c.uid), open = sorted(theirs.filter(x => x.tone || x.state === 'Was working')), rest = theirs.filter(x => !open.includes(x));
           return [computerHead(c), asked(x => x.owner === c.uid && x.command === 'task.create').map(commandCard), open.map(copiedChatCard),
@@ -802,7 +815,7 @@ const views = {
 
   agent(id) {
     const a = state.agents.find(a => a.id === id);
-    if (!a) return { title: 'Agent', tab: 'agents', back: 'agents', parts: ['agents'], nodes: [h('p.empty', null, id === started ? 'Starting…' : loaded ? "That agent isn't open in SkreetOs any more." : 'Loading…')] };
+    if (!a) return { title: 'Agent', tab: 'agents', back: 'agents', parts: ['agents'], nodes: [id === started ? spinner('Starting…') : loaded ? h('p.empty', null, "That agent isn't open in SkreetOs any more.") : spinner()] };
     started = null;
     if (chat?.id !== id) chat = { id };
     if (chat.rev !== a.rev) loadChat(a);
@@ -814,7 +827,7 @@ const views = {
         h('div.meta', null, h('span.dot.' + a.tone, null, a.state), h('span', null, a.tool), h('span', null, folderName(a.folder)),
           a.taskId && h('a.mono', { href: '#task/' + a.taskId }, a.taskKey || 'Task')),
         chat.messages?.length === 0 && h('p.empty', null, 'A new chat. Send the first message below.'),
-        chat.messages?.map(message) ?? h('p.empty', null, 'Loading…'),
+        chat.messages?.map(message) ?? spinner(),
         state.approvals.filter(p => p.agentId === id).map(approvalCard),
         working && h('p.meta', null, h('span', null, a.activity), a.queued > 0 && h('span', null, a.queued + ' queued')),
         working && h('div.row', null, confirmButton('stop ' + id, '.bad', 'Stop', 'Tap again to stop it', b => act(b, `agents/${id}/stop`)))
@@ -845,7 +858,7 @@ const views = {
               on && button('', 'Done', b => order(b, c.uid, 'need.resolve', { need: x.uid })))))
             , mine.length > 0 && h('p.section', null, 'What you asked for'), mine.map(commandCard)];
         }),
-        !waiting() && !asked(() => true).length && h('p.empty', null, loaded ? 'Nothing needs you. Permission requests and decisions show up here.' : 'Loading…')
+        !waiting() && !asked(() => true).length && (loaded ? h('p.empty', null, 'Nothing needs you. Permission requests and decisions show up here.') : spinner())
       ]
     };
   },
@@ -860,7 +873,7 @@ const views = {
         others().length > 0 && h('div.filters', { role: 'group', 'aria-label': 'Orchestrators of other computers' }, others().map(c => button('', c.name, () => location.hash = 'pplan/' + c.uid))),
         o.messages.map(message),
         o.busy && h('p.meta', null, h('span.dot.Working', null, 'Thinking…')),
-        !o.messages.length && !o.busy && h('p.empty', null, loaded ? 'Describe what you want done. It files the tasks, starts the agents and keeps track.' : 'Loading…')
+        !o.messages.length && !o.busy && (loaded ? h('p.empty', null, 'Describe what you want done. It files the tasks, starts the agents and keeps track.') : spinner())
       ]
     };
   },
@@ -886,13 +899,13 @@ const views = {
         form = h('form', { onsubmit: async e => {
           e.preventDefault();
           const b = e.target.querySelector('button');
-          b.disabled = true; problem.textContent = '';
+          busy(b, true); problem.textContent = '';
           try {
             const r = await api('pair', { code: input.value, name: name.value });
             if (r.token) await signIn.keep(r.token);
             history.replaceState(null, '', '#tasks'); start();
           }
-          catch (x) { problem.textContent = x.message; b.disabled = false; }
+          catch (x) { problem.textContent = x.message; busy(b, false); }
         } },
           h('label.code', null, 'Pairing code', input), h('label', null, 'Name for this device', name),
           problem, h('div.row', null, h('button.main', null, installed ? 'Pair' : 'Pair this browser')))

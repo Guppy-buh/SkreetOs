@@ -425,6 +425,58 @@ async Task HubCommands()
     await Is(Take("task.move", new { task, to = "Qa" }, "Backlog"), CommandState.Refused, "it isn't in Backlog any more");
     await Is(Take("task.move", new { task, to = "Resolved" }, "Qa"), CommandState.Done, "moved");
     await Is(Take("approval.answer", new { approval = "gone", choice = "allow" }), CommandState.Refused, "a request that's over");
+
+    // The same asked by a PC of the profile, over a real connection (Sync/SyncOthers.cs): only after the yes, and marked with the PC's name.
+    var place = Folder("pc orders");
+    SyncPairingTests.UseFolder(place);
+    using var hub = new SyncHub(store, Profile.Personal, me, Path.Combine(place, "hub-key.p12"), "test") { Every = TimeSpan.FromMilliseconds(20) };
+    hub.Commands.Serve(host, Folder("pc files"));
+    hub.Peers.Local = host;
+    await hub.StartAsync(new[] { System.Net.IPAddress.Loopback }, 0, "local");
+    using var pc = new SyncPairingTests.Pc(Profile.Personal);
+    try
+    {
+        await pc.Sync.Pair(hub.NewLink("127.0.0.1"));
+        await pc.Sync.Confirm();
+        var others = pc.Sync.Others;
+        await Until(() => others.State().Chats.Any(c => c.Uid == chat && c.Open), "the PC to see this computer's open chat");
+        Task<RemoteOrdered> Order(string command, Dictionary<string, object> args) => others.Order(new OtherOrder(me, command, args));
+        Check((await Order("chat.send", new() { ["chat"] = chat, ["text"] = "no" })).Problem == SyncHubCommands.NotFromPc && turns.Count == 0, "Not without the yes");
+        Check(hub.Allow(pc.Device, true) == null, "The yes");
+        await Until(() => others.State().Computers.Single().Control == "on", "the PC to hear it");
+
+        string name = "You, from " + Environment.MachineName;
+        var asked = Order("chat.send", new() { ["chat"] = chat, ["text"] = "from the PC" });
+        turn = Next();
+        Check((await asked).Command != null && turn.Prompt == "from the PC", "sent as it was written: " + turn.Prompt);
+        await Until(() => others.State().Chats.Single(c => c.Uid == chat) is { Tone: "Working", TurnId: not null }, "the PC to see it working");
+        var seen = await others.Messages(chat);
+        Check(seen.Messages?.Last(m => m.Role == "user") is { Text: "from the PC", AtUtc: not null } mark && mark.Who == name, "marked with the PC and the time: " + seen.Messages?.LastOrDefault(m => m.Role == "user"));
+        var own = await ((IRemoteHost)host).AgentMessages((await Agent()).Id);
+        Check(own.Last(m => m.Role == "user").Who == name && own.First(m => m.Text == "now").Who == null, "on this computer's own page too, and only that one");
+
+        // Waiting behind the turn when the yes is taken back: it never goes out, and the turn goes on.
+        var behind = await Order("chat.send", new() { ["chat"] = chat, ["text"] = "too late" });
+        await Until(() => Agent().Result.Queued == 1, "it waits for the turn");
+        hub.Allow(pc.Device, false);
+        await Until(() => store.Command(behind.Command.Id) is { Open: false } && Agent().Result.Queued == 0, "out of the queue");
+        Check((await Agent()).TurnId != null, "What already works goes on");
+        turn.End.SetResult(0);
+        await Until(() => Agent().Result.TurnId == null, "the turn is over");
+        Check(turns.Count == 0, "Nothing else went out");
+
+        hub.Allow(pc.Device, true);
+        await Until(() => others.State().Computers.Single().Control == "on", "the PC to hear it");
+        asked = Order("task.create", new() { ["project"] = project, ["prompt"] = "Built from afar", ["title"] = "Afar", ["launch"] = true });
+        turn = Next();
+        Check((await asked).Command != null && turn.Prompt.Contains("Built from afar") && turn.Permission == (App.Config.Tasks.For("claude").Permission ?? Providers.Get("claude").DefaultPermission), "A new agent, with this computer's own permission mode: " + turn.Permission);
+        await Until(() => others.State().Chats.Any(c => c.Uid != chat && c.Tone == "Working"), "the PC to see it");
+        var begun = await others.Messages(others.State().Chats.Single(c => c.Uid != chat && c.Tone == "Working").Uid);
+        Check(begun.Messages?.First() is { Role: "user" } start && start.Who == name, "whose task it is");
+        turn.End.SetResult(0);
+        await Until(() => others.State().Chats.All(c => c.Tone != "Working"), "the turn is over");
+    }
+    finally { await hub.StopAsync(); }
     stop.Cancel();
 }
 

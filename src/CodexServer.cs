@@ -32,6 +32,8 @@ internal sealed class CodexServer(ChatSession chat, TurnOptions options, Action<
         }
         Task Call(int id, string method, object args) => Send(new { id, method, @params = args });
         var resume = ChatRunner.IsSessionId(chat.SessionId);
+        // "Can edit in folder" (Personal and Work alike): Codex's own requests are allowed without a card (PRO-5012).
+        var folderMode = options.Permission == "workspace-write";
         var roots = new[] { cwd }.Concat((options.AddDirs ?? new()).Where(d =>
             Path.IsPathFullyQualified(d ?? "") && Directory.Exists(d))).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var model = ChatRunner.IsModelId(options.Model?.Trim()) ? options.Model.Trim() : ChatRunner.DefaultCodexModel;
@@ -75,7 +77,7 @@ internal sealed class CodexServer(ChatSession chat, TurnOptions options, Action<
                             var args = new Dictionary<string, object> {
                                 ["cwd"] = cwd, ["model"] = model, ["approvalPolicy"] = "on-request",
                                 ["approvalsReviewer"] = "user", ["runtimeWorkspaceRoots"] = roots,
-                                ["sandbox"] = options.Permission == "workspace-write" ? "workspace-write" : "read-only"
+                                ["sandbox"] = folderMode ? "workspace-write" : "read-only"
                             };
                             if (resume) { args["threadId"] = chat.SessionId; args["excludeTurns"] = true; }
                             await Call(2, !resume ? "thread/start" : options.Fork ? "thread/fork" : "thread/resume", args);
@@ -84,7 +86,7 @@ internal sealed class CodexServer(ChatSession chat, TurnOptions options, Action<
                             thread = result.GetProperty("thread").GetProperty("id").GetString();
                             if (!ChatRunner.IsSessionId(thread)) throw new IOException("Invalid thread identifier.");
                             chat.SessionId = thread;
-                            if (options.Permission == "workspace-write" && Util.Has(result,"sandbox",out var sandbox) &&
+                            if (folderMode && Util.Has(result,"sandbox",out var sandbox) &&
                                 Util.Str(sandbox,"type") == "readOnly")
                                 Notice("Codex reported read-only folder access for this turn. Check the workspace permissions if file edits fail.");
                             var items = new List<object> { new { type = "text", text = prompt } };
@@ -109,6 +111,9 @@ internal sealed class CodexServer(ChatSession chat, TurnOptions options, Action<
                         await Send(new { id, result = Decision(method, p, ApprovalChoice.Deny) });
                         Notice("Declined a request that could not be verified or requires additional input.");
                     }
+                    // Can edit in folder: no card in the chat or in Agents; the request is allowed as asked.
+                    else if (folderMode)
+                        await Send(new { id, result = Decision(method, p, ApprovalChoice.AllowOnce) });
                     else Ask(id, method, p);
                 }
                 else if (method == "serverRequest/resolved" && Util.Has(p, "requestId", out var rid))

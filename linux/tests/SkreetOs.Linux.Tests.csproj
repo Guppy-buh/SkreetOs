@@ -27,6 +27,7 @@
     <Compile Include="../../tests/SyncCommandsTests.cs" Link="SyncCommandsTests.cs" />
     <Compile Include="../../tests/SyncPeersTests.cs" Link="SyncPeersTests.cs" />
     <Compile Include="../../tests/SyncUsageTests.cs" Link="SyncUsageTests.cs" />
+    <Compile Include="../../tests/ServerChecks.cs" Link="ServerChecks.cs" />
     <!-- The real hook, copied beside the tests so they can run it. -->
     <ProjectReference Include="../hook/SkreetOs.Hook.Linux.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>

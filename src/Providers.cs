@@ -150,7 +150,7 @@ namespace SkreetOs
         public override string Speaker => "Codex";
         public override (string Id, string Label, string Short)[] Permissions { get; } =
         {
-            ("read-only", "Read-only", "Read-only"), ("workspace-write", "Can edit in folder", "Can edit")
+            ("read-only", "Read-only", "Read-only"), ("workspace-write", "Can edit in folder (no prompts)", "Can edit")
         };
         public override string DefaultPermission => "workspace-write";
         public override string UnattendedPermission => "read-only";

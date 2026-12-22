@@ -49,6 +49,8 @@ When a Claude agent wants to do something its permission mode doesn't allow, it 
 
 It offers **Allow once**, **Allow for this chat**, **Deny** and **Deny and stop**. The request also appears in the status bar alerts (with a desktop notification) and in the command palette. If you don't answer within about 4½ minutes, the agent falls back to normal behaviour.
 
+A **Codex** chat set to **Can edit in folder** never shows these cards, in Personal and in Work: SkreetOs allows what Codex asks for by itself. Set it to **Read-only** to get the cards back.
+
 ### Task queue and Tasks board
 - Move the mouse to the **left edge** of the window to open the task queue. It shows today's focus: pinned tasks first, then priority, then your drag order.
 - The **Tasks** page is a board with Backlog, In progress, QA and Resolved columns.
@@ -295,7 +297,7 @@ To restore it, quit SkreetOs from the tray. In `%USERPROFILE%\.skreetos`, move `
 - **Fact screening.** Facts that look like secrets or prompt injection are held back, so a line another program writes into a facts file can't take over later chats.
 - **Secrets in messages.** What you type is checked on your PC before it's sent (`src\SecretWarning.cs`). Known key formats, passwords in addresses, values next to words like "password" or "token", and long random strings ask first. Placeholders, variable names and plain hashes don't. It's a safety net that can miss things: a password that is an ordinary word isn't noticed, and attached files, saved automations and terminals aren't checked. The warning is never logged.
 - **Agents and secrets.** Every agent SkreetOs starts is told never to ask for secrets in chat or write them into files, even with facts turned off.
-- **Approvals.** Agents ask before doing anything outside their permission mode, and you see the exact command, file or URL first.
+- **Approvals.** Agents ask before doing anything outside their permission mode, and you see the exact command, file or URL first. Except Codex set to **Can edit in folder**: SkreetOs allows its requests without asking you.
 
 ---
 

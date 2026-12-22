@@ -57,6 +57,8 @@ try
     Group("Hub update fetch");
     Paths();
     Group("Path");
+    await ServerChecks.Run(temp);   // a Codex turn: cards, or none when it can edit in folder (PRO-5012)
+    Group("Codex requests");
     SyncTests.Run();
     await ProfileTests.Run(temp);
     Group("Profile");

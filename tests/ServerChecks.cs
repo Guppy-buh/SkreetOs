@@ -42,22 +42,42 @@ internal static class ServerChecks
             {"method":"item/completed","params":{"threadId":"thread-1234","item":{"type":"agentMessage","id":"a1","text":"Done"}}}
             {"method":"turn/completed","params":{"threadId":"thread-1234","turn":{"id":"t1","status":"completed"}}}
             """;
+            // Can edit in folder answers Codex's requests itself, in Personal and in Work (PRO-5012); Read-only shows cards.
+            foreach (var profile in new[] { Profile.Personal, Profile.Work })
+            foreach (bool folderMode in new[] { true, false })
             foreach (string method in new[] {"thread/start","thread/resume","thread/fork"})
             {
+                Profiles.UseForTests(profile);
+                chat.SessionId = method == "thread/start" ? null : "thread-1234";
+                o.Permission = folderMode ? "workspace-write" : "read-only";
                 o.Fork = method == "thread/fork";
                 shown.Clear();
+                messages.Clear();
                 using var writer = new StringWriter();
-                var server = new CodexServer(chat,o,messages.Add,new ChatRunner.TurnActivity((_,_)=>{}),null);
-                Check(await server.Run(new StringReader(protocol),writer,"test",folder)==0,"Replay");
+                var server = new CodexServer(chat, o, messages.Add, new ChatRunner.TurnActivity((_,_)=>{}), null);
+                var what = $" ({profile}, {o.Permission}, {method})";
+                Check(await server.Run(new StringReader(protocol),writer,"test",folder)==0,"Replay" + what);
                 var sent = writer.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(x=>JsonSerializer.Deserialize<JsonElement>(x)).ToArray();
-                Check(Util.Str(sent[2],"method")==method && Util.Str(sent[2].GetProperty("params"),"approvalsReviewer")=="user","Thread options");
-                Check(shown.Count==3 && shown[0].Detail.Contains("H159") && shown[0].Detail.Contains("DEMO-123"),"Cell review");
-                Check(sent.Length==7 && Util.Str(sent[4],"id")=="a" && Util.Str(sent[4].GetProperty("result"),"action")=="accept","Approve MCP");
-                Check(Util.Num(sent[5],"id")==77 && Util.Str(sent[5].GetProperty("result"),"decision")=="decline","Decline command");
-                Check(Util.Str(sent[6].GetProperty("result"),"action")=="decline" && Approvals.Pending.Count==0,"Cancelled and unsupported prompts");
-                Check(messages.Last().Text=="Done","Chat response");
+                Check(Util.Str(sent[2],"method")==method && Util.Str(sent[2].GetProperty("params"),"approvalsReviewer")=="user" &&
+                    Util.Str(sent[2].GetProperty("params"),"sandbox")==o.Permission,"Thread options" + what);
+                if (folderMode)
+                {
+                    Check(shown.Count==0 && Approvals.Pending.Count==0,"No cards when it can edit in folder" + what);
+                    Check(sent.Length==8 && Util.Str(sent[4],"id")=="a" && Util.Str(sent[4].GetProperty("result"),"action")=="accept","Allow MCP" + what);
+                    Check(Util.Num(sent[5],"id")==77 && Util.Str(sent[5].GetProperty("result"),"decision")=="accept","Allow command" + what);
+                    Check(Util.Num(sent[6],"id")==78 && Util.Str(sent[6].GetProperty("result"),"decision")=="accept","Allow file changes" + what);
+                }
+                else
+                {
+                    Check(shown.Count==3 && shown[0].Detail.Contains("H159") && shown[0].Detail.Contains("DEMO-123"),"Cell review" + what);
+                    Check(sent.Length==7 && Util.Str(sent[4],"id")=="a" && Util.Str(sent[4].GetProperty("result"),"action")=="accept","Approve MCP" + what);
+                    Check(Util.Num(sent[5],"id")==77 && Util.Str(sent[5].GetProperty("result"),"decision")=="decline","Decline command" + what);
+                }
+                // A URL-mode question can't be answered for you, in either mode.
+                Check(Util.Str(sent[^1].GetProperty("result"),"action")=="decline" && Approvals.Pending.Count==0,"Cancelled and unsupported prompts" + what);
+                Check(messages.Last().Text=="Done","Chat response" + what);
             }
         }
-        finally { Approvals.Requested -= Respond; StatusPipe.Release(token); }
+        finally { Approvals.Requested -= Respond; StatusPipe.Release(token); Profiles.UseForTests(Profile.Personal); }
     }
 }

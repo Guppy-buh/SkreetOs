@@ -69,7 +69,8 @@ namespace SkreetOs
         public bool Busy { get { lock (gate) return pumping; } }
 
         // An agent for that task is on its way. It isn't among the agents yet, so whoever looks there only would start a second one beside it.
-        public bool Starting(long task) { lock (gate) return jobs.Any(j => j.Request.Launch && (j.TaskId ?? j.Request.TaskId) == task && (j.State is LaunchState.Queued or LaunchState.MakingWorktree or LaunchState.Launching)); }
+        // One for later only makes a schedule now.
+        public bool Starting(long task) { lock (gate) return jobs.Any(j => j.Request.Launch && j.Request.StartUtc == null && (j.TaskId ?? j.Request.TaskId) == task && (j.State is LaunchState.Queued or LaunchState.MakingWorktree or LaunchState.Launching)); }
 
         public LaunchJob Enqueue(NewTaskRequest request, NewTaskDraft draft = null)
         {

@@ -56,7 +56,7 @@ namespace SkreetOs
         void Say(string item, string text, bool bad = false) => answers[item] = new Answer { Text = text, Bad = bad };
 
         // True when the hub took it. box: where the text came from, which gets the keyboard back when it looks like a key.
-        async Task<bool> Ask(string key, string item, OtherOrder order, Button from, TextBox box = null, Action<RemoteCommand> took = null)
+        async Task<bool> Ask(string key, string item, OtherOrder order, Button from, TextBox box = null, Action<RemoteCommand> took = null, Action<string> unknown = null)
         {
             if (feed == null || asking.Contains(key)) return false;   // a double click asks once
             var what = What(order.Command, item, order.Args.GetValueOrDefault("text") as string, order.Files);
@@ -87,6 +87,7 @@ namespace SkreetOs
                     // It may have been done, so this isn't a failure, and what you wrote stays where it is until it's known.
                     answers[item] = new Answer { Text = r.Problem, Id = lost, Target = order.Target };
                     lostOrders[lost] = new LostOrder(what, took);
+                    unknown?.Invoke(lost);
                     return false;
                 }
                 if (r?.Command is not RemoteCommand done) { Say(item, r?.Problem ?? r?.Secret?.Message ?? "That didn't work. Try again.", true); return false; }

@@ -82,7 +82,8 @@ static class TaskLaunchTests
         var slow = q.Enqueue(new NewTaskRequest { TaskId = 1, Prompt = "a", Launch = true, Worktree = true });
         var next = q.Enqueue(new NewTaskRequest { TaskId = 2, Prompt = "b", Launch = true });
         var only = q.Enqueue(new NewTaskRequest { TaskId = 3, Prompt = "c", Launch = false });
-        Check(q.Starting(1) && q.Starting(2) && !q.Starting(3) && !q.Starting(4), "Waiting ones count, and one that starts no agent doesn't");
+        q.Enqueue(new NewTaskRequest { TaskId = 4, Prompt = "d", Launch = true, StartUtc = DateTime.UtcNow.AddHours(1) });
+        Check(q.Starting(1) && q.Starting(2) && !q.Starting(3) && !q.Starting(4) && !q.Starting(5), "Waiting ones count; one that starts no agent, or only later, doesn't");
         Check(Wait(() => slow.State == LaunchState.MakingWorktree) && q.Starting(1), "Also while its worktree is made");
         fail = true;
         gate.SetResult();

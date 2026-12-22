@@ -254,7 +254,7 @@ namespace SkreetOs
                 if (copy?.Uid != chat.Uid) return;
                 PutText("");
                 copy.NotBefore = default;
-            });
+            }, id => sent[id] = new SentText(chat.Uid, text, files));   // you may write something else until it's known
         }
 
         // After every change: what became of the messages that were on their way.
@@ -268,8 +268,9 @@ namespace SkreetOs
             }
             foreach (var (id, s) in sent.ToList())
             {
-                if (Now?.Command(id) is not RemoteCommand c || OthersText.OnItsWay(c)) continue;
+                if (Now?.Command(id) is not RemoteCommand c || OthersText.OnItsWay(c) || OthersText.Lost(c)) continue;
                 if (!OthersText.Bad(c)) { sent.Remove(id); continue; }
+                if (c.State != "Unknown" && DraftOf(s.Chat) is var d && d.Text.Trim() == s.Text.Trim() && d.Files.SequenceEqual(s.Files)) { sent.Remove(id); continue; }   // it never left the box
                 // It said no after all. An empty box gets your text back; else "Edit and send again" has it. Not when it may have got there.
                 if (c.State != "Unknown" && Now.Chat(s.Chat) != null && DraftOf(s.Chat).Empty) Fill(id, s);
             }
@@ -280,7 +281,7 @@ namespace SkreetOs
         {
             sent.Remove(id);
             var d = DraftOf(s.Chat);
-            d.Text = string.IsNullOrWhiteSpace(d.Text) ? s.Text : string.IsNullOrWhiteSpace(s.Text) ? d.Text : s.Text + "\n\n" + d.Text;
+            d.Text = string.IsNullOrWhiteSpace(d.Text) || d.Text.Trim() == s.Text.Trim() ? s.Text : string.IsNullOrWhiteSpace(s.Text) ? d.Text : s.Text + "\n\n" + d.Text;
             foreach (var f in s.Files) if (!d.Files.Contains(f) && d.Files.Count < RemoteUploads.MaxPerMessage) d.Files.Add(f);
             if (copy?.Uid == s.Chat) PutText(d.Text);
         }

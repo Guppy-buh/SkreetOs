@@ -69,6 +69,7 @@ namespace SkreetOs
         bool again;
         RemoteOthers built = Nothing;
 
+        bool withdrawn;         // under gate: the last the hub said was no. That stays so while it can't be reached, unlike a yes
         volatile bool paired;   // of its own: the window asks this, and must never wait for the rest
         public bool Paired => paired;
 
@@ -103,6 +104,7 @@ namespace SkreetOs
                     foreach (var a in asked.Values) a.Answer.TrySetResult(new(null, "This PC isn't paired with that hub any more.", 409));
                     asked.Clear();
                     ours.Clear();
+                    withdrawn = false;
                     Hush();
                     version++;
                 }
@@ -190,7 +192,7 @@ namespace SkreetOs
                     case "allowed":
                         var yes = Util.Bool(m, "on") ? Util.Str(m, "grant") : null;
                         if (Util.Bool(m, "on") && !SkreetStore.IsUid(yes)) throw new JsonException();
-                        lock (gate) { grant = yes; heard = true; version++; }
+                        lock (gate) { grant = yes; heard = true; withdrawn = yes == null; version++; }
                         break;
                     case "peer":
                         var owner = Util.Str(m, "owner");
@@ -289,7 +291,7 @@ namespace SkreetOs
                     string NameOf(string owner) => read.GetValueOrDefault(owner)?.Records.Select(r => r.Body).OfType<SyncComputer>().FirstOrDefault()?.Name ?? (peers.GetValueOrDefault(owner)?.Name is { Length: > 0 } name ? name : null);
                     var mine = peers.GetValueOrDefault(hub);
                     all.Add(new SyncSeen(hub, NameOf(hub) ?? "The hub", on, since, on ? null : lastHub, on ? mine?.Live : null, on && able, mine?.Worked ?? Nobody,
-                        !able ? "update" : grant != null ? "on" : on && heard ? "off" : null, able ? null : "SkreetOs on the hub is older, so what it's doing right now and its chats can't be shown here. Update it there.", Hub: true), read.GetValueOrDefault(hub) ?? SyncCopy.Empty);
+                        !able ? "update" : grant != null ? "on" : withdrawn || on && heard ? "off" : null, able ? null : "SkreetOs on the hub is older, so what it's doing right now and its chats can't be shown here. Update it there.", Hub: true), read.GetValueOrDefault(hub) ?? SyncCopy.Empty);
                     foreach (var owner in others.OrderBy(o => NameOf(o), StringComparer.CurrentCultureIgnoreCase).ThenBy(o => o, StringComparer.Ordinal))
                     {
                         var p = peers.GetValueOrDefault(owner);

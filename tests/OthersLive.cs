@@ -453,6 +453,16 @@ static class OthersLive
             fake.Turn_(fake.Commands[^1].Id, "NotSent", "the hub never got it");
             Until(() => On<TextBlock>("ChatSaid").Text == "Not sent: the hub never got it", "the no");
             Check(input.Text == "Draw Hydra instead" && On<Button>("SendBtn").IsEnabled, "and what it never got can be sent again, by you");
+            Check(!Buttons(asked).Contains("Edit and send again"), "from the box it never left");
+            Click(On<Button>("SendBtn"));
+            Until(() => On<TextBlock>("ChatSaid").Text.StartsWith("Not known yet"), "lost, and you go on writing");
+            input.Text = "Something else";
+            fake.Turn_(fake.Commands[^1].Id, "Refused", "not now");
+            Until(() => Buttons(asked).Contains("Edit and send again"), "the way back to what was refused");
+            Check(input.Text == "Something else", "what you write by now stays");
+            Click(By(asked, "Edit and send again"));
+            Wait(0.3);
+            Check(input.Text == "Draw Hydra instead\n\nSomething else", "and both are there: " + input.Text);
             input.Text = "";
 
             // A new task
@@ -539,6 +549,18 @@ static class OthersLive
             Check(On<ListBox>("ChangesDiff").Items.Count > 0, "a hub that's away for a moment doesn't close them");
             fake.Set(FakeOthers.Hub, c => c with { Online = true, Control = "off" });
             Until(() => On<ListBox>("ChangesDiff").Items.Count == 0 && On<ScrollViewer>("TaskView").IsVisible, "changes that may not be seen any more are gone");
+            // The same when it was taken back while you were elsewhere, and the hub can't be reached by the time you're back.
+            fake.Set(FakeOthers.Hub, c => c with { Control = "on" });
+            Until(() => On<Button>("ChangesBtn").IsVisible, "allowed again");
+            Click(On<Button>("ChangesBtn"));
+            Until(() => On<ListBox>("ChangesDiff").Items.Count > 0, "the diff again");
+            var (pages, at) = (Named<TabControl>("Tabs"), Named<TabItem>("OthersTab"));
+            pages.SelectedIndex = 0;
+            Wait(0.3);
+            fake.Set(FakeOthers.Hub, c => c with { Online = false, Control = "off" });
+            pages.SelectedItem = at;
+            Until(() => On<ListBox>("ChangesDiff").Items.Count == 0, "that they're gone when you're back");
+            fake.Set(FakeOthers.Hub, c => c with { Online = true });
             fake.Set(FakeOthers.Hub, c => c with { Control = "on" });
             Until(() => On<Button>("RenameBtn").IsVisible, "the buttons again");
 
@@ -1419,10 +1441,15 @@ static class OthersLive
             Check(!((DispatcherTimer)Field(w, "othersTimer")).IsEnabled && Own() == own, "and nothing runs any more");
         }
 
+        // Windows runs a program without a window in front on its slow cores, some of the time. SkreetOs in use isn't one, so it's timed at the normal pace.
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool SetProcessInformation(IntPtr process, int what, int[] throttling, int size);
+        static void NormalPace() => SetProcessInformation(Process.GetCurrentProcess().Handle, 4 /* ProcessPowerThrottling */, new[] { 1, 1 /* execution speed */, 0 /* not throttled */ }, 12);
+
         // ---------------- a lot of it ----------------
         void Smooth()
         {
             const int Per = 6000;
+            NormalPace();
             var now = DateTime.UtcNow;
             fake.Computers.RemoveAll(c => c.Uid is var u && u != FakeOthers.Hub);
             fake.Tasks.Clear(); fake.Chats.Clear();
@@ -1477,6 +1504,7 @@ static class OthersLive
             // And when it's slow for long, a fixed bit of arithmetic is just as slow: the time is taken as it would be at this PC's usual pace.
             double Sums() { var c = Stopwatch.StartNew(); double z = 0; for (int i = 0; i < 4_000_000; i++) z += Math.Sqrt(i); return c.Elapsed.TotalMilliseconds + (z < 0 ? 1 : 0); }
             double usual = Enumerable.Range(0, 20).Min(_ => Sums());
+            Console.WriteLine($"      this PC's pace: {usual:0.0} ms");
             double Usual(double ms) => ms / Math.Max(1, new[] { Sums(), Sums(), Sums() }.Order().ElementAt(1) / usual);
             double Best(Func<double> round) { double best = double.MaxValue; for (int i = 0; i < 5 && best >= 50; i++) best = Math.Min(best, Usual(round())); return best; }
             var one = Best(() => { Fill(turn++); return Measure("news about one task", fake.Touch).Worst; });

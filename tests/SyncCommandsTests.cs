@@ -480,7 +480,7 @@ static class SyncCommandsTests
         await s.Pc.Sync.CopyChatText(true);
         await s.Away();
         var file = s.Pc.Store.FilePath;
-        foreach (var sql in new[] { "DROP TABLE sync_commands", "DROP TABLE sync_command_files", "DROP TABLE sync_command_results", "ALTER TABLE sync_binding DROP COLUMN control", "ALTER TABLE sync_computers DROP COLUMN control", "PRAGMA user_version=8" }) s.Pc.Store.Db.Exec(sql);
+        foreach (var sql in new[] { "ALTER TABLE sync_binding DROP COLUMN chat_others", "ALTER TABLE sync_computers DROP COLUMN shares_text", "ALTER TABLE sync_computers DROP COLUMN allowed", "DROP TABLE sync_commands", "DROP TABLE sync_command_files", "DROP TABLE sync_command_results", "ALTER TABLE sync_binding DROP COLUMN control", "ALTER TABLE sync_computers DROP COLUMN control", "PRAGMA user_version=8" }) s.Pc.Store.Db.Exec(sql);
         s.Pc.Store.Dispose();
         s.Pc.Store = new SkreetStore(file);
         Check(s.Pc.Store.ControlReady && s.Pc.Store.ChatText() == ChatTextAnswer.Yes, "brought up to date, with its other answer");

@@ -66,7 +66,7 @@ static class OrchestratorTests
     {
         using (var fresh = new SkreetStore(Path.Combine(dir, "fresh", "skreetos.db")))
         {
-            Check(SkreetStore.Migrations.Length == 9 && fresh.Version == 9, "Fresh database is at version 9: " + fresh.Version);
+            Check(SkreetStore.Migrations.Length == 10 && fresh.Version == 10, "Fresh database is at version 10: " + fresh.Version);
             Check(fresh.Db.Query("SELECT name FROM sqlite_master WHERE name IN ('orchestrator_messages','needs_you')").Count == 2, "Migration 4 tables");
         }
 
@@ -84,7 +84,7 @@ static class OrchestratorTests
         }
         using (var upgraded = new SkreetStore(old))
         {
-            Check(upgraded.Version == 9, "Version 3 migrates to 9");
+            Check(upgraded.Version == 10, "Version 3 migrates to 10");
             Check(WinSqlite.Query(Directory.GetFiles(Path.Combine(dir, "v3", "backups")).Single(), "PRAGMA user_version")[0].Values.Single() == "3", "After a backup of version 3");
             Check(upgraded.TaskIdForKey("OLD-001") == 1 && upgraded.OpenNeedsYou().Count == 0 && upgraded.OrchestratorMessages().Count == 0, "Old data kept, new tables empty");
         }

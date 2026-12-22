@@ -16,7 +16,7 @@ namespace SkreetOs
 
     // A command on the hub's list. Args: null once it has ended, and for one that's only passed on live. Seq: the order they came in.
     internal sealed record CommandRow(long Seq, string Id, string Target, string Command, string About, string Args, bool Live, string Control, CommandState State, string Message,
-                                      DateTime Created, DateTime Expires, DateTime? Ended, string Phone = null)   // Phone: which one asked
+                                      DateTime Created, DateTime Expires, DateTime? Ended, string Phone = null, string Pc = null)   // Phone or Pc: which one asked
     {
         public bool Open => State is CommandState.Waiting or CommandState.Delivered;
     }
@@ -66,19 +66,19 @@ namespace SkreetOs
 
         // ---------------- on the hub: its list ----------------
         static CommandRow CommandOf(Dictionary<string, object> r) => new((long)r["seq"], (string)r["id"], (string)r["target"], (string)r["command"], r["about"] as string, r["args"] as string, (long)r["live"] != 0,
-            r["control"] as string, Enum.Parse<CommandState>((string)r["state"]), r["message"] as string, Utc(r["created_at"]), Utc(r["expires_at"]), UtcOrNull(r["ended_at"]), r["phone"] as string);
+            r["control"] as string, Enum.Parse<CommandState>((string)r["state"]), r["message"] as string, Utc(r["created_at"]), Utc(r["expires_at"]), UtcOrNull(r["ended_at"]), r["phone"] as string, r["pc"] as string);
 
         internal CommandRow Command(string id) => Db.Query("SELECT * FROM sync_commands WHERE id=?", id).Select(CommandOf).FirstOrDefault();
         internal List<CommandRow> OpenCommands(string target = null) => Db.Query("SELECT * FROM sync_commands WHERE state IN ('Waiting','Delivered') AND (? IS NULL OR target=?) ORDER BY seq", target, target).Select(CommandOf).ToList();
-        // For the phone, newest first: everything that's still open, and the last few that ended. That a chat was read is never news.
-        internal List<CommandRow> RecentCommands(DateTime since, int most) => Db.Query("SELECT * FROM sync_commands WHERE command<>'chat.read' AND (state IN ('Waiting','Delivered') OR seq IN " +
-            "(SELECT seq FROM sync_commands WHERE command<>'chat.read' AND ended_at >= ? ORDER BY seq DESC LIMIT ?)) ORDER BY seq DESC", since, most).Select(CommandOf).ToList();
+        // For the phones, or for the PC that asked, newest first: everything that's still open, and the last few that ended. That a chat was read is never news.
+        internal List<CommandRow> RecentCommands(DateTime since, int most, string pc = null) => Db.Query("SELECT * FROM sync_commands WHERE command<>'chat.read' AND pc IS ? AND (state IN ('Waiting','Delivered') OR seq IN " +
+            "(SELECT seq FROM sync_commands WHERE command<>'chat.read' AND pc IS ? AND ended_at >= ? ORDER BY seq DESC LIMIT ?)) ORDER BY seq DESC", pc, pc, since, most).Select(CommandOf).ToList();
 
         // False: there is one with that id.
         internal bool AddCommand(CommandRow c, IEnumerable<CommandFile> files) => Db.InTransaction(() =>
         {
-            if (Db.Exec("INSERT OR IGNORE INTO sync_commands(id, target, command, about, args, live, control, state, created_at, expires_at, phone) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                        c.Id, c.Target, c.Command, c.About, c.Args, c.Live, c.Control, c.State.ToString(), c.Created, c.Expires, c.Phone) == 0) return false;
+            if (Db.Exec("INSERT OR IGNORE INTO sync_commands(id, target, command, about, args, live, control, state, created_at, expires_at, phone, pc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        c.Id, c.Target, c.Command, c.About, c.Args, c.Live, c.Control, c.State.ToString(), c.Created, c.Expires, c.Phone, c.Pc) == 0) return false;
             foreach (var f in files) Db.Exec("INSERT INTO sync_command_files(id, command_id, name, path, size, sha256) VALUES(?,?,?,?,?,?)", f.Id, c.Id, f.Name, f.Path, f.Size, f.Sha256);
             return true;
         });
@@ -99,6 +99,15 @@ namespace SkreetOs
 
         internal string ControlOf(string deviceId) => ControlReady ? Db.Scalar("SELECT control FROM sync_computers WHERE device_id=?", deviceId) as string : null;
         internal void SetControlOf(string deviceId, string control) => Db.Exec("UPDATE sync_computers SET control=? WHERE device_id=?", control, deviceId);
+
+        // ---------------- on the hub: which PCs may control it ----------------
+        // The person's yes for one PC, given on the hub (SyncHub.Allow) and never by a PC. Every yes has another id, and pairing again makes
+        // another row, so it's no again. False: no such PC.
+        internal bool SetAllowed(string deviceId, bool on) => Db.Exec("UPDATE sync_computers SET allowed=CASE WHEN ? THEN COALESCE(allowed, ?) END WHERE device_id=? AND confirmed=1", on, NewUid(), deviceId) > 0;
+        internal string AllowedOf(string deviceId) => Db.Scalar("SELECT allowed FROM sync_computers WHERE device_id=? AND confirmed=1", deviceId) as string;
+        // The PC a yes that still stands belongs to.
+        internal SyncComputerRow AllowedBy(string yes) => yes == null ? null : Db.Query(ComputerColumns + " WHERE allowed=? AND confirmed=1", yes).Select(ComputerOf).FirstOrDefault();
+        internal void SetSharesText(string deviceId, bool on) => Db.Exec("UPDATE sync_computers SET shares_text=? WHERE device_id=?", on, deviceId);
 
         internal void PruneCommands(DateTime now)
         {

@@ -158,6 +158,10 @@
                     <Button Style="{StaticResource NavItem}" CommandParameter="TasksTab" Click="NavTasks_Click">
                         <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE9D5;"/><TextBlock Text="Tasks"/></StackPanel>
                     </Button>
+                    <!-- Only there once this PC is paired with a hub (MainWindow.Others.cs) -->
+                    <Button x:Name="NavOthers" Style="{StaticResource NavItem}" CommandParameter="OthersTab" Click="NavOthers_Click" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE977;"/><TextBlock Text="Other computers"/></StackPanel>
+                    </Button>
                     <Button Style="{StaticResource NavItem}" CommandParameter="OrchestratorTab" Click="NavOrchestrator_Click">
                         <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE99A;"/><TextBlock Text="Orchestrator"/></StackPanel>
                     </Button>
@@ -224,7 +228,11 @@
             <!-- NEEDS YOU: things only you can decide, above the queue (MainWindow.Orchestrator.cs); collapsed when empty -->
             <StackPanel x:Name="RailNeedsYou" DockPanel.Dock="Top" Margin="8,0,8,10" Visibility="Collapsed"/>
             <ScrollViewer x:Name="RailScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="RailList" Margin="8,0,8,8" Background="Transparent" AllowDrop="True"/>
+                <StackPanel>
+                    <StackPanel x:Name="RailList" Margin="8,0,8,8" Background="Transparent" AllowDrop="True"/>
+                    <!-- The hub's and other PCs' tasks and chats, each computer in a group of its own (MainWindow.Others.cs); collapsed without a pairing -->
+                    <StackPanel x:Name="RailOthers" Margin="8,0,8,8" Visibility="Collapsed"/>
+                </StackPanel>
             </ScrollViewer>
         </DockPanel>
     </Border>
@@ -486,6 +494,12 @@
                         </Grid.ColumnDefinitions>
                     </Grid>
                 </DockPanel>
+            </TabItem>
+
+            <!-- ================= OTHER COMPUTERS ================= -->
+            <!-- The hub and the profile's other PCs: their tasks, chats and what waits there (OthersPage.xaml, MainWindow.Others.cs). -->
+            <TabItem Header="Other computers" x:Name="OthersTab">
+                <local:OthersPage x:Name="OthersView" xmlns:local="clr-namespace:SkreetOs"/>
             </TabItem>
 
             <!-- ================= REVIEW ================= -->

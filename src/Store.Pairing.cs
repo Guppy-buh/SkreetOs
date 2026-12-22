@@ -23,8 +23,9 @@ namespace SkreetOs
     // The hub's own side: who it is. NextBlock: the first block of task numbers it hasn't handed out.
     internal sealed record SyncHubRow(string ProfileId, string Kind, string HubKey, SyncKeyBlock Block, long NextBlock);
 
-    // A PC paired with this hub.
-    internal sealed record SyncComputerRow(string DeviceId, string Name, SyncKeyBlock Block, bool Confirmed, DateTime? PairedUtc, DateTime? LastSeenUtc);
+    // A PC paired with this hub. Allowed: the person's yes that it may control this hub, null = no (Store.Commands.cs). SharesText: its chat
+    // messages may go to the profile's other PCs.
+    internal sealed record SyncComputerRow(string DeviceId, string Name, SyncKeyBlock Block, bool Confirmed, DateTime? PairedUtc, DateTime? LastSeenUtc, string Allowed = null, bool SharesText = false);
 
     // The database side of pairing (docs/SYNC.md 8; migration 6 in Store.cs). Nothing here touches tasks, chats or their history.
     public sealed partial class SkreetStore
@@ -50,6 +51,7 @@ namespace SkreetOs
             ON CONFLICT(id) DO UPDATE SET profile_id=excluded.profile_id, kind=excluded.kind, hub_device_id=excluded.hub_device_id, hub_key=excluded.hub_key,
               chat_text=CASE WHEN profile_id=excluded.profile_id AND hub_device_id=excluded.hub_device_id AND hub_key=excluded.hub_key THEN chat_text END,
               control=CASE WHEN profile_id=excluded.profile_id AND hub_device_id=excluded.hub_device_id AND hub_key=excluded.hub_key THEN control END,
+              chat_others=CASE WHEN profile_id=excluded.profile_id AND hub_device_id=excluded.hub_device_id AND hub_key=excluded.hub_key THEN chat_others END,
               address=excluded.address, confirmed=excluded.confirmed, bound=MAX(bound, excluded.bound), block_start=excluded.block_start, block_end=excluded.block_end,
               bound_profile_id=COALESCE(excluded.bound_profile_id, bound_profile_id), used_to=MAX(COALESCE(used_to, 0), COALESCE(excluded.used_to, 0))
             """, b.ProfileId, b.Kind, b.HubDeviceId, b.HubKey, b.Address, b.Confirmed, b.Confirmed, (long?)block?.Start, (long?)block?.End,
@@ -64,12 +66,21 @@ namespace SkreetOs
         internal const int ChatTextSchema = 8;
         internal bool ChatTextReady => Version >= ChatTextSchema;
 
-        // Only for a hub this PC is paired with. False: there's none.
-        internal bool SetChatText(ChatTextAnswer answer) => ChatTextReady && Db.InTransaction(() =>
+        // Only for a hub this PC is paired with. False: there's none. others: whether the profile's other PCs may show them too,
+        // null = that wasn't part of the question.
+        internal bool SetChatText(ChatTextAnswer answer, bool? others = null) => ChatTextReady && Db.InTransaction(() =>
         {
             if (answer != ChatTextAnswer.Yes) ForgetSentText();
+            if (PeersReady) Db.Exec("UPDATE sync_binding SET chat_others=? WHERE confirmed=1 AND hub_device_id IS NOT NULL", answer != ChatTextAnswer.Yes || others == null ? null : others == true ? "yes" : "no");
             return Db.Exec("UPDATE sync_binding SET chat_text=? WHERE confirmed=1 AND hub_device_id IS NOT NULL", answer.ToString().ToLowerInvariant()) > 0;
         });
+
+        internal const int PeersSchema = 10;
+        internal bool PeersReady => Version >= PeersSchema;
+
+        // Whether this PC's chat messages may go to the profile's other PCs. Null: messages are copied, but that wasn't asked yet, so it's no.
+        internal bool? ChatTextForOthers() => !PeersReady || ChatText() != ChatTextAnswer.Yes ? false
+            : (Db.Scalar("SELECT chat_others FROM sync_binding WHERE confirmed=1 AND hub_device_id IS NOT NULL") as string) switch { "yes" => true, null => null, _ => false };
 
         // The hub said its copy is gone. A yes given meanwhile stays.
         internal void ChatTextDeleted() { if (ChatTextReady) Db.Exec("UPDATE sync_binding SET chat_text='no' WHERE chat_text='deleting'"); }
@@ -87,6 +98,7 @@ namespace SkreetOs
                 ForgetSentText();
             }
             if (ControlReady) Db.Exec("UPDATE sync_binding SET control=NULL");
+            if (PeersReady) Db.Exec("UPDATE sync_binding SET chat_others=NULL");
             Db.Exec("DELETE FROM sync_binding WHERE bound=0");
             Db.Exec("UPDATE sync_binding SET profile_id=COALESCE(bound_profile_id, profile_id), synced_at=NULL, hub_device_id=NULL, hub_key=NULL, address=NULL, confirmed=0, block_start=NULL, block_end=NULL");
             return Binding()?.Binding;
@@ -107,10 +119,10 @@ namespace SkreetOs
 
         internal void SetHubKey(string hubKey) => Db.Exec("UPDATE sync_hub SET hub_key=?", hubKey);
 
-        const string ComputerColumns = "SELECT device_id, name, block_start, block_end, confirmed, paired_at, last_seen_at FROM sync_computers";
+        const string ComputerColumns = "SELECT device_id, name, block_start, block_end, confirmed, paired_at, last_seen_at, allowed, shares_text FROM sync_computers";
 
         static SyncComputerRow ComputerOf(Dictionary<string, object> r) => new((string)r["device_id"], (string)r["name"], BlockOf(r), (long)r["confirmed"] != 0,
-            Util.Date((string)r["paired_at"]), Util.Date((string)r["last_seen_at"]));
+            Util.Date((string)r["paired_at"]), Util.Date((string)r["last_seen_at"]), r["allowed"] as string, (long)r["shares_text"] != 0);
 
         internal List<SyncComputerRow> Computers() => Db.Query(ComputerColumns + " ORDER BY paired_at").Select(ComputerOf).ToList();
 

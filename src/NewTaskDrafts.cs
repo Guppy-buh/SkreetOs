@@ -26,6 +26,7 @@ namespace SkreetOs
         public bool Worktree { get; init; }         // give the task its own git worktree (if it hasn't one)
         public System.Collections.Generic.IReadOnlyList<string> Files { get; init; }   // photos and files for its first message; null = none
         public DateTime? PhoneUtc { get; init; }    // asked for from the phone, then; null = here
+        public string PcName { get; init; }         // not from the phone but from this PC (only on a hub)
         internal Func<string> Halted { get; init; }  // asked before each step: why it may not go on, null = it may. A retry is yours, so it isn't asked
         public string RestoreArchive { get; init; } // restore this archived worktree instead (WorktreeRestore.cs); null = none
     }

@@ -28,6 +28,7 @@ namespace SkreetOs
         public const string ResultStays = "(What a command or helper returned isn't copied.)";
 
         public DateTime? PhoneUtc { get; set; }   // you wrote it on your phone, then
+        public string PcName { get; set; }        // not on the phone but on this PC, at PhoneUtc (only on a hub)
 
         public bool IsUser => Role == "user";
         public bool HasText => !string.IsNullOrWhiteSpace(Text);
@@ -35,7 +36,7 @@ namespace SkreetOs
         public bool IsShellOutput => Tools.Exists(t => t.Name == "shell" || t.Name?.StartsWith("shell (exit ", StringComparison.Ordinal) == true);
         // "claude-opus-5-5  Fri 18 Dec, 00:14": the model (else who replied, when the model isn't known) and when.
         public string Header =>
-            (IsUser ? PhoneUtc != null ? "You, from your phone" : "You" : string.IsNullOrEmpty(Model) ? Speaker : Model) +
+            (IsUser ? PhoneUtc != null ? "You, from " + (PcName ?? "your phone") : "You" : string.IsNullOrEmpty(Model) ? Speaker : Model) +
             (Ts.HasValue ? "  " + Ts.Value.ToLocalTime().ToString("ddd d MMM, HH:mm") : "") +
             // One that waited, for this computer or for a turn, also says when you wrote it.
             (PhoneUtc is DateTime wrote && Ts.HasValue && Ts.Value - wrote > TimeSpan.FromMinutes(1) ? ", written " + wrote.ToLocalTime().ToString("ddd d MMM, HH:mm") : "");

@@ -48,8 +48,11 @@ namespace SkreetOs
     // changed by a command (RemoteOrder). The hub's own tasks and agents are in the types above too; there they carry their uid as well.
     // Here: the hub itself. Since: when it connected. CopiedUtc: how new the copy is. ChatText: its messages are copied. Notice: what's missing.
     // Control: on · off (not allowed there yet) · update (its SkreetOs is too old). OrchestratorRev changes with its orchestrator chat.
+    // Allowed: whether that PC may control the hub, null when that can't be said of it. Only on a PC (Sync\SyncOthers.cs): Hub = it's the hub, the only
+    // one a PC can control, and any other one's Control is phone.
     public sealed record RemoteComputer(string Uid, string Name, bool Here, bool Online, DateTime? SinceUtc, DateTime? LastSeenUtc, DateTime? CopiedUtc, bool ChatText, string Notice = null,
-                                        string Control = null, IReadOnlyList<RemoteProject> Projects = null, IReadOnlyList<RemoteProvider> Providers = null, bool OrchestratorBusy = false, string OrchestratorRev = null);
+                                        string Control = null, IReadOnlyList<RemoteProject> Projects = null, IReadOnlyList<RemoteProvider> Providers = null, bool OrchestratorBusy = false, string OrchestratorRev = null,
+                                        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Allowed = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Hub = false);
     public sealed record RemoteProject(string Uid, string Name);
     public sealed record RemoteOtherAgent(string Text, string Tone, string ChatUid);
     public sealed record RemoteOtherTask(string Uid, string Owner, string Key, string Title, string Status, string Priority, bool Pinned, string Project,
@@ -87,6 +90,7 @@ namespace SkreetOs
         Task<(RemoteDiff Diff, string Problem)> TaskDiff(string uid, string fileId);
         Task<RemoteOrdered> Order(RemoteOrder order);                          // waits a moment for how it ended
         bool Cancel(string commandId);                                         // false = too late
+        string Allow(string computerUid, bool on);                             // whether that PC may control the hub. null = done, else why not
         RemoteUploads Files { get; }                                           // where files wait for the command they go with
         bool TakesFiles(string chatUid);
     }

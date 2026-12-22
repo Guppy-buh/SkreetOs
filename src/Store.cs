@@ -412,6 +412,16 @@ namespace SkreetOs
               state TEXT NOT NULL,
               message TEXT,
               at TEXT NOT NULL)
+            """,
+            // 10: the hub and other PCs in Windows (docs/SYNC.md 19). sync_binding.chat_others: whether the person said that this PC's chat
+            // messages may go to the profile's other PCs too; empty = not asked yet. sync_computers.shares_text: that answer, as the PC last told
+            // this hub. sync_computers.allowed: the person's yes on the hub that this PC may control it, a new id each time; empty = no.
+            // sync_commands.pc: which PC asked, when it wasn't a phone; its control is that yes.
+            """
+            ALTER TABLE sync_binding ADD COLUMN chat_others TEXT;
+            ALTER TABLE sync_computers ADD COLUMN shares_text INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE sync_computers ADD COLUMN allowed TEXT;
+            ALTER TABLE sync_commands ADD COLUMN pc TEXT
             """
         };
 

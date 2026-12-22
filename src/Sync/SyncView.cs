@@ -204,6 +204,7 @@ namespace SkreetOs
         string NameOf(string device) => State().Computers.FirstOrDefault(c => c.Uid == device)?.Name;
 
         public Task<RemoteOrdered> Order(RemoteOrder o) => hub.Commands.Order(o, NameOf(o.Target), uid => Task(uid)?.Prompt);
+        public string Allow(string computerUid, bool on) => hub.Allow(computerUid, on);
         public bool Cancel(string commandId) => hub.Commands.Cancel(commandId);
 
         public async Task<(RemoteChanges Changes, string Problem)> TaskChanges(string uid)

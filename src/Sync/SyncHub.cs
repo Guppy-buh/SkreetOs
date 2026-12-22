@@ -253,6 +253,15 @@ namespace SkreetOs
             return known;
         }
 
+        // Whether that PC may control this hub. The person's word, from the hub's phone page or its terminal; nothing a PC sends ever gets here.
+        // Off works at once and stops what hasn't started. Null: done. Else why it can't be.
+        public string Allow(string device, bool on)
+        {
+            if (!store.SetAllowed(device, on)) return SyncRules.Say(SyncCode.NoTarget);
+            SayChanged(live: true);
+            return null;
+        }
+
         // The same while PCs can't connect.
         public static bool Remove(SkreetStore store, string device)
         {

@@ -1,6 +1,438 @@
 <UserControl x:Class="SkreetOs.OthersPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             Focusable="False">
-    <Grid/>
+             xmlns:local="clr-namespace:SkreetOs"
+             Focusable="False" Foreground="{StaticResource Text}">
+    <!-- The hub and the profile's other PCs. Left: one computer's tasks, chats and what waits there. Right: the chosen one.
+         Only the hub's own have buttons, and only while it's online and has allowed this PC (OthersText.Usable). -->
+    <UserControl.Resources>
+        <Style x:Key="Mono" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Cascadia Mono, Consolas"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="{StaticResource Faint}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="Small" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <Style x:Key="SmallIfAny" TargetType="TextBlock" BasedOn="{StaticResource Small}">
+            <Setter Property="Foreground" Value="{StaticResource Faint}"/>
+            <Setter Property="Margin" Value="0,4,0,0"/>
+            <Style.Triggers>
+                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Section" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,16,0,5"/>
+        </Style>
+        <!-- Text that can be selected and copied, without looking like a box. -->
+        <Style x:Key="Read" TargetType="TextBox">
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <ScrollViewer x:Name="PART_ContentHost" Focusable="False" Margin="-2,0" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Hidden"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Act" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Padding" Value="10,4"/>
+            <Setter Property="Margin" Value="0,0,6,6"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <!-- A row of the list: a card, with an accent edge when it's the chosen one. -->
+        <Style x:Key="RowItem" TargetType="ListBoxItem">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}"/>
+            <Setter Property="IsEnabled" Value="{Binding CanPick, Mode=OneWay}"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Card" Background="{StaticResource Card}" BorderBrush="{StaticResource SurfaceLine}" BorderThickness="1" Cursor="Hand"
+                                CornerRadius="{DynamicResource Radius}" Padding="10,8" Margin="0,0,0,6">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource LineStrong}"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Card" Property="Background" Value="{StaticResource Bubble}"/>
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource AccentText}"/>
+                                <Setter TargetName="Card" Property="BorderThickness" Value="2"/>
+                                <Setter TargetName="Card" Property="Padding" Value="9,7"/>
+                            </Trigger>
+                            <!-- a heading between the rows -->
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Card" Property="Background" Value="Transparent"/>
+                                <Setter TargetName="Card" Property="BorderBrush" Value="Transparent"/>
+                                <Setter TargetName="Card" Property="Padding" Value="4,4,4,0"/>
+                                <Setter TargetName="Card" Property="Margin" Value="0,0,0,4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- For the groups under the task rail (MainWindow.Others.cs): a task card and a group's head, both reached with the keyboard. -->
+        <Style x:Key="CardButton" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Card" Background="{StaticResource Card}" BorderBrush="{StaticResource SurfaceLine}" BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius}" Padding="10,8" Margin="0,0,0,6">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource LineStrong}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource AccentText}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="GroupHead" TargetType="ToggleButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="B" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="{DynamicResource RadiusSm}" Padding="5,4" Margin="0,4,0,4"><ContentPresenter/></Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{StaticResource Hover}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{StaticResource AccentText}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate DataType="{x:Type local:OthersHead}">
+            <TextBlock Text="{Binding Text}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Faint}"/>
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type local:OthersTask}">
+            <StackPanel>
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" Foreground="{Binding StatusInk}" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                    <StackPanel Orientation="Horizontal" ClipToBounds="True">
+                        <TextBlock Text="{Binding Key}" Style="{StaticResource Mono}"/>
+                        <TextBlock Text="&#xE718;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="{StaticResource Accent}" Margin="6,1,0,0"
+                                   VerticalAlignment="Center" ToolTip="Pinned" Visibility="{Binding Pinned, Converter={StaticResource BoolVis}}"/>
+                        <Border Background="{Binding PriorityFill}" CornerRadius="{StaticResource RadiusPill}" Padding="6,1,6,2" Margin="6,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Priority}" FontSize="10" Foreground="{Binding PriorityInk}"/>
+                        </Border>
+                    </StackPanel>
+                </DockPanel>
+                <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                           MaxHeight="38" Margin="0,4,0,0"/>
+                <ItemsControl ItemsSource="{Binding Agents}" Focusable="False">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel Margin="0,4,0,0">
+                                <TextBlock Text="●" FontSize="8" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="{Binding Ink}"/>
+                                <TextBlock Text="{Binding Text}" Style="{StaticResource Small}"/>
+                            </DockPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="{Binding More}" Style="{StaticResource SmallIfAny}"/>
+                <TextBlock Text="{Binding Branch}" Style="{StaticResource SmallIfAny}"/>
+                <TextBlock Text="{Binding Schedule}" Style="{StaticResource SmallIfAny}"/>
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type local:OthersChat}">
+            <StackPanel>
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding Tool}" Style="{StaticResource Small}" Foreground="{StaticResource Faint}" Margin="8,0,0,0"/>
+                    <TextBlock Text="●" FontSize="8" Foreground="{Binding Ink}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBlock Text="{Binding State}" Style="{StaticResource Small}" Margin="0,0,8,0"/>
+                    <TextBlock Text="{Binding Key}" Style="{StaticResource Mono}" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+                <TextBlock Text="{Binding Title}" Style="{StaticResource SmallIfAny}" Foreground="{StaticResource Muted}" Margin="0,2,0,0"/>
+                <TextBlock Text="{Binding Activity}" Style="{StaticResource SmallIfAny}"/>
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type local:OthersWait}">
+            <StackPanel>
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding Side}" Foreground="{Binding SideInk}" FontSize="11" Margin="8,0,0,0"/>
+                    <TextBlock Text="●" FontSize="8" Foreground="{StaticResource ToneNeedsYou}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBlock Text="{Binding Who}" Style="{StaticResource Small}" Margin="0,0,8,0"/>
+                    <TextBlock Text="{Binding Key}" Style="{StaticResource Mono}" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <TextBlock Text="{Binding Text}" FontSize="13" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="54" Margin="0,4,0,0"/>
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="MessageRow">
+            <Border x:Name="Bubble" Margin="4,2" Padding="8,5" CornerRadius="6" Background="{StaticResource Bubble}">
+                <StackPanel>
+                    <TextBlock Text="{Binding Head}" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,4"/>
+                    <local:MarkdownView Elsewhere="True" IsReadOnly="True" IsDocumentEnabled="True" IsUndoEnabled="False"
+                                        VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
+                                        BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text}"
+                                        Padding="0" FontSize="14" FontFamily="Segoe UI" AutomationProperties.Name="{Binding Head}"
+                                        Visibility="{Binding HasText, Converter={StaticResource BoolVis}}"/>
+                    <TextBlock Text="{Binding FilesText}" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0"
+                               Visibility="{Binding HasFiles, Converter={StaticResource BoolVis}}"/>
+                    <TextBox Text="{Binding ToolsText, Mode=OneWay}" Style="{StaticResource Read}" FontFamily="Consolas" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0"
+                             AutomationProperties.Name="What it used" Visibility="{Binding HasTools, Converter={StaticResource BoolVis}}"/>
+                </StackPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsUser}" Value="True"><Setter TargetName="Bubble" Property="Background" Value="{StaticResource UserBubble}"/></DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <!-- As on the Review page -->
+        <DataTemplate x:Key="DiffRow">
+            <Border x:Name="Row" Background="Transparent" Padding="10,0,10,0">
+                <TextBlock x:Name="Txt" Text="{Binding Text}" Foreground="{StaticResource Text}"/>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Kind}" Value="add"><Setter TargetName="Row" Property="Background" Value="{StaticResource ToneReviewSoft}"/></DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="del"><Setter TargetName="Row" Property="Background" Value="{StaticResource DangerSoft}"/></DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="hunk"><Setter TargetName="Txt" Property="Foreground" Value="{StaticResource Accent}"/></DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="meta"><Setter TargetName="Txt" Property="Foreground" Value="{StaticResource Faint}"/></DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <DataTemplate x:Key="FileRow">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding Counts}" Style="{StaticResource Mono}" Foreground="{StaticResource Muted}" Margin="8,0,0,0"/>
+                <TextBlock Text="{Binding Kind}" FontSize="11" Foreground="{Binding Ink}" Width="58" VerticalAlignment="Center"/>
+                <TextBlock FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding Path}">
+                    <Run Text="{Binding Name, Mode=OneWay}"/><Run Text="{Binding Folder, Mode=OneWay}" FontSize="11" Foreground="{StaticResource Faint}"/>
+                </TextBlock>
+            </DockPanel>
+        </DataTemplate>
+        <Style x:Key="FileItem" TargetType="ListBoxItem">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="B" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="{DynamicResource RadiusSm}" Padding="7,3" Cursor="Hand"><ContentPresenter/></Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{StaticResource Hover}"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="B" Property="Background" Value="{StaticResource Bubble}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{StaticResource AccentText}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <DockPanel Margin="4,0,4,0">
+        <StackPanel DockPanel.Dock="Top" Margin="2,0,0,10">
+            <TextBlock Text="Other computers" FontSize="20" FontWeight="SemiBold"/>
+            <TextBlock FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0" TextWrapping="Wrap"
+                       Text="The hub and the other PCs of this profile. Everything here runs on the computer it belongs to."/>
+            <!-- this PC's own open question, answered in Settings -->
+            <Button x:Name="ChatsAskBtn" Style="{StaticResource Quiet}" HorizontalAlignment="Left" Margin="-8,4,0,0" Visibility="Collapsed" Click="ChatsAsk_Click" ToolTip="Open Settings → Connections">
+                <TextBlock x:Name="ChatsAskText" FontSize="12" TextWrapping="Wrap"/>
+            </Button>
+            <WrapPanel x:Name="Picker" Margin="0,8,0,0" AutomationProperties.Name="Computer"/>
+        </StackPanel>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" MinWidth="250" MaxWidth="400"/>
+                <ColumnDefinition Width="3*" MinWidth="280"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- one computer -->
+            <Border Background="{StaticResource Sunken}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="{DynamicResource RadiusCard}" Margin="0,0,5,0">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="12,10,12,8">
+                        <DockPanel>
+                            <TextBlock x:Name="Presence" DockPanel.Dock="Right" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                            <TextBlock x:Name="ComputerDot" Text="●" FontSize="8" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock x:Name="ComputerName" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                        <TextBlock x:Name="CopiedText" Style="{StaticResource Small}" Foreground="{StaticResource Faint}" Margin="14,2,0,0"/>
+                        <Border x:Name="NoteBox" Background="{StaticResource Bubble}" CornerRadius="{DynamicResource RadiusSm}" Padding="10,6" Margin="0,8,0,0">
+                            <TextBlock x:Name="Note" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
+                        </Border>
+                        <WrapPanel Margin="0,10,0,0">
+                            <RadioButton x:Name="TasksPick" Style="{DynamicResource FilterChip}" Margin="0,0,4,4" Content="Tasks" IsChecked="True" Checked="Section_Checked"/>
+                            <RadioButton x:Name="ChatsPick" Style="{DynamicResource FilterChip}" Margin="0,0,4,4" Content="Chats" Checked="Section_Checked"/>
+                            <RadioButton x:Name="WaitsPick" Style="{DynamicResource FilterChip}" Margin="0,0,4,4" Content="Needs you" Checked="Section_Checked"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource Line}"/>
+                    <!-- what was asked of it, and what became of that -->
+                    <Border x:Name="AskedBox" DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="12,8,6,8" Visibility="Collapsed">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="What you asked for" Style="{StaticResource Caption}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                            <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                                <StackPanel x:Name="AskedRows" Margin="0,0,6,0"/>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
+                    <Grid>
+                        <ListBox x:Name="Rows" BorderThickness="0" Background="Transparent" Padding="8,8,4,2" HorizontalContentAlignment="Stretch" SelectionMode="Single"
+                                 ItemContainerStyle="{StaticResource RowItem}" SelectionChanged="Rows_SelectionChanged" PreviewKeyDown="Rows_KeyDown"
+                                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Tasks"/>
+                        <TextBlock x:Name="RowsEmpty" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="14,12" Visibility="Collapsed"/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+
+            <!-- the chosen task, chat or question -->
+            <Border x:Name="Detail" Grid.Column="1" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="{DynamicResource RadiusCard}" Margin="5,0,0,0"
+                    PreviewKeyDown="Detail_KeyDown">
+                <Grid>
+                    <TextBlock x:Name="Nothing" Text="Pick a task or a chat to see it here." Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               TextWrapping="Wrap" TextAlignment="Center" Margin="24"/>
+
+                    <ScrollViewer x:Name="TaskView" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed" Focusable="False">
+                        <StackPanel Margin="18,14,18,18">
+                            <DockPanel>
+                                <TextBlock x:Name="TaskStatus" DockPanel.Dock="Right" FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                <StackPanel x:Name="TaskMeta" Orientation="Horizontal" ClipToBounds="True"/>
+                            </DockPanel>
+                            <TextBox x:Name="TaskTitle" Style="{StaticResource Read}" FontSize="17" FontWeight="SemiBold" Margin="0,6,0,0" AutomationProperties.Name="Task title"/>
+                            <DockPanel x:Name="RenameRow" Margin="0,6,0,0" Visibility="Collapsed">
+                                <Button DockPanel.Dock="Right" Content="Cancel" Style="{StaticResource Act}" Margin="6,0,0,0" Click="RenameCancel_Click"/>
+                                <Button x:Name="RenameSave" DockPanel.Dock="Right" Content="Rename" Style="{StaticResource Act}" Margin="6,0,0,0" Click="RenameSave_Click"/>
+                                <TextBox x:Name="RenameBox" MaxLength="160" PreviewKeyDown="RenameBox_KeyDown" AutomationProperties.Name="New title"/>
+                            </DockPanel>
+                            <TextBlock x:Name="TaskWhere" Style="{StaticResource Small}" Margin="0,4,0,0"/>
+                            <WrapPanel x:Name="TaskActions" Margin="0,12,0,0">
+                                <Button x:Name="StartBtn" Content="Start an agent…" Style="{StaticResource Act}" Click="Menu_Click"/>
+                                <Button x:Name="MoveBtn" Content="Move to…" Style="{StaticResource Act}" Click="Menu_Click"/>
+                                <Button x:Name="PriorityBtn" Content="Priority…" Style="{StaticResource Act}" Click="Menu_Click"/>
+                                <Button x:Name="PinBtn" Content="Pin" Style="{StaticResource Act}" Click="Pin_Click"/>
+                                <Button x:Name="RenameBtn" Content="Rename" Style="{StaticResource Act}" Click="Rename_Click"/>
+                                <Button x:Name="ChangesBtn" Content="View changes" Style="{StaticResource Act}" Click="Changes_Click"/>
+                            </WrapPanel>
+                            <TextBlock x:Name="TaskSaid" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock x:Name="TaskSummaryHead" Text="Summary" Style="{StaticResource Section}"/>
+                            <TextBox x:Name="TaskSummary" Style="{StaticResource Read}" AutomationProperties.Name="Summary"/>
+                            <TextBlock x:Name="TaskAgentsHead" Text="Agents" Style="{StaticResource Section}"/>
+                            <StackPanel x:Name="TaskAgents"/>
+                            <TextBlock x:Name="TaskPromptHead" Text="Prompt" Style="{StaticResource Section}"/>
+                            <TextBox x:Name="TaskPrompt" Style="{StaticResource Read}" AutomationProperties.Name="Prompt"/>
+                            <TextBlock x:Name="TaskMoreHead" Text="Where it works" Style="{StaticResource Section}"/>
+                            <TextBox x:Name="TaskMore" Style="{StaticResource Read}" FontFamily="Cascadia Mono, Consolas" FontSize="12" Foreground="{StaticResource Muted}" AutomationProperties.Name="Where it works"/>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <DockPanel x:Name="ChatView" Visibility="Collapsed">
+                        <Border DockPanel.Dock="Top" Padding="14,8,8,8" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+                            <DockPanel>
+                                <Button x:Name="ChatTaskBtn" DockPanel.Dock="Right" Style="{StaticResource Quiet}" FontSize="12" Click="ChatTask_Click"/>
+                                <Border x:Name="ChatPill" DockPanel.Dock="Left" CornerRadius="{StaticResource RadiusPill}" Padding="8,2,8,3" Margin="0,0,8,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ChatState" FontSize="11"/>
+                                </Border>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="ChatName" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="ChatWhere" Style="{StaticResource Small}"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <!-- message box: only for the hub's own open chats -->
+                        <Border x:Name="Composer" DockPanel.Dock="Bottom" Margin="8,4,8,8" Padding="4,2" CornerRadius="8" AllowDrop="True" DragOver="Files_DragOver" Drop="Files_Drop"
+                                Background="{StaticResource Bubble}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+                            <DockPanel>
+                                <WrapPanel x:Name="FileChips" DockPanel.Dock="Top" Margin="2,2,2,0"/>
+                                <DockPanel DockPanel.Dock="Bottom" LastChildFill="False">
+                                    <Button x:Name="AttachBtn" Style="{StaticResource Quiet}" FontSize="12" Click="Attach_Click" ToolTip="Files for its agent, up to 20 (or drop them here)" AutomationProperties.Name="Attach files">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE723;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="Attach files"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="SendBtn" DockPanel.Dock="Right" Style="{StaticResource Quiet}" FontSize="12" Foreground="{StaticResource AccentText}" Click="Send_Click" ToolTip="Send (Enter)" AutomationProperties.Name="Send">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE724;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="Send"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="StopBtn" DockPanel.Dock="Right" Style="{StaticResource Quiet}" FontSize="12" Click="Stop_Click" ToolTip="Stop what it's doing now" AutomationProperties.Name="Stop">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE71A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="Stop"/>
+                                        </StackPanel>
+                                    </Button>
+                                </DockPanel>
+                                <Grid>
+                                    <TextBox x:Name="Input" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="34" MaxHeight="160" Padding="4,6" VerticalContentAlignment="Center"
+                                             BorderThickness="0" Background="Transparent" VerticalScrollBarVisibility="Auto" PreviewKeyDown="Input_KeyDown" TextChanged="Input_TextChanged"
+                                             AllowDrop="True" PreviewDragOver="Files_DragOver" PreviewDrop="Files_Drop" ToolTip="Enter sends · Shift+Enter new line"/>
+                                    <TextBlock x:Name="InputHint" IsHitTestVisible="False" Foreground="{StaticResource Faint}" Margin="7,0,7,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </Grid>
+                            </DockPanel>
+                        </Border>
+                        <TextBlock x:Name="ChatSaid" DockPanel.Dock="Bottom" FontSize="12" TextWrapping="Wrap" Margin="14,2,14,4" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock x:Name="ChatNote" DockPanel.Dock="Bottom" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="14,4,14,8"/>
+                        <ScrollViewer DockPanel.Dock="Bottom" MaxHeight="280" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                            <StackPanel x:Name="ChatAsks" Margin="8,2,8,0"/>
+                        </ScrollViewer>
+                        <TextBlock x:Name="ChatDoing" DockPanel.Dock="Bottom" Style="{StaticResource Small}" Margin="14,4,14,2"/>
+                        <StackPanel x:Name="EarlierRow" DockPanel.Dock="Top" Margin="8,6,8,0">
+                            <Button x:Name="EarlierBtn" Content="Show earlier messages" Style="{StaticResource Quiet}" FontSize="12" HorizontalAlignment="Center" Click="Earlier_Click"/>
+                            <TextBlock x:Name="EarlierNote" Style="{StaticResource Small}" Foreground="{StaticResource Faint}" HorizontalAlignment="Center" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <Grid>
+                            <ListBox x:Name="Messages" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch" Padding="4,4,2,4"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.VirtualizationMode="Recycling"
+                                     ItemContainerStyle="{StaticResource PlainItem}" ItemTemplate="{StaticResource MessageRow}" AutomationProperties.Name="Messages"/>
+                            <TextBlock x:Name="ChatEmpty" Foreground="{StaticResource Muted}" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24" MaxWidth="460"/>
+                        </Grid>
+                    </DockPanel>
+
+                    <!-- a question or a permission request on its own -->
+                    <ScrollViewer x:Name="WaitView" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed" Focusable="False">
+                        <StackPanel Margin="18,14,18,18">
+                            <TextBlock x:Name="WaitWhere" Style="{StaticResource Small}" Margin="0,0,0,10"/>
+                            <StackPanel x:Name="WaitCard"/>
+                            <WrapPanel Margin="0,10,0,0">
+                                <Button x:Name="WaitDone" Content="Done" Style="{StaticResource Act}" Click="WaitDone_Click" ToolTip="Mark it handled"/>
+                                <Button x:Name="WaitOpen" Style="{StaticResource Act}" Click="WaitOpen_Click"/>
+                            </WrapPanel>
+                            <TextBlock x:Name="WaitSaid" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock x:Name="WaitNote" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- what a hub task's agent changed: files above, the chosen one's diff below -->
+                    <DockPanel x:Name="ChangesView" Visibility="Collapsed">
+                        <DockPanel DockPanel.Dock="Top" Margin="14,8,8,6">
+                            <Button x:Name="ChangesBack" DockPanel.Dock="Right" Content="Back to the task" Style="{StaticResource Quiet}" FontSize="12" Click="ChangesBack_Click"/>
+                            <Button x:Name="ChangesAgain" DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource Quiet}" FontSize="12" Click="ChangesAgain_Click"/>
+                            <TextBlock x:Name="ChangesTitle" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                        <TextBlock x:Name="ChangesInfo" DockPanel.Dock="Top" Style="{StaticResource Mono}" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="14,0,14,6"/>
+                        <TextBlock x:Name="ChangesProblem" DockPanel.Dock="Top" FontSize="12" Foreground="{StaticResource Danger}" TextWrapping="Wrap" Margin="14,0,14,8"/>
+                        <ListBox x:Name="ChangesFiles" DockPanel.Dock="Top" MaxHeight="190" BorderThickness="0" Background="Transparent" Padding="8,0,4,6" ItemContainerStyle="{StaticResource FileItem}"
+                                 ItemTemplate="{StaticResource FileRow}" SelectionChanged="ChangesFiles_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel" AutomationProperties.Name="Changed files"/>
+                        <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource Line}"/>
+                        <Grid>
+                            <ListBox x:Name="ChangesDiff" BorderThickness="0" Background="Transparent" Padding="0,4" ItemContainerStyle="{StaticResource PlainItem}" ItemTemplate="{StaticResource DiffRow}"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                     FontFamily="Cascadia Mono, Consolas" FontSize="12" AutomationProperties.Name="Diff"/>
+                            <TextBlock x:Name="ChangesNote" Foreground="{StaticResource Muted}" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24"/>
+                        </Grid>
+                    </DockPanel>
+                </Grid>
+            </Border>
+        </Grid>
+    </DockPanel>
 </UserControl>

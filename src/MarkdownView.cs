@@ -24,6 +24,11 @@ namespace SkreetOs
         static Brush LinkColor => (Brush)Application.Current.FindResource("AccentText");
         static Brush Rule => (Brush)Application.Current.FindResource("LineStrong");
 
+        // The text is about another computer's files (OthersPage.xaml): a path in it must never open what this PC happens to have there.
+        public bool Elsewhere { get => (bool)GetValue(ElsewhereProperty); set => SetValue(ElsewhereProperty, value); }
+        public static readonly DependencyProperty ElsewhereProperty = DependencyProperty.Register(nameof(Elsewhere), typeof(bool), typeof(MarkdownView),
+            new PropertyMetadata(false, (d, _) => ((MarkdownView)d).RenderMessage(((MarkdownView)d).DataContext as ChatMessage)));   // a template may set it after the text
+
         public MarkdownView()
         {
             DataContextChanged += (_, e) => RenderMessage(e.NewValue as ChatMessage);
@@ -154,7 +159,7 @@ namespace SkreetOs
                     case HtmlEntityInline entity: output.Add(new Run(entity.Transcoded.ToString())); break;
                     case CodeInline code:
                         var run = new Run(code.Content) { FontFamily = Mono, Background = Code, Foreground = LinkColor };
-                        if (!insideLink && LocalLink.IsDrivePath(code.Content) &&
+                        if (!insideLink && !Elsewhere && LocalLink.IsDrivePath(code.Content) &&
                             LocalLink.Resolve(code.Content, null, literal: true) is string path)
                             output.Add(LocalLink.Create(path, LinkColor, run));
                         else output.Add(run);
@@ -184,7 +189,7 @@ namespace SkreetOs
 
         Span MakeLink(string target)
         {
-            if (LocalLink.Resolve(target, (DataContext as ChatMessage)?.ProjectFolder) is string path)
+            if (!Elsewhere && LocalLink.Resolve(target, (DataContext as ChatMessage)?.ProjectFolder) is string path)
                 return LocalLink.Create(path, LinkColor);
             if (!Uri.TryCreate(target, UriKind.Absolute, out var uri) ||
                 (uri.Scheme != "https" && uri.Scheme != "http") || string.IsNullOrEmpty(uri.Host))

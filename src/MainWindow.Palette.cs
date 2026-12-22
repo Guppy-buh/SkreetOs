@@ -104,6 +104,8 @@ namespace SkreetOs
             Add(Tabs.SelectedItem != ReviewTab, "Review", "What agents changed in their worktrees: diff, merge or discard", "go to tab review diff changes merge worktree git branch", () => OpenReview(null));
             // Orchestrator (MainWindow.Orchestrator.cs)
             Add(Tabs.SelectedItem != OrchestratorTab, "Orchestrator", $"One chat that files, launches and follows up on tasks · {Plural(needsYou.Count, "item")} need you", "go to orchestrator lead manager plan delegate needs you inbox", () => OpenOrchestrator());
+            // The hub and other PCs (MainWindow.Others.cs): only the way there. Nothing of theirs can be done from here.
+            Add(othersFeed is { Paired: true } && Tabs.SelectedItem != OthersTab, "Other computers", "The hub and the other PCs of this profile", "go to tab hub pc steam machine remote sync", () => NavOthers_Click(null, null));
             foreach (var p in panes.Where(p => p.PendingApprovals > 0).Take(3))
             {
                 var pane = p;

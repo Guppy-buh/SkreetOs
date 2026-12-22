@@ -1,0 +1,254 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace SkreetOs
+{
+    // New task on the hub (docs/SYNC.md 19): the sheet's "Where". Only there while this PC is paired, and always This PC when the sheet opens: nothing
+    // goes to the hub unless you pick it. The hub files the task and starts its agent with its own project, model and permission mode.
+    // What was found to hold a key never goes into the drafts file; it waits here, in memory, until the app closes.
+    public partial class NewTaskSheet
+    {
+        // A new task for the hub as you filled it in.
+        internal sealed record HubTask(string Prompt, string Title, string Priority, bool Launch, bool Worktree, string Project, string Provider);
+
+        OthersFeed others;
+        internal OthersFeed Others { get => others; set { others = value; others.Updated += HubChanged; } }
+        internal Func<SecretHit, bool> AskSecret;                      // tests put their own in
+        internal Action<string, string, HubTask> NotTaken;             // it failed after the sheet was closed: the page says so
+
+        string hub;                 // the hub's id while it's picked, or null = this PC
+        string hubProject, hubProvider;
+        bool hubSending;
+        int hubTurn;                // goes up when the sheet opens, so a late answer doesn't close another one
+        readonly HashSet<string> keys = new();                          // what looked like a key in a text for the hub. In memory only
+        readonly Dictionary<string, HubTask> hubSent = new();           // by order: taken by the hub, but it may still say no
+        sealed class LostTask { public DateTime AskedUtc; public HubTask Task; public string Id; }
+        readonly List<LostTask> hubLost = new();   // the answer got lost, so its order isn't known here yet
+        NewTaskDraft unsaved;       // a draft with a key in it
+
+        bool OnHub => hub != null;
+        RemoteComputer Hub => others is { Paired: true } ? others.Now?.Hub?.Computer : null;
+
+        void OpenWhere()
+        {
+            hubTurn++;
+            hub = null;
+            hubSending = false;
+            others?.Look();
+            FillWhere();
+        }
+
+        // The hub came, went, or allows something else now.
+        void HubChanged()
+        {
+            if (!others.Paired) { hubSent.Clear(); hubLost.Clear(); keys.Clear(); unsaved = null; }
+            FindLost();
+            foreach (var id in hubSent.Keys.Where(id => others.Now?.Command(id) is { State: "Done" or "Cancelled" }).ToList()) hubSent.Remove(id);
+            if (IsOpen) FillWhere();
+        }
+
+        // The hub's list has an order whose answer got lost. Once it's known that the task was filed, the same text here is done with: nobody should file it twice.
+        void FindLost()
+        {
+            foreach (var l in hubLost.ToList())
+            {
+                // Found while it's lost: until the hub knows it, its time is this PC's.
+                l.Id ??= others.Now?.Hub?.Commands.Where(c => OthersText.Lost(c) && c.Command == "task.create" && c.AtUtc >= l.AskedUtc && hubLost.All(x => x.Id != c.Id)).OrderBy(c => c.AtUtc).FirstOrDefault()?.Id;
+                if (l.Id == null || others.Now?.Command(l.Id) is not RemoteCommand c || OthersText.Lost(c)) continue;
+                hubLost.Remove(l);
+                if (!OthersText.Taken(c)) { hubSent[c.Id] = l.Task; if (IsOpen && OnHub && !hubSending && Filled() == l.Task) ShowProblem(OthersText.Said(c, Hub.Name)); continue; }
+                if (OthersText.OnItsWay(c)) hubSent[c.Id] = l.Task;
+                if (IsOpen) { if (OnHub && !hubSending && Filled() == l.Task) { unsaved = null; Drafts.Remove(null); Close(keepDraft: false); } }
+                else if ((unsaved ?? Drafts.Get(null))?.Prompt == l.Task.Prompt) { unsaved = null; Drafts.Remove(null); }
+            }
+        }
+
+        void FillWhere()
+        {
+            if (forTask != null || others is not { Paired: true }) { hub = null; WhereRow.Visibility = Visibility.Collapsed; UpdateLaunch(); return; }
+            WhereRow.Visibility = Visibility.Visible;
+            var c = Hub;
+            // It isn't there any more while it's picked: say so, and never quietly file the task here instead.
+            var problem = c == null ? null : OthersText.Problem(c);
+            OthersPage.Refill(WhereChips, $"{c?.Uid}/{c?.Name}/{problem != null}/{hub}", () =>
+            {
+                var here = Chip("Where", "This PC", null, !OnHub, "On this PC, in one of its folders");
+                here.Uid = "here";
+                here.Checked += (_, _) => PickWhere(null);
+                var chips = new List<UIElement> { here };
+                if (c != null || OnHub)
+                {
+                    var there = Chip("Where", c?.Name ?? "The hub", c?.Uid ?? hub, OnHub, "On the hub, which goes on when this PC is off");
+                    there.Uid = "there";
+                    there.IsEnabled = problem == null && c != null || OnHub;
+                    there.Checked += (_, _) => PickWhere(c.Uid);
+                    chips.Add(there);
+                }
+                return chips;
+            });
+            var projects = c?.Projects ?? Array.Empty<RemoteProject>();
+            var providers = c?.Providers ?? Array.Empty<RemoteProvider>();
+            if (projects.All(p => p.Uid != hubProject)) hubProject = projects.FirstOrDefault()?.Uid;
+            if (providers.All(p => p.Id != hubProvider)) hubProvider = null;
+            var listed = string.Join("|", projects.Select(p => p.Uid + "/" + p.Name));
+            if (ProjectBox.Tag as string != listed)
+            {
+                ProjectBox.Tag = listed;
+                ProjectBox.Items.Clear();
+                foreach (var p in projects) ProjectBox.Items.Add(new ComboBoxItem { Content = p.Name, Tag = p.Uid });
+            }
+            ProjectBox.SelectedItem = ProjectBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == hubProject);
+            OthersPage.Refill(HubProviders, hubProvider + "|" + string.Join("|", providers.Select(p => p.Id + "/" + p.Name)), () => providers.Prepend(new RemoteProvider(null, "As set on the hub")).Select(p =>
+            {
+                var chip = Chip("HubProvider", p.Name, p.Id, p.Id == hubProvider, null);
+                chip.Uid = "provider " + p.Id;
+                chip.Checked += (_, _) => hubProvider = p.Id;
+                return (UIElement)chip;
+            }));
+            WhereNote.Text = c == null ? (OnHub ? "The hub isn't there any more, so this can't be sent to it. Pick This PC, or try again later." : others.Now == null ? "" : "No hub is known here yet.")
+                : problem != null ? c.Name + ": " + problem
+                : !OnHub ? "" : projects.Count == 0 ? $"{c.Name} has no projects yet. Start one there first."
+                : "It's filed on the hub and runs there, with the model and permission mode saved on it.";
+            WhereNote.Visibility = WhereNote.Text == "" ? Visibility.Collapsed : Visibility.Visible;
+            UpdateLaunch();
+        }
+
+        void PickWhere(string uid)
+        {
+            if (hub == uid || hubSending) return;
+            hub = uid;
+            ShowProblem(null);
+            FillWhere();
+            UpdateRoute();
+        }
+
+        void Project_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (ProjectBox.SelectedItem is ComboBoxItem { Tag: string p }) hubProject = p;
+        }
+
+        // What shows for the hub instead of this PC's own choices. True when the hub is picked.
+        bool UpdateHub()
+        {
+            var own = OnHub ? Visibility.Collapsed : Visibility.Visible;
+            var its = OnHub ? Visibility.Visible : Visibility.Collapsed;
+            FolderPanel.Visibility = own;
+            ProjectPanel.Visibility = its;
+            HubLaunch.Visibility = OnHub && LaunchCheck.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            PromptHint.Text = OnHub ? "What should be done?" : "What should be done? Naming a task key (like ABC-012) adds this to that task.";
+            PromptBox.IsReadOnly = TitleBox.IsReadOnly = hubSending;
+            WhereRow.IsEnabled = !hubSending;
+            if (!OnHub) { SubmitBtn.IsEnabled = true; return false; }
+            LaunchPanel.Visibility = Visibility.Collapsed;
+            DetailsRow.IsEnabled = PriorityRow.IsEnabled = !hubSending;
+            SubmitBtn.Content = hubSending ? "Sending…" : LaunchCheck.IsChecked == true ? "Create and launch on the hub" : "Create task on the hub";
+            SubmitBtn.IsEnabled = !hubSending && OthersText.Usable(Hub) && hubProject != null;
+            return true;
+        }
+
+        HubTask Filled() => new((PromptBox.Text ?? "").Trim(), Util.OneLine(TitleBox.Text ?? "", 160), PriorityChips.Children.OfType<RadioButton>().FirstOrDefault(c => c.IsChecked == true)?.Tag as string,
+            LaunchCheck.IsChecked == true, HubWorktree.IsChecked == true, hubProject, hubProvider);
+
+        async void SubmitToHub()
+        {
+            if (hubSending) return;   // a double click, or Ctrl+Enter again
+            var c = Hub;
+            var t = Filled();
+            if (t.Prompt == "") { ShowProblem("Write what the task is about."); PromptBox.Focus(); return; }
+            if (t.Prompt.Length > RemoteServer.MaxText) { ShowProblem($"This is too long for the hub: {t.Prompt.Length:N0} characters, and the most is {RemoteServer.MaxText:N0}."); PromptBox.Focus(); return; }
+            if (!OthersText.Usable(c)) { ShowProblem(OthersText.Problem(c)); return; }
+            if (t.Project == null) { ShowProblem($"{c.Name} has no projects yet. Start one there first."); return; }
+
+            var args = new Dictionary<string, object> { ["project"] = t.Project, ["prompt"] = t.Prompt, ["launch"] = t.Launch };
+            if (t.Title != "") args["title"] = t.Title;
+            if (t.Priority != null) args["priority"] = t.Priority;
+            if (t.Launch) args["worktree"] = t.Worktree;
+            if (t.Launch && t.Provider != null) args["provider"] = t.Provider;
+            var order = new OtherOrder(c.Uid, "task.create", args);
+
+            int turn = hubTurn;
+            bool Here() => IsOpen && hubTurn == turn;
+            ShowProblem(null);
+            hubSending = true;
+            UpdateLaunch();
+            RemoteOrdered r = null;
+            string problem = null;
+            SecretHit edit = null;
+            var asked = DateTime.UtcNow;
+            bool lost = false;
+            try
+            {
+                r = await Task.Run(() => others.From.Order(order));
+                if (r?.Secret is SecretHit hit)
+                {
+                    Flag(t);
+                    // Closed meanwhile: nobody to ask, so it isn't sent.
+                    bool anyway = Here() && (AskSecret != null ? AskSecret(hit) : SecretWarning.Ask(Window.GetWindow(this), hit, OthersText.KeepsTask));
+                    if (anyway) r = await Task.Run(() => others.From.Order(order with { Anyway = true }));
+                    else (edit, problem) = (hit, "Not sent. Change the text, then send it again.");
+                }
+            }
+            catch (Exception e) { problem = "That didn't work: " + e.Message; }
+
+            if (problem == null)
+            {
+                lost = r is { Command: null, Status: 504 };   // the connection ended before the hub answered: it may be filed already
+                if (lost && others.Paired) hubLost.Add(new LostTask { AskedUtc = asked, Task = t });
+                if (r?.Command is not RemoteCommand done) problem = r?.Problem ?? r?.Secret?.Message ?? "That didn't work. Try again.";
+                else if (OthersText.Bad(done)) problem = OthersText.Said(done, c.Name);
+                else if (OthersText.OnItsWay(done)) hubSent[done.Id] = t;
+            }
+            if (!others.Paired) hubSent.Clear(); else others.Check();   // the hub's list has it by now
+            if (Here())
+            {
+                hubSending = false;
+                if (problem == null) { unsaved = null; Drafts.Remove(null); Close(keepDraft: false); return; }
+                UpdateLaunch();
+                ShowProblem(problem);
+                if (edit == null) return;
+                var box = SecretFilter.Find(PromptBox.Text) == null && SecretFilter.Find(TitleBox.Text) != null ? TitleBox : PromptBox;
+                box.Focus();
+                if (SecretFilter.Find(box.Text) is SecretHit at) box.Select(at.Index, at.Length);
+            }
+            else if (problem != null && !lost && others.Paired) NotTaken?.Invoke(c.Uid, problem, t);
+        }
+
+        // "Edit and send again" for a task the hub said no to. You asked for that one, so the sheet opens with the hub picked.
+        internal Action Again(string order) => hubSent.TryGetValue(order, out var t) ? () => { hubSent.Remove(order); OpenFor(t); } : null;
+
+        internal void OpenFor(HubTask t)
+        {
+            if (IsOpen) Close();
+            Open(restore: new NewTaskDraft { Prompt = t.Prompt, Title = t.Title, Priority = t.Priority, Launch = t.Launch, Worktree = App.Config.Tasks.Worktree });
+            (hubProject, hubProvider) = (t.Project ?? hubProject, t.Provider);
+            HubWorktree.IsChecked = t.Worktree;
+            if (Hub is RemoteComputer c && OthersText.Usable(c)) PickWhere(c.Uid);
+            FillWhere();
+        }
+
+        // ---------------- a text with a key in it ----------------
+        void Flag(HubTask t)
+        {
+            var found = new[] { t.Prompt, t.Title }.Select(x => (Text: x, Hit: SecretFilter.Find(x))).Where(x => x.Hit != null).ToList();
+            foreach (var (text, h) in found) keys.Add(text.Substring(h.Index, h.Length));
+            if (found.Count == 0) keys.Add(t.Prompt);   // the hub sees something this PC doesn't: then none of it is written down
+        }
+
+        // For the hub, a text that looks like it holds a key isn't written down. Nor is one that was flagged, wherever it would go next.
+        bool MayKeep(NewTaskDraft d) =>
+            !new[] { d.Prompt, d.Title }.Any(x => !string.IsNullOrEmpty(x) && (OnHub && SecretFilter.Find(x) != null || keys.Any(k => k != "" && x.Contains(k, StringComparison.Ordinal))));
+
+        void KeepDraft(NewTaskDraft d)
+        {
+            if (hubSending) { unsaved = null; Drafts.Remove(null); return; }   // on its way: if it isn't taken, the page has it (NotTaken)
+            if (d.ForTaskId != null) { Drafts.Put(d); return; }
+            if (MayKeep(d)) { unsaved = null; Drafts.Put(d); return; }
+            unsaved = d.Copy();
+            Drafts.Remove(null);
+        }
+    }
+}

@@ -80,11 +80,13 @@ namespace SkreetOs
             RepeatBox.SelectedIndex = 0;
             Advanced.IsExpanded = false;
             FillProviders(Providers.IsChat(cfg.Provider) ? cfg.Provider : "claude");
-            var draft = restore ?? (prompt == null ? Drafts.Get(task?.Id) : null);
+            HubWorktree.IsChecked = cfg.Worktree;
+            var draft = restore ?? (prompt == null ? (task == null ? unsaved : null) ?? Drafts.Get(task?.Id) : null);
             draftJobId = draft?.JobId;
             prefilled = draft == null ? PromptBox.Text : null;
             if (draft != null) ApplyDraft(draft);
             ShowProblem(null);
+            OpenWhere();   // always This PC to begin with
             UpdateRoute();
             UpdateLaunch();
             Visibility = Visibility.Visible;
@@ -108,7 +110,7 @@ namespace SkreetOs
             {
                 var d = CaptureDraft();
                 if (prefilled != null && d.Prompt == prefilled && string.IsNullOrWhiteSpace(d.Title)) d.Prompt = "";
-                Drafts.Put(d);
+                KeepDraft(d);   // OthersTaskSheet.cs
             }
             BeginAnimation(OpacityProperty, null);
             Visibility = Visibility.Collapsed;
@@ -228,7 +230,7 @@ namespace SkreetOs
         {
             if (!ready) return;
             TaskItem found = null;
-            if (forTask == null) SkreetStore.Try(s => found = s.TaskNamedIn(PromptBox.Text));
+            if (forTask == null && !OnHub) SkreetStore.Try(s => found = s.TaskNamedIn(PromptBox.Text));
             if (found?.Id != routed?.Id) RouteCheck.IsChecked = true;
             routed = found;
             RouteNote.Visibility = found != null ? Visibility.Visible : Visibility.Collapsed;
@@ -251,6 +253,7 @@ namespace SkreetOs
             bool later = WhenBox.SelectedIndex == 1;
             LaterDate.Visibility = LaterTime.Visibility = RepeatPanel.Visibility = later ? Visibility.Visible : Visibility.Collapsed;
             DetailsRow.IsEnabled = PriorityRow.IsEnabled = !Routing;
+            if (UpdateHub()) return;
             SubmitBtn.Content = forTask != null || Routing ? (later ? "Schedule agent" : "Start agent")
                               : !launch ? "Create task" : later ? "Create and schedule" : "Create and launch";
         }
@@ -260,6 +263,7 @@ namespace SkreetOs
 
         void Submit()
         {
+            if (OnHub) { SubmitToHub(); return; }
             var prompt = (PromptBox.Text ?? "").Trim();
             if (prompt == "") { ShowProblem("Write what the task is about."); PromptBox.Focus(); return; }
             var target = forTask ?? (Routing ? routed : null);

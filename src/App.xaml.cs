@@ -96,9 +96,7 @@ namespace SkreetOs
                 var prompt = cp >= 0 && e.Args.Length > cp + 1 ? e.Args[cp + 1] : null;
                 var snapDir = e.Args[sn + 1];
                 bool quick = Array.IndexOf(e.Args, "--quick") >= 0;   // optional: only Chat, Tasks, Overview and Appearance
-                int web = Array.IndexOf(e.Args, "--web");  // optional: serve the phone web app on this port, over the demo data
-                int webPort = web >= 0 && e.Args.Length > web + 1 && int.TryParse(e.Args[web + 1], out var wp) ? wp : 0;
-                (webPort > 0 ? w.SnapshotWeb(snapDir, webPort) : quick ? w.SnapshotQuick(snapDir) : w.Snapshot(snapDir, prompt)).ContinueWith(t =>
+                (quick ? w.SnapshotQuick(snapDir) : w.Snapshot(snapDir, prompt)).ContinueWith(t =>
                 {
                     // a failed render would otherwise just stop early with no hint why
                     if (t.Exception != null) try { System.IO.File.WriteAllText(System.IO.Path.Combine(snapDir, "snapshot-error.txt"), t.Exception.ToString()); } catch { }
@@ -208,7 +206,6 @@ namespace SkreetOs
             window = new MainWindow();
             _ = System.Threading.Tasks.Task.Run(() => WindowsUpdates.WatchAsync(dockStop.Token));
             _ = window.ServeDockAsync(dockStop.Token);
-            window.StartRemote();   // the phone web app, if it's turned on (MainWindow.Remote.cs)
             window.StartSync();     // the hub, if this PC is paired with one (MainWindow.Sync.cs)
             if (restart >= 0 && e.Args.Contains("--chat-tab")) window.ChatTab.IsSelected = true;
             SessionEnding += (s, a) => window?.SavePanes(force: true); // Windows sign-out / shutdown
@@ -343,7 +340,6 @@ namespace SkreetOs
             Exiting = true;
             VoiceReader.StopAll();
             window?.StopAutomations();
-            window?.StopRemote();
             window?.StopSync();
             window?.SavePanes(force: true);
             if (tray != null) { tray.Visible = false; tray.Dispose(); }

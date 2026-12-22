@@ -962,7 +962,7 @@ const views = {
       nodes: [
         hub && h('p.lead', null, 'On the computer the hub runs on, ask it for a pairing code (its --pair command, docs/LINUX.md) and type the code here. Paired before? This hub was updated and now keeps its sign-in in this app instead of a cookie, so each phone pairs once more.'),
         !hub && h('p.lead', null, linux && here ? 'Start SkreetOs again (bash run-linux.sh) while it runs: it opens this page with a new code filled in.'
-          : 'On your PC, open SkreetOs → Settings → Connections → iPhone access and click Pair a phone. If SkreetOs runs on Linux, run: bash run-linux.sh --pair'),
+          : 'On the computer SkreetOs runs on, run: bash run-linux.sh --pair'),
         !installed && !here && h('div.card', null, h('h2', null, 'Want it on your Home Screen?'),
           h('p', null, "Add it first: tap Share, then Add to Home Screen. Open SkreetOs from there and type the code in the app. The app may not share this browser's pairing, and a code works once.")),
         form = h('form', { onsubmit: async e => {

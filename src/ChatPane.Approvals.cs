@@ -60,10 +60,7 @@ namespace SkreetOs
             return true;
         }
 
-        // --snapshot only: a demo request's token, as if a turn were running.
-        internal void SnapshotHook(string token) => hookToken = token;
-
-        // Answers one request from the phone (MainWindow.Remote.cs). False when it has already ended.
+        // Answers one request from the phone through the hub (MainWindow.Sync.cs). False when it has already ended.
         internal bool AnswerApproval(string id, ApprovalChoice choice)
         {
             if (!approvalCards.TryGetValue(id, out var entry) || !Approvals.Pending.Any(r => r.Id == id)) return false;

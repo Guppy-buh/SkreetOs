@@ -85,7 +85,7 @@ if (args.Contains("--provider-status"))
 if (args.Contains("--remote"))
 {
     await RemoteTests.Run();
-    Console.WriteLine("iPhone access checks passed.");
+    Console.WriteLine("Phone web server checks passed.");
     return;
 }
 
@@ -675,7 +675,7 @@ Console.WriteLine("Hook and helper checks passed.");
 await ProviderStatusTests.Run();
 Console.WriteLine("Provider status checks passed.");
 await RemoteTests.Run();
-Console.WriteLine("iPhone access checks passed.");
+Console.WriteLine("Phone web server checks passed.");
 await UsageTests.Run();
 Console.WriteLine("Usage checks passed.");
 if (args.Contains("--live-helper"))

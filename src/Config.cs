@@ -119,7 +119,8 @@ namespace SkreetOs
         public bool SayPaneName { get; set; } = true;    // say the pane's name when a different pane starts talking
     }
 
-    // The phone web app's server (Remote\RemoteServer.cs, MainWindow.Remote.cs). Off until you turn it on.
+    // The phone web app's server (Remote\RemoteServer.cs). Only SkreetOs for Linux and the hub run it (linux/app/Program.cs):
+    // Windows has no phone access of its own, so there these settings are kept but unused.
     public class RemoteSettings
     {
         public bool Enabled { get; set; }
@@ -277,7 +278,7 @@ namespace SkreetOs
         public TerminalSettings Terminal { get; set; } = new TerminalSettings();
         // The orchestrator chat (Orchestrator.cs, MainWindow.Orchestrator.cs).
         public OrchestratorSettings Orchestrator { get; set; } = new OrchestratorSettings();
-        // Using SkreetOs from a phone over Tailscale (Remote\RemoteServer.cs).
+        // Using SkreetOs from a phone over Tailscale (Remote\RemoteServer.cs). Linux and the hub only.
         public RemoteSettings Remote { get; set; } = new RemoteSettings();
         // The hub this PC is paired with: a copy of what the database says, for reading (Store.Pairing.cs). Null = none.
         public SyncBinding Sync { get; set; }

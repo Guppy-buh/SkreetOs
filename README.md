@@ -2,7 +2,7 @@
 
 A native Windows app for watching and driving AI coding agents in one window.
 
-SkreetOs shows your **Claude Code**, **Codex**, **Gemini CLI** and **OpenCode** sessions, subagents, agent definitions and skills side by side. You can chat with several agents at once, give tasks to agents working in their own git worktrees, approve their actions live, and review and merge their changes. Everything runs locally. There is no server and no open network port unless you turn on [iPhone access](#iphone-access).
+SkreetOs shows your **Claude Code**, **Codex**, **Gemini CLI** and **OpenCode** sessions, subagents, agent definitions and skills side by side. You can chat with several agents at once, give tasks to agents working in their own git worktrees, approve their actions live, and review and merge their changes. Everything runs locally. The Windows app opens no network port. Your phone reaches it only through a [SkreetOs hub](#your-other-computers), which this PC connects out to.
 
 Built with WPF on .NET 10.
 
@@ -13,7 +13,6 @@ Built with WPF on .NET 10.
 - [Features](#features)
 - [Requirements](#requirements)
 - [Getting started](#getting-started)
-- [iPhone access](#iphone-access)
 - [Linux and Steam Machine](#linux-and-steam-machine)
 - [Building](#building)
 - [Project layout](#project-layout)
@@ -95,12 +94,12 @@ A **Codex** chat set to **Can edit in folder** never shows these cards, in Perso
 - **Settings → Plugins** checks the Gmail, Google Drive and Dropbox connections in Codex. **Use in chat** adds one to your draft.
 - **Settings → ECC** runs [ECC](https://www.npmjs.com/package/ecc-universal)'s tools.
 
-### iPhone access
-- A web app for your phone: the task queue, agents and their chats, **Needs you**, live approvals, the orchestrator and **Usage** (plan limits and tokens, and on a hub each PC's as it last sent it). You can create, start and move tasks, message or stop agents, and answer approvals. It updates live and reconnects by itself.
-- **Photos, videos and files:** in an agent's chat, tap **+** to pick from your photo library, take a photo or video, or choose files. Up to 20 per message and 2 GB each, with thumbnails, upload progress and **Retry**. An upload whose connection dies is tried again by itself, and always ends attached or with an error.
+### Your phone, through the hub
+- The hub's phone page: the task queue, agents and their chats, **Needs you**, live approvals, the orchestrator and **Usage** (plan limits and tokens, and each PC's as it last sent it). You can create, start and move tasks, message or stop agents, and answer approvals, on the hub and on each PC that allowed it. It updates live and reconnects by itself.
+- **Photos, videos and files:** in an agent's chat, tap **+** to pick from your photo library, take a photo or video, or choose files. Up to 20 per message and 2 GB each, with thumbnails, upload progress and **Retry**.
 - **Review changes** on a task with its own worktree shows its changed files, their +/− counts and a coloured diff. It's read-only: merging and discarding stay on the PC.
-- **New agent:** the button at the top of **Tasks** and **Agents** starts an agent on a first message, with photos if you like. **Add project** there makes a new, empty folder in `~/projects` for it (`ProjectsFolder` under `Tasks` in config.json changes where). **New task** takes photos too, when its agent starts now.
-- Off by default and reachable only over your own [Tailscale](https://tailscale.com) network. See [iPhone access](#iphone-access) for the setup.
+- A PC does nothing from the phone until you click **Allow control from my phone** on its hub card (**Settings → Connections → SkreetOs hub**). Setup: [docs/LINUX.md](docs/LINUX.md#always-on-steam-machine-hub-skr-023).
+- Windows has no phone access of its own: the phone always goes through the hub, so a PC can't be reached while the hub is down.
 
 ### Your other computers
 Only when this PC is paired with a [SkreetOs hub](docs/LINUX.md) on an always-on computer, such as a Steam Machine:
@@ -148,29 +147,6 @@ On first launch, SkreetOs finds agent sessions in the default folders (see [Wher
 
 ---
 
-## iPhone access
-
-1. Install [Tailscale](https://tailscale.com/download) on this PC and on the iPhone, and sign in to the same account on both.
-2. In SkreetOs, open **Settings → Connections → iPhone access** and tick **Let paired phones connect to SkreetOs**. The address to open appears below it. If Windows Firewall asks, allow SkreetOs.
-3. Recommended, for HTTPS: run `tailscale serve --bg 8377` once in a terminal, then click **Check again**. The address changes to `https://<pc>.<tailnet>.ts.net`. Tailscale may first ask you to turn on HTTPS certificates for your tailnet.
-4. On the iPhone, open the address in Safari, then tap **Share → Add to Home Screen**.
-5. Open SkreetOs from the Home Screen. On the PC click **Pair a phone** and type the code it shows. (Scanning the QR code pairs the browser instead, which is enough if you don't want the Home Screen app. The two may each need a code.)
-
-**HTTP or HTTPS:** Tailscale encrypts the connection either way. iOS wants HTTPS for the parts of an installed web app that use a service worker, such as opening without a connection, and for push. Over plain HTTP everything else works.
-
-**Reachable from:** *My Tailscale network* (default) listens on this PC's Tailscale addresses and on `127.0.0.1`. *This PC only* listens on `127.0.0.1`, which is enough for `tailscale serve`. *Tailscale and my local network (Wi-Fi)* listens on every interface, so your home network can connect too, without encryption. Callers from public addresses are refused in every mode. Don't forward the port on your router or use Tailscale Funnel.
-
-**Good to know**
-- SkreetOs must be running (the tray is enough) and the PC awake.
-- Only agents open in a chat pane are listed. A message goes to that pane with its own model and permission mode.
-- Keep the app open until a file has uploaded: iOS pauses uploads when the screen locks. Files go to `%LOCALAPPDATA%\SkreetOs\phone\` and are attached like files added on the PC. Ones you never send are cleared after a day (after 30 if SkreetOs restarted meanwhile), sent ones after 30 days. That happens when the next file is uploaded.
-- HEIC photos are converted to JPEG on the phone when its browser can. Agents get a video as a file: what they can do with it depends on the agent and the tools on your PC.
-- In a task's changes, a moved file counts as renamed once the agent has added or committed it. Until then it's a deleted file and a new one. Binary and very large files are listed without a diff, and a long diff is cut short.
-- There are no push notifications yet: the app shows what needs you while it's open.
-- It's a web app. A native iOS app would need an Apple Developer account.
-
----
-
 ## Linux and Steam Machine
 
 SkreetOs also runs on Linux, in your browser instead of a window of its own: tasks, agents, live approvals, worktrees and the orchestrator. `scripts\make-portable.ps1` makes a folder with the editable source to copy to a flash drive. [docs/LINUX.md](docs/LINUX.md) has the steps and what's missing there.
@@ -208,9 +184,9 @@ SkreetOs/
 │  ├─ HookGuard.cs      Verifies and installs the hook executable
 │  ├─ StatusPipe.cs     Named-pipe server that receives hook events
 │  ├─ Cat/              The pixel cat: CatSprite (art and colors), CatBrain (what it does), CatLayer (the overlay)
-│  ├─ Remote/           iPhone access: the web server, pairing, network rules and task diffs
+│  ├─ Remote/           The phone web server (used by Linux and the hub), pairing, network rules, uploads and task diffs
 │  ├─ Sync/             The SkreetOs hub: pairing, the rules that refuse the wrong one, and the copies of records
-│  ├─ Web/              The phone web app (plain HTML, CSS and JavaScript, built into the exe)
+│  ├─ Web/              The phone web app (plain HTML, CSS and JavaScript), served by Linux and the hub
 │  └─ Terminal/         ConPTY, VT parser and terminal view
 ├─ hook/                SkreetOs.Hook.exe, the Claude Code hook that reports pane status
 ├─ tests/               Discovery.csproj, the console test runner
@@ -254,7 +230,7 @@ These are a **Personal** install's folders. A **Work** install keeps everything 
 
 | What | Where |
 |---|---|
-| Settings, and paired phones (a hash of each phone's token) | `%USERPROFILE%\.skreetos\config.json` |
+| Settings | `%USERPROFILE%\.skreetos\config.json` |
 | History, tasks, projects | `%USERPROFILE%\.skreetos\skreetos.db` |
 | This PC's key for its SkreetOs hub (if paired) | Windows Credential Manager, `SkreetOs sync (Personal)` or `SkreetOs sync (Work)` |
 | Read-only copies of the hub's and your other PCs' records (if paired) | `%USERPROFILE%\.skreetos\sync\replica.db` |
@@ -283,12 +259,7 @@ To restore it, quit SkreetOs from the tray. In `%USERPROFILE%\.skreetos`, move `
 ## Security notes
 
 - **No network listener by default.** Hook events travel over a named pipe that only your Windows account can open.
-- **iPhone access** (off until you turn it on). Tailscale is the network layer: it decides which devices can reach the port, and encrypts the traffic. On top of that, SkreetOs wants a paired device for everything:
-  - A pairing code works once, for 10 minutes, and ends after five wrong tries. It's traded for a random 256-bit token, on a PC in a cookie that scripts can't read, on a SkreetOs hub in the browser's storage for that address, so Personal and Work never get each other's. SkreetOs keeps only its SHA-256 hash and compares it in constant time. **Remove** cuts a phone off at once, and a phone unused for 90 days has to pair again.
-  - Requests from public addresses, Tailscale Funnel, other websites (Origin check) and unknown host names (DNS rebinding) are refused. There is no request log, so codes, tokens and chats aren't written anywhere.
-  - For a diff, the phone sends a task and the ID of a file in that task's change list, never a path. Symlinks and junctions in a worktree aren't followed.
-  - An uploaded file gets a random ID that works once, for that phone and that agent (a new agent's files wait under a random ID until it starts). The phone never sends a path, and file names are cleaned before they reach the disk or a prompt. Each agent is only given its own folder of uploads.
-  - A paired phone can do nearly everything you can: start agents, approve commands and read the changes in task worktrees. Pair only your own, and remove one you lose.
+- **No phone access of its own.** Only the hub serves the phone page, with its own pairing and checks ([docs/LINUX.md](docs/LINUX.md#security)).
 - **SkreetOs hub** (nothing runs until you pair). The PC connects to the hub; the PC itself opens no port. Once paired, it copies your projects, tasks, agents, schedules, questions for you, the orchestrator chat and chat titles to the hub, and keeps them up to date. It also shows there what your chats are doing now and which approvals are waiting. Text that looks like a key is masked first. **The messages in your chats are copied only after you click Also copy chat messages** on the hub card, and you can stop and delete them there. **Your phone can use this PC through the hub only after you click Allow control from my phone** on that card: start, message and stop agents, answer approvals, change tasks and look at changed code. It can't pick a folder, a permission mode or a setting, and one click turns it off again. **The hub shows all of that to your other PCs of the same profile**, chat messages only if you said yes to that too, and no PC can control another. **This PC can use the hub only after you allow it on the hub's phone page**, and you can take that back there at any time. Files and sign-ins are never copied ([docs/SYNC.md](docs/SYNC.md)). **Unpair** deletes the copies.
   - The hub's link works once, for 10 minutes, and ends after five wrong tries. It carries the fingerprint of the hub's key, and the PC talks to nothing that can't prove it holds that key.
   - A Personal PC and a Work hub (or the other way round) refuse each other when pairing and on every connection, before anything is sent or changed. A PC that was paired once refuses every other hub, unless you click **Replace hub**, and then only one of the same profile.
@@ -310,4 +281,4 @@ To restore it, quit SkreetOs from the tray. In `%USERPROFILE%\.skreetos`, move `
 
 ---
 
-Third-party: [Markdig](https://github.com/xoofx/markdig) (BSD-2-Clause, see `src/Markdig.LICENSE.txt`), [QRCoder](https://github.com/codebude/QRCoder) (MIT), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0, includes the GPL-3.0 eSpeak NG) and the [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) voice model (Apache-2.0).
+Third-party: [Markdig](https://github.com/xoofx/markdig) (BSD-2-Clause, see `src/Markdig.LICENSE.txt`), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0, includes the GPL-3.0 eSpeak NG) and the [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) voice model (Apache-2.0).

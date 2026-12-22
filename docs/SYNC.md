@@ -10,6 +10,10 @@ allow that PC on the hub's phone page.** Sections [15](#15-what-step-2-built), [
 Machine) and the phone share one profile's tasks and chats. A later wave implements it. Choices that belong to you are
 marked **D1** to **D10** and collected in [section 13](#13-decisions), which also records the ones you've settled.
 
+**Since PRO-5011 the Windows app has no phone access of its own.** The phone reaches a Windows PC only through the hub. Where this
+document says phone access straight to a Windows PC stays as it is, that part has since been removed. Straight access to SkreetOs
+for Linux, and to the hub, is unchanged.
+
 "Must" marks a rule the implementation and its tests have to enforce. Numbers such as timeouts are starting values.
 
 ## 1. The short version

@@ -1082,7 +1082,7 @@ namespace SkreetOs
             return true;
         }
 
-        // A message from the phone (MainWindow.Remote.cs): sent, or queued while a turn runs. What you were writing here,
+        // A message from the phone through the hub (MainWindow.Sync.cs): sent, or queued while a turn runs. What you were writing here,
         // attached files included, stays as it is. sent: files that came with it, attached like your own.
         // phone: when it was written there. from: the command it came with. Returns why it couldn't be sent, or null; then from says how it goes on.
         internal string SendRemote(string text, IReadOnlyList<string> sent, DateTime? phone = null, PhoneCommand from = null)

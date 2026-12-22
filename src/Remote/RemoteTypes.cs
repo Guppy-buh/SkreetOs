@@ -76,7 +76,8 @@ namespace SkreetOs
     // Text: the start of what was written, while the hub still has it.
     public sealed record RemoteCommand(string Id, string Owner, string Command, string About, string State, string Message, string Text, DateTime AtUtc, DateTime? EndedUtc, DateTime ExpiresUtc);
     // Command: it's on its way. Else why it wasn't taken: Secret when the text looks like a key, Problem (with an HTTP status) for anything else.
-    public sealed record RemoteOrdered(RemoteCommand Command, string Problem = null, int Status = 200, SecretHit Secret = null);
+    // Lost: the connection ended before the answer, so it may have been done. It's the order's id: the list of commands says what became of it.
+    public sealed record RemoteOrdered(RemoteCommand Command, string Problem = null, int Status = 200, SecretHit Secret = null, string Lost = null);
 
     // Only a hub has one (Sync\SyncView.cs). Called from server threads.
     public interface IRemoteComputers

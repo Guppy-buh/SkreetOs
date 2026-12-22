@@ -168,9 +168,10 @@ sealed class FakeOthers : IOtherComputers
     public const string NoAnswer = "The connection to the hub ended before it answered, so this may have been done. Don't send it again yet.";
     public RemoteOrdered Lose(OtherOrder o)
     {
-        lock (gate) Commands.Add(new RemoteCommand(Id(Interlocked.Increment(ref commands)), o.Target, o.Command, About(o), "Unknown", "The connection ended before the hub answered.", null, DateTime.UtcNow, null, DateTime.UtcNow.AddHours(1)));
+        var id = Id(Interlocked.Increment(ref commands));
+        lock (gate) Commands.Add(new RemoteCommand(id, o.Target, o.Command, About(o), "Unknown", "The connection ended before the hub answered.", null, DateTime.UtcNow, null, DateTime.UtcNow.AddHours(1)));
         Build();
-        return new RemoteOrdered(null, NoAnswer, 504);
+        return new RemoteOrdered(null, NoAnswer, 504, Lost: id);
     }
 
     public void Turn_(string id, string state, string message) { lock (gate) { var i = Commands.FindIndex(c => c.Id == id); Commands[i] = Commands[i] with { State = state, Message = message, EndedUtc = DateTime.UtcNow }; } Touch(); }
@@ -635,7 +636,7 @@ static class OthersLive
             foreach (var (name, to, says) in new (string, Func<RemoteComputer, RemoteComputer>, string)[]
             {
                 ("offline", c => c with { Online = false, LastSeenUtc = DateTime.UtcNow.AddMinutes(-20) }, "The hub can't be reached"),
-                ("not-allowed", c => c with { Online = true, Control = "off" }, "→ Allow"),
+                ("not-allowed", c => c with { Online = true, Control = "off" }, "PCs that may control this hub"),
                 ("too-old", c => c with { Online = true, Control = "update", Notice = "SkreetOs on Steam Machine is from before October. Update it there to use it from this PC." }, "from before October")
             })
             {

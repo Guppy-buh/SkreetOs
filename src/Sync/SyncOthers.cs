@@ -436,7 +436,7 @@ namespace SkreetOs
             // Once more over the connection there is; after that with the next one.
             if (now is { Able: true }) _ = Post(now, new { type = "order.ask", profileId, id }, SyncOrder.Command);
             Say();
-            return No(NoAnswer, 504);
+            return No(NoAnswer, 504) with { Lost = id };
         }
     }
 }

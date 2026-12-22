@@ -26,8 +26,8 @@ namespace SkreetOs
         int hubTurn;                // goes up when the sheet opens, so a late answer doesn't close another one
         readonly HashSet<string> keys = new();                          // what looked like a key in a text for the hub. In memory only
         readonly Dictionary<string, HubTask> hubSent = new();           // by order: taken by the hub, but it may still say no
-        sealed class LostTask { public DateTime AskedUtc; public HubTask Task; public string Id; }
-        readonly List<LostTask> hubLost = new();   // the answer got lost, so its order isn't known here yet
+        readonly Dictionary<string, HubTask> hubLost = new();   // by order: the answer got lost, so it may be filed
+        internal Action Known;      // what became of one of these is known now, also when the hub's list didn't change
         NewTaskDraft unsaved;       // a draft with a key in it
 
         bool OnHub => hub != null;
@@ -51,19 +51,19 @@ namespace SkreetOs
             if (IsOpen) FillWhere();
         }
 
-        // The hub's list has an order whose answer got lost. Once it's known that the task was filed, the same text here is done with: nobody should file it twice.
+        // The hub's list says what became of an order whose answer got lost. Once it's known that the task was filed, the same text here is done with:
+        // nobody should file it twice.
         void FindLost()
         {
-            foreach (var l in hubLost.ToList())
+            foreach (var (id, task) in hubLost.ToList())
             {
-                // Found while it's lost: until the hub knows it, its time is this PC's.
-                l.Id ??= others.Now?.Hub?.Commands.Where(c => OthersText.Lost(c) && c.Command == "task.create" && c.AtUtc >= l.AskedUtc && hubLost.All(x => x.Id != c.Id)).OrderBy(c => c.AtUtc).FirstOrDefault()?.Id;
-                if (l.Id == null || others.Now?.Command(l.Id) is not RemoteCommand c || OthersText.Lost(c)) continue;
-                hubLost.Remove(l);
-                if (!OthersText.Taken(c)) { hubSent[c.Id] = l.Task; if (IsOpen && OnHub && !hubSending && Filled() == l.Task) ShowProblem(OthersText.Said(c, Hub.Name)); continue; }
-                if (OthersText.OnItsWay(c)) hubSent[c.Id] = l.Task;
-                if (IsOpen) { if (OnHub && !hubSending && Filled() == l.Task) { unsaved = null; Drafts.Remove(null); Close(keepDraft: false); } }
-                else if ((unsaved ?? Drafts.Get(null))?.Prompt == l.Task.Prompt) { unsaved = null; Drafts.Remove(null); }
+                if (others.Now?.Command(id) is not RemoteCommand c || OthersText.Lost(c)) continue;
+                hubLost.Remove(id);
+                bool shown = IsOpen && OnHub && !hubSending && Filled() == task;
+                if (!OthersText.Taken(c)) { hubSent[id] = task; if (shown) ShowProblem(OthersText.Said(c, Hub?.Name ?? "the hub")); continue; }
+                if (OthersText.OnItsWay(c)) hubSent[id] = task;
+                if (shown) { unsaved = null; Drafts.Remove(null); Close(keepDraft: false); }
+                else if (!IsOpen && (unsaved ?? Drafts.Get(null))?.Prompt == task.Prompt) { unsaved = null; Drafts.Remove(null); }
             }
         }
 
@@ -178,7 +178,6 @@ namespace SkreetOs
             RemoteOrdered r = null;
             string problem = null;
             SecretHit edit = null;
-            var asked = DateTime.UtcNow;
             bool lost = false;
             try
             {
@@ -196,8 +195,8 @@ namespace SkreetOs
 
             if (problem == null)
             {
-                lost = r is { Command: null, Status: 504 };   // the connection ended before the hub answered: it may be filed already
-                if (lost && others.Paired) hubLost.Add(new LostTask { AskedUtc = asked, Task = t });
+                lost = r is { Command: null, Lost: not null };   // the connection ended before the hub answered: it may be filed already
+                if (lost && others.Paired) hubLost[r.Lost] = t;
                 if (r?.Command is not RemoteCommand done) problem = r?.Problem ?? r?.Secret?.Message ?? "That didn't work. Try again.";
                 else if (OthersText.Bad(done)) problem = OthersText.Said(done, c.Name);
                 else if (OthersText.OnItsWay(done)) hubSent[done.Id] = t;
@@ -209,13 +208,18 @@ namespace SkreetOs
                 if (problem == null) { unsaved = null; Drafts.Remove(null); Close(keepDraft: false); return; }
                 UpdateLaunch();
                 ShowProblem(problem);
+                if (lost) Lately();
                 if (edit == null) return;
                 var box = SecretFilter.Find(PromptBox.Text) == null && SecretFilter.Find(TitleBox.Text) != null ? TitleBox : PromptBox;
                 box.Focus();
                 if (SecretFilter.Find(box.Text) is SecretHit at) box.Select(at.Index, at.Length);
             }
-            else if (problem != null && !lost && others.Paired) NotTaken?.Invoke(c.Uid, problem, t);
+            else if (lost) Lately();
+            else if (problem != null && others.Paired) NotTaken?.Invoke(c.Uid, problem, t);
         }
+
+        // The list may have said it before the answer was given up on.
+        void Lately() { FindLost(); Known?.Invoke(); }
 
         // "Edit and send again" for a task the hub said no to. You asked for that one, so the sheet opens with the hub picked.
         internal Action Again(string order) => hubSent.TryGetValue(order, out var t) ? () => { hubSent.Remove(order); OpenFor(t); } : null;

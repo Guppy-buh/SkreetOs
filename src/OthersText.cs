@@ -11,7 +11,7 @@ namespace SkreetOs
     {
         public const string OnlyLook = "Only to look at from here. Your phone can control it.";
         public const string HubAway = "The hub can't be reached, so nothing can be sent to it. Nothing you do here is kept to send later: try again when it's back.";
-        public static string NotAllowed => $"This PC may not control the hub yet. Allow it once on the hub's phone page: {Environment.MachineName} → Allow. Until then you can only look.";
+        public static string NotAllowed => $"This PC may not control the hub yet. Allow {Environment.MachineName} once on the hub's page on your phone: Tasks, then PCs that may control this hub. Until then you can only look.";
         public const string HubTooOld = "SkreetOs on the hub is too old to be used from here. Update it there; until then you can only look.";
         public const string NotSure = "It isn't known yet whether this PC may control the hub. Until then you can only look.";
 

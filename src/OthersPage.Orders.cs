@@ -14,9 +14,8 @@ namespace SkreetOs
     public partial class OthersPage
     {
         // What the last order for an item led to. Id: the hub has it, and its list goes on saying what becomes of it.
-        // LostItem: its answer got lost, so its id isn't known here yet; the hub's list has it by what it was for. Took: what to do once it turns out that it was taken.
-        sealed class Answer { public string Text, Id, Target, LostItem, LostCommand; public bool Bad; public DateTime AskedUtc; public Action<RemoteCommand> Took; public RemoteCommand Last; }
-        const int NoAnswer = 504;   // RemoteOrdered.Status: the connection ended before the hub answered
+        // Took: its answer got lost, and this is what to do once it turns out that it was taken.
+        sealed class Answer { public string Text, Id, Target; public bool Bad; public Action<RemoteCommand> Took; public RemoteCommand Last; }
 
         readonly HashSet<string> asking = new();                 // on their way right now: "command|item"
         readonly Dictionary<string, Answer> answers = new();     // by item (a task, chat, question or request)
@@ -52,7 +51,6 @@ namespace SkreetOs
             if (from != null) from.IsEnabled = false;
             RenderDetail();
             SecretHit edit = null;
-            var at = DateTime.UtcNow;
             try
             {
                 var c = Computer(order.Target);
@@ -67,10 +65,10 @@ namespace SkreetOs
                     r = await Task.Run(() => feed.From.Order(order with { Anyway = true }));
                     if (life != mine) return false;
                 }
-                if (r is { Command: null, Status: NoAnswer })
+                if (r is { Command: null, Lost: string lost })
                 {
                     // It may have been done, so this isn't a failure, and what you wrote stays where it is until it's known.
-                    answers[item] = new Answer { Text = r.Problem, Target = order.Target, LostItem = item, LostCommand = order.Command, AskedUtc = at, Took = took };
+                    answers[item] = new Answer { Text = r.Problem, Id = lost, Target = order.Target, Took = took };
                     return false;
                 }
                 if (r?.Command is not RemoteCommand done) { Say(item, r?.Problem ?? r?.Secret?.Message ?? "That didn't work. Try again.", true); return false; }
@@ -104,9 +102,6 @@ namespace SkreetOs
         // The hub's list says how far each order is by now.
         RemoteCommand Latest(Answer a)
         {
-            if (a is { Id: null, LostItem: not null })
-                a.Id = Now?.Side(a.Target)?.Commands.Where(c => OthersText.Lost(c) && c.Command == a.LostCommand && c.About == a.LostItem && c.AtUtc >= a.AskedUtc)   // while it's lost its time is this PC's
-                    .OrderBy(c => c.AtUtc).FirstOrDefault()?.Id;
             return a?.Id == null ? null : a.Last = Now?.Command(a.Id) ?? a.Last;
         }
 
@@ -146,6 +141,9 @@ namespace SkreetOs
             if (IsVisible) Render();
             Asks?.Invoke();
         }
+
+        // The sheet knows more about an order by now (Again).
+        internal void Redraw() { if (IsVisible) Render(); Asks?.Invoke(); }
 
         internal event Action Asks;   // what was asked for changed without the hub saying so
 

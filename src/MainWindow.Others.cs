@@ -25,11 +25,12 @@ namespace SkreetOs
         {
             others = from;
             othersFeed = new OthersFeed(from, Dispatcher, () => OthersShow);
+            TaskSheet.Others = othersFeed;   // before the page, which asks it what can be sent again
+            TaskSheet.Known = () => OthersView.Redraw();
             OthersView.Attach(othersFeed);
             OthersView.Again = id => TaskSheet.Again(id) is Action again ? () => { ReadyForSheet(); again(); } : null;
             OthersView.Asks += () => { if (RailShows) RenderRailOthers(); };
             OthersView.ToSettings += () => { CloseDrawer(); GoConnections_Click(null, null); };
-            TaskSheet.Others = othersFeed;
             TaskSheet.NotTaken = (hub, problem, task) => OthersView.NotTaken(hub, problem, task.Prompt, () => { ReadyForSheet(); TaskSheet.OpenFor(task); });
             othersFeed.Updated += OthersChanged;
             TaskRail.SizeChanged += (_, e) => { if (e.PreviousSize.Width <= RailShut && e.NewSize.Width > RailShut) { othersFeed.Look(); RenderRailOthers(); } };          // it slides out

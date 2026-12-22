@@ -591,6 +591,7 @@ static class SyncPeersTests
             id = Id();
             o.Ended(third);
             Check(a.Result.Problem == SyncOthers.NoAnswer, "it says that it doesn't know");
+            Check(a.Result.Lost == id, "and which one it is on the list");
             Check(o.State().Commands.Single() is { State: "Unknown", Text: null, EndedUtc: null } lost && lost.Id == id && !JsonSerializer.Serialize(o.State()).Contains("SECRETWORDS"), "and shows it, without its text");
             var fourth = Line();
             Connect(fourth);

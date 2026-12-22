@@ -1018,6 +1018,7 @@ Nothing moves by itself. A new task runs on this PC unless you pick the hub in *
 - **A PC's messages** go to the other PCs only after a yes there that says so (`sync_binding.chat_others`). A PC that had said yes to the
   phone alone is asked again, and nothing goes to other PCs until then. It can be turned off for the other PCs alone.
 - **The rest** (records, live state) goes to every PC of the profile, as section [4](#4-what-syncs-and-what-never-does) lists it. The question at pairing says so.
+- **Taken back.** When a PC says no, its messages leave the other PCs' windows at once, and so do a hub's changes when its yes ends.
 - **Kept apart.** What belongs to another computer is never in this PC's database, so it can't count towards the agent limit, schedules,
   worktree cleanup, alerts for this PC's panes, prompt routing or the orchestrator.
 
@@ -1031,7 +1032,7 @@ The protocol is 1.4, and the database version 10. A 1.3 PC or hub keeps syncing 
 | `peer {owner, name, online, since, seen, copied, text, old, worked[], live}` | Hub to PC: one other computer, or the hub, as it is now. `text`: its messages may be asked for |
 | `chat.copy {owner, on, share}` | PC to hub: `share` is new, and says whether its messages may go to other PCs |
 | `chat.open {id, owner, chat, before, have}` and `chat.page` | PC to hub, when someone looks at a chat. `have`: what's already there, so nothing is sent twice |
-| `order {id, target, command, grant, args, expect, anyway, files[], draft}` and `ordered` | PC to hub: one command for the hub's own things, and whether it was taken. `unsure`: the hub had a problem of its own, so the PC asks again what became of it |
+| `order {id, target, command, grant, args, expect, anyway, files[], draft}` and `ordered` | PC to hub: one command for the hub's own things, and whether it was taken. `unsure`: the hub is still on it or had a problem of its own, so the PC goes on asking what became of it |
 | `order.ask {id}` | PC to hub: what became of that id. Without its text |
 | `orders {list[]}` | Hub to PC: what that PC asked for and what became of it, without texts |
 | `view {id, view, task, file, control}` and `view.result` | As from the hub to a PC in step 5, now also from an allowed PC for the hub's tasks |
@@ -1041,15 +1042,17 @@ The protocol is 1.4, and the database version 10. A 1.3 PC or hub keeps syncing 
 
 - **While the hub can't be reached** nothing can be sent to it, and the app says so. There's no waiting list on the PC.
 - **A lost answer:** the PC keeps the id and asks for its result when the hub is back. It never sends the order again by itself, and the hub
-  runs an id once.
+  runs an id once. Until it's known, the window doesn't let you send the same thing again either. What you wrote stays where it is.
 - **Text that looks like a key** asks **Edit** or **Send anyway** before it leaves the PC, and the hub looks again. The command is never on a list, in a file or in a log with that text. What it's for keeps it, though: a chat its
   message, and a new task its prompt, because an agent starts from it. That's the same as from the phone, or typed on the hub itself.
+- **What you write for the hub** and don't send stays in memory only if it looks like it holds a key. Any other new task you close is kept as
+  a draft on this PC, as always.
 
 ### Where this document left something open, or step 6 does less than it says
 
-- **The hub's orchestrator** can only be used on the phone. Windows shows what other computers' orchestrators said, no more.
+- **The hub's orchestrator** and those of your other PCs are on the phone only. Windows doesn't show them.
 - **A chat has to be open on the hub** to get a message, as on a PC.
-- **Files** can be attached to a message to the hub.
+- **Files** can be attached to a message to a chat on the hub, not to a new task there. Attach them once its agent runs.
 - **The mark "You, from" a PC** and its time are part of the open chat, like the phone's: after the hub starts again it's an ordinary message.
 - **The list of what a PC asked** is that PC's own. The phone doesn't show it, and the PC doesn't show the phone's.
 - **Whoever can use the hub's terminal as that profile's user** can also allow a PC. That user could already do anything on the hub.

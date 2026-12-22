@@ -131,6 +131,7 @@ namespace SkreetOs
         Task<RemoteResult> SendToAgent(string agentId, string text, IReadOnlyList<string> files);   // files: full paths of what the phone uploaded
         Task<RemoteResult> StopAgent(string agentId);
         Task<RemoteResult> SendToOrchestrator(string text);
+        Task<RemoteResult> ClearOrchestrator() => Task.FromResult(new RemoteResult(false, "Clearing the orchestrator chat isn't available on this computer."));   // forgets the chat for good
         Task<RemoteResult> ResolveNeed(long id);
         Task<RemoteResult> AnswerApproval(string id, ApprovalChoice choice);
     }

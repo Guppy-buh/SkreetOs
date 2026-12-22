@@ -507,6 +507,17 @@ function copiedApproval(p) {
       p.canStop && once(button('.bad', 'Deny and stop', answer('stop')))));
 }
 
+// Clear chat: forgets this hub's orchestrator conversation for good (the server deletes it too). Needs a second tap, like Stop.
+// Nothing to clear, or a turn still going: shown, but off.
+function clearChat(o) {
+  if (!o.messages.length || o.busy) return h('button.bad', { type: 'button', disabled: true, title: o.busy ? 'Wait until it has answered' : 'Nothing to clear' }, 'Clear chat');
+  return confirmButton('clear orchestrator', '.bad', 'Clear chat', 'Tap again to clear the chat', b => act(b, 'orchestrator/clear').then(r => {
+    if (!r) return;
+    state.orchestrator = { ...state.orchestrator, messages: [] };
+    redraw();
+  }));
+}
+
 // A computer's orchestrator chat.
 async function loadPlanning(c) {
   const want = planning;
@@ -922,6 +933,7 @@ const views = {
       title: 'Orchestrator', tab: 'chat', parts: ['orchestrator', 'computers'], follow: true,
       composer: { hint: 'What do you want done?', busy: o.busy, send: text => act($('send'), 'orchestrator', { text }) },
       nodes: [
+        h('div.row.chat-tools', null, clearChat(o)),
         others().length > 0 && h('p.none', null, `This is ${computer(ownUid())?.name || 'this hub'}'s orchestrator. The others:`),
         others().length > 0 && h('div.filters', { role: 'group', 'aria-label': 'Orchestrators of other computers' }, others().map(c => button('', c.name, () => location.hash = 'pplan/' + c.uid))),
         o.messages.map(message),

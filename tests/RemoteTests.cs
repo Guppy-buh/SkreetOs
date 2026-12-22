@@ -214,7 +214,7 @@ internal static class RemoteTests
 
             // Nothing without pairing.
             foreach (var path in new[] { "state", "events", "usage", "tasks/1", "tasks/1/changes", "tasks/1/diff?file=0123456789abcdef", "agents/a-1/messages", "nonsense" }) await Expect(401, "Unpaired GET " + path, "/api/" + path);
-            foreach (var path in new[] { "tasks", "projects", "tasks/1/move", "tasks/1/launch", "agents/a-1/messages", "agents/a-1/files", "agents/a-1/discard", "agents/a-1/stop", "orchestrator", "needs/5/done", "approvals/ap1", "unpair" })
+            foreach (var path in new[] { "tasks", "projects", "tasks/1/move", "tasks/1/launch", "agents/a-1/messages", "agents/a-1/files", "agents/a-1/discard", "agents/a-1/stop", "orchestrator", "orchestrator/clear", "needs/5/done", "approvals/ap1", "unpair" })
                 await Expect(401, "Unpaired POST " + path, "/api/" + path, new { text = "hi" }, r => { if (path.EndsWith("/files")) r.Content = Bytes(new byte[10]); });
             Check(!Directory.Exists(folder), "An unpaired phone writes nothing");
             Check((await Ask("/api/session")).Body.Contains("false") && host.Calls.Count == 0, "Nothing reached SkreetOs");
@@ -278,10 +278,12 @@ internal static class RemoteTests
             await Expect(200, "Message", "/api/agents/a-1/messages", new { text = " hi " });
             await Expect(200, "Stop", "/api/agents/a-1/stop", new { });
             await Expect(200, "Orchestrator", "/api/orchestrator", new { text = "plan" });
+            await Expect(200, "Clear the orchestrator", "/api/orchestrator/clear", new { });
+            await Expect(404, "Unknown orchestrator route", "/api/orchestrator/nonsense", new { });
             await Expect(200, "Need", "/api/needs/5/done", new { });
             await Expect(200, "Allow", "/api/approvals/ap1", new { choice = "allow" });
             await Expect(200, "Deny and stop", "/api/approvals/ap1", new { choice = "stop" });
-            var want = new[] { "create T|P|C:\\x|high|claude|True|False", "move 1 Qa", "launch 1 codex", "send a-1 hi", "stop a-1", "orchestrator plan", "need 5",
+            var want = new[] { "create T|P|C:\\x|high|claude|True|False", "move 1 Qa", "launch 1 codex", "send a-1 hi", "stop a-1", "orchestrator plan", "clear orchestrator", "need 5",
                                "approve ap1 AllowOnce", "approve ap1 DenyAndStop" };
             Check(host.Calls.SequenceEqual(want), "Actions arrive as sent: " + string.Join("; ", host.Calls));
 
@@ -572,6 +574,7 @@ internal static class RemoteTests
         public Task<RemoteResult> SendToAgent(string id, string text, IReadOnlyList<string> files) { Files = files; return Did($"send {id} {text}"); }
         public Task<RemoteResult> StopAgent(string id) => Did("stop " + id);
         public Task<RemoteResult> SendToOrchestrator(string text) => Did("orchestrator " + text);
+        public Task<RemoteResult> ClearOrchestrator() => Did("clear orchestrator");
         public Task<RemoteResult> ResolveNeed(long id) => Did("need " + id);
         public Task<RemoteResult> AnswerApproval(string id, ApprovalChoice choice) => Did($"approve {id} {choice}");
     }

@@ -787,6 +787,8 @@ async Task Web()
         turn.End.SetResult(0);
         await Until(() => loop.Do(() => host.Agents.All(a => !a.Busy)).Result, "the photo's agent to finish");
 
+        await PastChats(first);
+
         if (!Git.Available) { Console.WriteLine("  (worktree part skipped: git isn't installed)"); return; }
         var repo = Folder("repo");
         File.WriteAllText(Path.Combine(repo, "a.txt"), "one\n");
@@ -807,4 +809,83 @@ async Task Web()
         Check(File.ReadAllText(Path.Combine(repo, "a.txt")).Trim() == "one", "Your own checkout isn't touched");
     }
     finally { await server.StopAsync(); stop.Cancel(); }
+
+    // A task's earlier chats (SKR-5003): the list, newest first, and each one read-only: the open agent's own, a closed chat from its
+    // CLI's history on disk, one whose history is gone, an agent from before chats were kept, and what the orchestrator said about it.
+    async Task PastChats(long task)
+    {
+        var key = Task0(await State(), "First").GetProperty("key").GetString();
+        var store = SkreetStore.Shared;
+        var histories = Folder("histories");
+        App.Config.For("claude").Path = histories;
+        string Session() => Guid.NewGuid().ToString();
+        DateTime at = DateTime.UtcNow.AddDays(-3);
+        void History(string id, params (string Role, string Text)[] lines)
+        {
+            var file = Path.Combine(histories, "made-up", id + ".jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllLines(file, lines.Select((l, i) => JsonSerializer.Serialize(l.Role == "user"
+                ? (object)new { type = "user", sessionId = id, timestamp = at.AddMinutes(i).ToString("o"), cwd = histories, message = new { role = "user", content = l.Text } }
+                : new { type = "assistant", sessionId = id, timestamp = at.AddMinutes(i).ToString("o"), cwd = histories, message = new { role = "assistant", model = "claude-test", content = new[] { new { type = "text", text = l.Text } } } })));
+        }
+        // A closed chat with its history on disk, used three days ago; one whose history is gone, two days ago.
+        string old = SkreetStore.NewUid(), gone = SkreetStore.NewUid(), oldSession = Session();
+        store.SaveChat(new ChatRow(old, "claude") { Title = "An earlier question", SessionId = oldSession, TaskId = task }, used: true);
+        store.SaveChat(new ChatRow(gone, "claude") { Title = "Lost one", SessionId = Session(), TaskId = task }, used: true);
+        store.Db.Exec("UPDATE chats SET active_at=?, created_at=?, closed_at=? WHERE uid=?", at, at, at, old);
+        store.Db.Exec("UPDATE chats SET active_at=?, created_at=?, closed_at=? WHERE uid=?", at.AddDays(1), at.AddDays(1), at.AddDays(1), gone);
+        History(oldSession, ("user", "An earlier question"), ("assistant", "An earlier answer"), ("user", "And then?"), ("assistant", "Then this."));
+        // An agent of the task from before chats were kept: only its row, with its session.
+        var legacySession = Session();
+        store.Db.Exec("INSERT INTO agents(task_id, provider, provider_session_id, title, created_at, updated_at) VALUES(?,?,?,?,?,?)", task, "claude", legacySession, "Legacy work", at.AddDays(-1), at.AddDays(-1));
+        History(legacySession, ("user", "From long ago"), ("assistant", "Long ago answer"));
+        // The orchestrator: two messages about it (yours, and its answer), and others that aren't.
+        store.AddOrchestratorMessage("user", "Something else entirely");
+        store.AddOrchestratorMessage("orchestrator", "Fine.");
+        store.AddOrchestratorMessage("user", $"How is {key.ToLowerInvariant()} going?");
+        store.AddOrchestratorMessage("orchestrator", "It's in QA now.");
+        store.AddOrchestratorMessage("user", $"And {key}0?");   // another task's key that starts the same
+        store.AddOrchestratorMessage("orchestrator", "No such task.");
+
+        var list = (await Ask($"tasks/{task}/chats")).EnumerateArray().ToList();
+        string Id(JsonElement c) => c.GetProperty("id").GetString();
+        var active = list.Select(c => c.GetProperty("activeUtc").GetDateTime()).ToList();
+        Check(active.SequenceEqual(active.OrderByDescending(x => x)), "Newest first");
+        Check(list.Count(c => Id(c) == old) == 1 && list.Count(c => Id(c) == gone) == 1 && list.Count(c => Id(c) == TaskChats.Orchestrator) == 1, "Closed chats and the orchestrator are listed: " + list.Count);
+        var legacy = list.Where(c => Id(c).StartsWith("agent-")).ToList();
+        Check(legacy.Count == 1 && legacy[0].GetProperty("preview").GetString() == "Legacy work", "An agent from before chats were kept, once");
+        Check(list.Single(c => Id(c) == old).GetProperty("preview").GetString() == "An earlier question" && list.Single(c => Id(c) == old).GetProperty("agentId").ValueKind == JsonValueKind.Null,
+              "A closed chat: its first message as the preview, and not open");
+        var live = list.Where(c => c.GetProperty("agentId").ValueKind == JsonValueKind.String).ToList();
+        Check(live.Count >= 1 && live.All(c => c.GetProperty("kind").GetString() == "agent" && c.GetProperty("tool").GetString() == "Claude Code"), "The open agent's chat says it's open");
+        var orch = list.Single(c => Id(c) == TaskChats.Orchestrator);
+        Check(orch.GetProperty("count").GetInt32() == 2 && orch.GetProperty("preview").GetString().Contains("going?"), "The orchestrator's line: only what was about this task");
+
+        var read = await Ask($"tasks/{task}/transcript?chat={old}");
+        var texts = read.GetProperty("messages").EnumerateArray().Select(m => m.GetProperty("text").GetString()).ToList();
+        Check(texts.SequenceEqual(new[] { "An earlier question", "An earlier answer", "And then?", "Then this." }) && read.GetProperty("earlier").GetInt32() == 0 &&
+              read.GetProperty("messages")[1].GetProperty("who").GetString() == "claude-test" && read.GetProperty("chat").GetProperty("id").GetString() == old, "A closed chat is read from its CLI's history: " + string.Join("|", texts));
+        read = await Ask($"tasks/{task}/transcript?chat={Id(legacy[0])}");
+        Check(read.GetProperty("messages").GetArrayLength() == 2, "And an old agent's");
+        read = await Ask($"tasks/{task}/transcript?chat={gone}");
+        Check(read.GetProperty("messages").GetArrayLength() == 0 && read.GetProperty("problem").GetString().Contains("isn't on this computer"), "A chat whose history is gone says so");
+        read = await Ask($"tasks/{task}/transcript?chat={Id(live[0])}");
+        Check(read.GetProperty("messages").GetArrayLength() > 0 && read.GetProperty("messages").EnumerateArray().Any(m => m.GetProperty("text").GetString() == "Done it"), "The open agent's chat, as it has it");
+        read = await Ask($"tasks/{task}/transcript?chat=orchestrator");
+        Check(read.GetProperty("messages").EnumerateArray().Select(m => m.GetProperty("text").GetString()).SequenceEqual(new[] { $"How is {key.ToLowerInvariant()} going?", "It's in QA now." }), "The orchestrator's part, oldest first");
+
+        await Ask($"tasks/{task}/transcript?chat=../../etc/passwd", expect: 400);
+        await Ask($"tasks/{task}/transcript?chat={oldSession}", expect: 400);   // a CLI's session id is never what is asked for
+        await Ask($"tasks/{task}/transcript?chat={SkreetStore.NewUid()}", expect: 404);
+        var other = Task0(await State(), "Photo").GetProperty("id").GetInt64();
+        await Ask($"tasks/{other}/transcript?chat={old}", expect: 404);   // not that task's
+        await Ask("tasks/999999/chats", expect: 404);
+        await Ask($"tasks/{other}/chats");
+        Check(TaskChats.IsId("agent-12") && !TaskChats.IsId("agent-") && !TaskChats.IsId("agent-1x") && !TaskChats.IsId("agent-0") && !TaskChats.IsId("agent-99999999999999999999"), "Agent ids");
+        Check(TaskChats.Names("see skr-012.", "SKR-012") && !TaskChats.Names("SKR-0123", "SKR-012") && !TaskChats.Names("XSKR-012", "SKR-012") && !TaskChats.Names(null, "SKR-012"), "A task's key in a message");
+        var many = Enumerable.Range(0, TaskChats.MaxMessages + 5).Select(i => new RemoteMessage("user", null, "m" + i, null, null)).ToList();
+        var cut = TaskChats.Transcript(null, many);
+        Check(cut.Earlier == 5 && cut.Messages.Count == TaskChats.MaxMessages && cut.Messages[^1].Text == "m" + (TaskChats.MaxMessages + 4), "A long chat: its newest messages");
+        App.Config.For("claude").Path = null;
+    }
 }

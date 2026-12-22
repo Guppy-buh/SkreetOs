@@ -77,6 +77,62 @@ button.busy::after, .state.busy::before, #offline::before { content: ""; box-siz
 .badge, #badge { display: inline-block; background: var(--warn); color: var(--on-accent); border-radius: 9px; min-width: 18px; padding: 0 5px; font-size: 12px; font-weight: 700; text-align: center; }
 .typing #tabs { display: none; }
 
+/* A phone (narrow, or a phone turned sideways) has no bar: the same sections sit behind one round button (fab.js) that you can drag anywhere.
+   #fab covers the screen without taking taps; its padding is the room the button keeps from each edge, which fab.js reads. */
+#fab, #fab-backdrop { display: none; }
+@media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
+  #tabs { display: none; }
+  #app { padding-bottom: env(safe-area-inset-bottom); }   /* what the bar did for the home bar */
+  .typing #app { padding-bottom: 0; }
+  #fab { display: block; position: fixed; inset: 0; z-index: 21; pointer-events: none; margin: 0;
+         padding: calc(env(safe-area-inset-top) + var(--sp-3)) calc(env(safe-area-inset-right) + var(--sp-4))
+                  calc(env(safe-area-inset-bottom) + var(--sp-4)) calc(env(safe-area-inset-left) + var(--sp-4)); }
+  #fab-backdrop { display: block; position: fixed; inset: 0; z-index: 20; background: rgb(0 0 0 / .45); opacity: 0; visibility: hidden;
+                  transition: opacity .2s, visibility 0s .2s; }
+  #fab-backdrop.open { opacity: 1; visibility: visible; transition: opacity .2s; }
+  .typing :is(#fab, #fab-backdrop) { display: none; }
+  /* Room under the last card, so the button at its usual spot never sits on it. */
+  body:has(> #fab:not([hidden])) #app:has(> #composer[hidden]) > main { padding-bottom: 88px; }
+  #toast { bottom: calc(80px + env(safe-area-inset-bottom)); z-index: 30; }
+}
+@media (prefers-color-scheme: light) { #fab-backdrop { background: rgb(20 20 30 / .3); } }
+#fab-button { position: fixed; left: 0; top: 0; translate: var(--x, -200px) var(--y, -200px); width: 56px; height: 56px; padding: 0; display: grid; place-items: center;
+              pointer-events: auto; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent);
+              box-shadow: 0 6px 18px rgb(0 0 0 / .32), 0 2px 5px rgb(0 0 0 / .22); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+              transition: translate .28s cubic-bezier(.2, .8, .2, 1), scale .12s, box-shadow .2s; }
+#fab-button.dragging { transition: scale .12s, box-shadow .2s; scale: 1.06; box-shadow: 0 12px 28px rgb(0 0 0 / .36), 0 4px 8px rgb(0 0 0 / .24); }
+#fab-button:active { opacity: 1; transform: none; scale: .92; }
+#fab-button.dragging:active { scale: 1.06; }
+#fab-button svg { grid-area: 1 / 1; transition: opacity .18s, rotate .22s; }
+#fab-button .when-open, #fab.open #fab-button .when-closed { opacity: 0; rotate: -90deg; }
+#fab.open #fab-button .when-open { opacity: 1; rotate: 0deg; }
+#fab-button .badge { position: absolute; top: -2px; right: -2px; line-height: 18px; box-shadow: 0 0 0 2px var(--page); }
+#fab.open #fab-button .badge { opacity: 0; }
+
+/* The menu: fab.js puts it next to the button, opening up or down, lined up with the side the button is on. */
+#fab-menu { position: fixed; left: var(--left, 0); top: var(--top, 0); max-height: var(--max, none); overflow-y: auto; margin: 0; padding: 4px; list-style: none;
+            display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-2); visibility: hidden; transition: visibility 0s .2s; }
+#fab-menu[data-side=left] { align-items: flex-start; }
+#fab.open #fab-menu { visibility: visible; pointer-events: auto; transition: none; }
+#fab-menu a { display: flex; align-items: center; gap: var(--sp-3); min-height: 52px; padding: 4px var(--sp-4) 4px 6px; white-space: nowrap;
+              background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 26px; text-decoration: none; font-weight: 600;
+              box-shadow: 0 4px 14px rgb(0 0 0 / .22); touch-action: manipulation;
+              opacity: 0; translate: 0 10px; scale: .96; transition: opacity .12s, translate .12s, scale .12s; }
+#fab-menu[data-up=false] a { translate: 0 -10px; }
+#fab.open #fab-menu a { opacity: 1; translate: 0 0; scale: 1; transition: opacity .2s, translate .24s cubic-bezier(.2, .8, .2, 1), scale .24s;
+                        transition-delay: calc(var(--i, 0) * 30ms); }
+#fab-menu[data-up=true] a { transform-origin: bottom; } #fab-menu[data-up=false] a { transform-origin: top; }
+#fab-menu .icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--raised); color: var(--muted); }
+#fab-menu a[aria-current] { color: var(--accent-text); border-color: var(--accent); }
+#fab-menu a[aria-current] .icon { background: var(--accent); color: var(--on-accent); }
+#fab-menu a:active { background: var(--raised); }
+#fab-menu a:focus-visible { outline-offset: 3px; }
+#fab-menu .badge { line-height: 18px; }
+@media (prefers-color-scheme: light) {
+  #fab-button { box-shadow: 0 6px 16px rgb(60 40 160 / .28), 0 2px 4px rgb(0 0 0 / .14); }
+  #fab-menu a { box-shadow: 0 4px 14px rgb(0 0 0 / .12); }
+}
+
 #composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
 #composer textarea { flex: 1; width: 0; min-height: var(--tap); max-height: 34vh; resize: none; }
 #attach { border-radius: 22px; padding: 0; font-size: 24px; line-height: 1; }
@@ -191,5 +247,6 @@ dialog h2 { font-size: var(--fs-lg); margin-bottom: var(--sp-2); }
 #toast.failed { background: var(--danger); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; }
   button:active { transform: none; }
+  #fab-button:active, #fab-button.dragging { scale: none; }
   button.busy::after, .state.busy::before, #offline::before { animation: fade 2s ease-in-out infinite; }
 }

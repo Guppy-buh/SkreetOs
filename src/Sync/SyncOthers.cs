@@ -32,6 +32,8 @@ namespace SkreetOs
         static readonly IReadOnlySet<Guid> Nobody = new HashSet<Guid>();
         static readonly RemoteOthers Nothing = new(Array.Empty<RemoteComputer>(), Array.Empty<RemoteOtherTask>(), Array.Empty<RemoteOtherChat>(), Array.Empty<RemoteOtherNeed>(), Array.Empty<RemoteOtherApproval>(), Array.Empty<RemoteCommand>());
 
+        public TimeSpan AskAgain { get; init; } = TimeSpan.FromSeconds(5);
+        const int MostAsks = 30;
         public TimeSpan AnswerWait { get; init; } = TimeSpan.FromSeconds(30);   // long enough to connect again once or twice
         static readonly TimeSpan PageWait = TimeSpan.FromSeconds(20), ViewWait = TimeSpan.FromSeconds(50);
 
@@ -47,6 +49,7 @@ namespace SkreetOs
         // under gate
         string hub, grant, profileId;
         Line line;
+        bool heard;   // whether the hub said in this connection if this PC may use it
         DateTime? since, lastHub;
         readonly Dictionary<string, Peer> peers = new();
         HashSet<string> listed;
@@ -122,7 +125,7 @@ namespace SkreetOs
                 (this.copies, readOf) = (copies, -1);
                 lock (gate)
                 {
-                    (this.line, since, grant, listed) = (line, DateTime.UtcNow, null, null);
+                    (this.line, since, grant, listed, heard) = (line, DateTime.UtcNow, null, null, false);
                     version++;
                     lost = line.Able ? asked.Where(a => a.Value.Shown.EndedUtc == null).Select(a => a.Key).ToList() : new();
                 }
@@ -181,7 +184,7 @@ namespace SkreetOs
                     case "allowed":
                         var yes = Util.Bool(m, "on") ? Util.Str(m, "grant") : null;
                         if (Util.Bool(m, "on") && !SkreetStore.IsUid(yes)) throw new JsonException();
-                        lock (gate) { grant = yes; version++; }
+                        lock (gate) { grant = yes; heard = true; version++; }
                         break;
                     case "peer":
                         var owner = Util.Str(m, "owner");
@@ -266,7 +269,7 @@ namespace SkreetOs
                     string NameOf(string owner) => read.GetValueOrDefault(owner)?.Records.Select(r => r.Body).OfType<SyncComputer>().FirstOrDefault()?.Name ?? (peers.GetValueOrDefault(owner)?.Name is { Length: > 0 } name ? name : null);
                     var mine = peers.GetValueOrDefault(hub);
                     all.Add(new SyncSeen(hub, NameOf(hub) ?? "The hub", on, since, on ? null : lastHub, on ? mine?.Live : null, on && able, mine?.Worked ?? Nobody,
-                        !able ? "update" : grant != null ? "on" : on ? "off" : null, able ? null : "SkreetOs on the hub is older, so what it's doing right now and its chats can't be shown here. Update it there.", Hub: true), read.GetValueOrDefault(hub) ?? SyncCopy.Empty);
+                        !able ? "update" : grant != null ? "on" : on && heard ? "off" : null, able ? null : "SkreetOs on the hub is older, so what it's doing right now and its chats can't be shown here. Update it there.", Hub: true), read.GetValueOrDefault(hub) ?? SyncCopy.Empty);
                     foreach (var owner in others.OrderBy(o => NameOf(o), StringComparer.CurrentCultureIgnoreCase).ThenBy(o => o, StringComparer.Ordinal))
                     {
                         var p = peers.GetValueOrDefault(owner);
@@ -439,7 +442,26 @@ namespace SkreetOs
             // Once more over the connection there is; after that with the next one.
             if (now is { Able: true }) _ = Post(now, new { type = "order.ask", profileId, id }, SyncOrder.Command);
             Say();
+            _ = AskOn(id);
             return No(NoAnswer, 504) with { Lost = id };
+        }
+
+        // The hub may be unsure more than once. Asked less and less often, for about half an hour; after that the next connection asks.
+        async Task AskOn(string id)
+        {
+            var wait = AskAgain;
+            for (int i = 0; i < MostAsks; i++)
+            {
+                await System.Threading.Tasks.Task.Delay(wait);
+                if (wait < TimeSpan.FromMinutes(1)) wait *= 2;
+                Line to;
+                lock (gate)
+                {
+                    if (!asked.TryGetValue(id, out var a) || a.Shown.EndedUtc != null) return;   // it's known
+                    to = line;
+                }
+                if (to is { Able: true }) await Post(to, new { type = "order.ask", profileId, id }, SyncOrder.Command);
+            }
         }
     }
 }

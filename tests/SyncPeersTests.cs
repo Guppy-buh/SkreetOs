@@ -695,6 +695,30 @@ static class SyncPeersTests
             o.Ended(sixth);
             Connect(Line());
             Check(Types().Count(t => t == "order.ask") == 2 && Types().Count(t => t == "order") == 1, "asked again with the next connection, never sent again");
+            // Unsure again and again: asked on over the same connection, until it's known.
+            var patient = new SyncOthers { AnswerWait = TimeSpan.FromMilliseconds(100), AskAgain = TimeSpan.FromMilliseconds(40) };
+            patient.Open(hub, "p", null);
+            patient.Begin(copies, Line());
+            Check(patient.State().Computers.Single(c => c.Hub).Control == null, "before the hub said so, nobody knows if this PC may use it");
+            patient.Take(Say(new { type = "allowed", on = false }), me);
+            Check(patient.State().Computers.Single(c => c.Hub).Control == "off", "and then it does");
+            patient.Take(Say(new { type = "allowed", on = true, grant = SkreetStore.NewUid() }), me);
+            sent.Clear();
+            a = patient.Order(new OtherOrder(hub, "chat.send", Args(new { chat, text = "patient" })));
+            id = Id();
+            Check(a.Result.Lost == id, "no answer");
+            for (int i = 0; i < 3; i++)
+            {
+                int asks = Types().Count(t => t == "order.ask");
+                patient.Take(Say(new { type = "ordered", id, unsure = true, problem = "busy", status = 503 }), me);
+                Check(SpinWait.SpinUntil(() => Types().Count(t => t == "order.ask") > asks, 3000), "asked again");
+            }
+            patient.Take(Say(new { type = "ordered", id, unknown = true }), me);
+            Thread.Sleep(100);
+            int last = Types().Count(t => t == "order.ask");
+            Thread.Sleep(1000);
+            Check(Types().Count(t => t == "order.ask") == last && Types().Count(t => t == "order") == 1, "and not any more once it's known");
+            patient.Clear();
             // The hub may not speak of this PC, or send nonsense.
             foreach (var bad in new object[] { new { type = "peer", owner = me, online = true }, new { type = "peer", owner = "x" }, new { type = "allowed", on = true, grant = "x" }, new { type = "orders", list = 5 }, new { type = "orders", list = new object[] { null } }, new { type = "peer", owner = hub, live = new { chats = 5 } } })
             {

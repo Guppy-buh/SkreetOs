@@ -301,7 +301,7 @@ namespace SkreetOs
             if (forTask == null && target == null) App.Config.Tasks.Worktree = WorktreeCheck.IsChecked == true;
             if (Submitted == null) return;
             // Queued: the sheet closes now and the rail shows the launch. The draft is held until it succeeds.
-            if (Submitted(request, CaptureDraft())) Close(keepDraft: false);
+            if (Submitted(request, ForHere(CaptureDraft(), titled: target == null))) Close(keepDraft: false);
         }
 
         public void ShowProblem(string text)

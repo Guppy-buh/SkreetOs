@@ -545,15 +545,42 @@ static class OthersLive
             Open(FakeOthers.Hub, null);
             Until(() => Buttons(On<StackPanel>("AskedRows")).Contains("Edit and send again"), "the way back to it");
             fake.Reply = null;
+            fake.Set(FakeOthers.Hub, c => c with { Control = "off" });
+            Wait(0.6);
+            Click(By(On<StackPanel>("AskedRows"), "Edit and send again"));
+            Wait(0.3);
+            Check(sheet.IsOpen && prompt.Text == "Draw a comet's tail" && On3("WhereChips")[1].IsChecked == true && !In<Button>("SubmitBtn").IsEnabled && In<TextBlock>("WhereNote").Text.Contains("may not control the hub"), "it comes back for the hub and says why it can't go, and isn't for this PC all at once");
+            prompt.Text = "";
+            sheet.Close();
+            fake.Set(FakeOthers.Hub, c => c with { Control = "on" });
+            Wait(0.6);
+
+            // Closed while it's on its way, and written once more.
+            fake.OrderTakes = TimeSpan.FromSeconds(1.5);
+            New(1);
+            prompt.Text = "Paint the Kuiper belt";
+            Click(In<Button>("SubmitBtn"));
+            sheet.Close();
+            int gone = fake.Orders.Count;
+            New(1);
+            prompt.Text = "Paint the Kuiper belt";
+            Click(In<Button>("SubmitBtn"));
+            Wait(0.3);
+            Check(fake.Orders.Count == gone && In<TextBlock>("Problem").Text == OthersText.AskedAlready, "the same isn't filed twice while the first has no answer");
+            Wait(1.6);
+            fake.OrderTakes = TimeSpan.Zero;
+            prompt.Text = "";
+            sheet.Close();
 
             // A key typed for the hub and then not sent there.
+            var other = Secret_[..4] + "Zz" + Secret_[6..];   // one that nobody was asked about yet
             New(1);
-            prompt.Text = "Log in with " + Secret_;
+            prompt.Text = "Log in with " + other;
             Click(On3("WhereChips")[0]);
             sheet.Close();
             Check(sheet.Drafts.Get(null) == null, "a key typed for the hub isn't written down when This PC is picked after it");
             New(0);
-            Check(prompt.Text.Contains(Secret_), "it's still here");
+            Check(prompt.Text.Contains(other), "it's still here");
             sheet.Close();
             Check(sheet.Drafts.Get(null) == null, "nor the next time");
             New(0);
@@ -562,6 +589,20 @@ static class OthersLive
             New(0);
             Check(prompt.Text == "", "and it doesn't come back once the sheet was used for something else");
             sheet.Close();
+
+            // The title was for the hub, and then it goes to a task that's here already: that has no title to give.
+            New(1);
+            In<TextBox>("TitleBox").Text = "Log in with " + Secret_[..4] + "Yy" + Secret_[6..];
+            Click(On3("WhereChips")[0]);
+            prompt.Text = "Continue " + ((List<TaskItem>)Field(w, "openTasks")).First().Key;
+            sheet.UpdateLayout();
+            var submitted = (Func<NewTaskRequest, NewTaskDraft, bool>)sheet.Submitted;
+            NewTaskDraft held = null;
+            sheet.Submitted = (_, d) => { held = d; return true; };
+            In<CheckBox>("LaunchCheck").IsChecked = true;
+            Call(sheet, "Submit");
+            sheet.Submitted = submitted;
+            Check(held != null && held.Title == "" && held.Prompt.StartsWith("Continue"), "a key in a title that isn't used isn't held either");
 
             // A draft of this PC that happens to say the same as a hub task whose answer got lost.
             fake.Reply = fake.Lose;

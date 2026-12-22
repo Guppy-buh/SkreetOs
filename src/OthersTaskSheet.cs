@@ -28,6 +28,7 @@ namespace SkreetOs
         readonly Dictionary<string, HubTask> hubSent = new();           // by order: taken by the hub, but it may still say no
         readonly Dictionary<string, (HubTask Task, DateTime AtUtc)> hubLost = new();   // by order: the answer got lost, so it may be filed
         internal Action Known;      // what became of one of these is known now, also when the hub's list didn't change
+        readonly List<HubTask> hubGoing = new();   // sent, and no answer yet: also when the sheet was closed meanwhile
         NewTaskDraft unsaved;       // a draft with a key in it
         bool forHub;                // the hub was picked since the sheet opened, or its text was for the hub before
         HubTask kept;               // what the draft was, when it was for the hub
@@ -170,7 +171,7 @@ namespace SkreetOs
 
             FindLost();
             if (!IsOpen) return;   // it was filed after all
-            if (hubLost.Values.Any(l => l.Task.Prompt == t.Prompt && l.Task.Project == t.Project)) { ShowProblem(OthersText.AskedAlready); return; }
+            if (hubLost.Values.Select(l => l.Task).Concat(hubGoing).Any(l => l.Prompt == t.Prompt && l.Project == t.Project)) { ShowProblem(OthersText.AskedAlready); return; }
 
             var args = new Dictionary<string, object> { ["project"] = t.Project, ["prompt"] = t.Prompt, ["launch"] = t.Launch };
             if (t.Title != "") args["title"] = t.Title;
@@ -183,6 +184,7 @@ namespace SkreetOs
             bool Here() => IsOpen && hubTurn == turn;
             ShowProblem(null);
             hubSending = true;
+            hubGoing.Add(t);
             UpdateLaunch();
             RemoteOrdered r = null;
             string problem = null;
@@ -201,6 +203,7 @@ namespace SkreetOs
                 }
             }
             catch (Exception e) { problem = "That didn't work: " + e.Message; }
+            finally { hubGoing.Remove(t); }
 
             if (problem == null)
             {
@@ -239,7 +242,7 @@ namespace SkreetOs
             Open(restore: new NewTaskDraft { Prompt = t.Prompt, Title = t.Title, Priority = t.Priority, Launch = t.Launch, Worktree = App.Config.Tasks.Worktree });
             (hubProject, hubProvider) = (t.Project ?? hubProject, t.Provider);
             HubWorktree.IsChecked = t.Worktree;
-            if (Hub is RemoteComputer c && OthersText.Usable(c)) PickWhere(c.Uid);
+            PickWhere(Hub?.Uid ?? "");   // also when it can't be used right now: then the sheet says why, and never sends it to this PC instead
             FillWhere();
         }
 
@@ -255,6 +258,13 @@ namespace SkreetOs
         // flagged, wherever it would go next.
         bool MayKeep(NewTaskDraft d) =>
             !new[] { d.Prompt, d.Title }.Any(x => !string.IsNullOrEmpty(x) && (forHub && SecretFilter.Find(x) != null || keys.Any(k => k != "" && x.Contains(k, StringComparison.Ordinal))));
+
+        // Filed on this PC after all, for a task that's there already: its title isn't used, and nobody was asked about a key in it.
+        NewTaskDraft ForHere(NewTaskDraft d, bool titled)
+        {
+            if (!titled && !MayKeep(new NewTaskDraft { Title = d.Title })) d.Title = "";
+            return d;
+        }
 
         void KeepDraft(NewTaskDraft d)
         {

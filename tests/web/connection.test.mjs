@@ -27,7 +27,7 @@ function storage(kept) {
 }
 function load(kept = new Map(), more = {}) {
   const page = vm.createContext({ indexedDB: storage(kept), navigator: {}, setTimeout, AbortController, TextDecoder, console: { warn() {} }, ...more });
-  vm.runInContext(source + '\nglobalThis.it = { signIn, eventReader, listen };', page);
+  vm.runInContext(source + '\nglobalThis.it = { signIn, eventReader, listen, linkStatus };', page);
   return page.it;
 }
 const headers = s => ({ ...s.headers() });
@@ -93,6 +93,34 @@ test('a refused or broken stream ends, a closed one is silent', async () => {
   load(new Map(), { fetch: (_, o) => new Promise((_, fail) => o.signal.addEventListener('abort', () => fail(new Error('aborted')))) }).listen('/', {}, () => {}, () => ended = true).close();
   await new Promise(r => setTimeout(r, 20));
   assert.equal(ended, false);
+});
+
+test('a stream says why it ended: an answer with an error, or no answer', async () => {
+  const why = async fetch => new Promise(done => load(new Map(), { fetch }).listen('/', {}, () => {}, done));
+  assert.equal(await why(async () => ({ ok: false, status: 503 })), 'error');
+  assert.equal(await why(async () => { throw new Error('offline'); }), 'lost');
+  assert.equal(await why(async () => ({ ok: true, body: body('event: a\ndata: 1\n\n') })), 'lost');   // the server hung up
+});
+
+// The bar under the header: connected, connecting, offline, and back again.
+test('the connection bar says what is going on, and what to check', () => {
+  const { linkStatus } = load();
+  assert.equal(linkStatus({ state: 'connected' }), null);
+  assert.equal(linkStatus({ state: 'back' }).tone, 'good');
+  const first = linkStatus({ state: 'offline', tries: 1, retryIn: 1000 });
+  assert.equal(first.tone, 'connecting');
+  assert.equal(first.retry, false);
+  assert.equal(linkStatus({ state: 'connecting', tries: 5 }).tone, 'connecting');
+  const down = linkStatus({ state: 'offline', tries: 3, retryIn: 7200 });
+  assert.equal(down.tone, 'offline');
+  assert.equal(down.retry, true);
+  assert.match(down.text, /asleep/);
+  assert.match(down.text, /Tailscale/);
+  assert.match(down.text, /Trying again in 8 s\./);
+  assert.match(linkStatus({ state: 'offline', tries: 3, retryIn: 0, why: 'error' }).text, /answered with an error\. Trying again in 1 s\./);
+  const phone = linkStatus({ state: 'offline', online: false, tries: 9 });
+  assert.match(phone.text, /This phone is offline/);
+  assert.equal(phone.retry, false);
 });
 
 // loadCopy of app.js: the messages of another computer's chat.

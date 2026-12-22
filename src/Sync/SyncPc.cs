@@ -27,8 +27,8 @@ namespace SkreetOs
     internal enum SyncState { Off, Unconfirmed, Connecting, Connected, Offline, Stopped }
 
     // Code: why it stopped (SyncCode), else null.
-    // UpToDate: the hub has everything. Synced: when it last did.
-    internal sealed record SyncStatus(SyncState State, string Message = null, string Code = null, bool UpToDate = false, DateTime? Synced = null);
+    // UpToDate: the hub has everything. Synced: when it last did. Retry: while Offline, when it tries again by itself (UTC).
+    internal sealed record SyncStatus(SyncState State, string Message = null, string Code = null, bool UpToDate = false, DateTime? Synced = null, DateTime? Retry = null);
 
     // OldHubTold: false when this pairing replaces another and that hub couldn't be reached, so it still has its copies.
     internal sealed record SyncOffer(Profile Kind, string Address, long Projects, long Tasks, long Chats, bool OldHubTold = true);
@@ -88,9 +88,9 @@ namespace SkreetOs
         public SyncPc(SkreetStore store, Func<Profile?> profile, Func<string> device, ITokenVault vault, Func<SyncBinding> readCopy, Action<SyncBinding> writeCopy) =>
             (this.store, this.profile, this.device, this.vault, this.readCopy, this.writeCopy) = (store, profile, device, vault, readCopy, writeCopy);
 
-        void Set(SyncState state, string message = null, string code = null)
+        void Set(SyncState state, string message = null, string code = null, DateTime? retry = null)
         {
-            Status = new SyncStatus(state, message, code, false, state == SyncState.Off ? null : Status.Synced);
+            Status = new SyncStatus(state, message, code, false, state == SyncState.Off ? null : Status.Synced, retry);
             Changed?.Invoke();
         }
 
@@ -430,7 +430,8 @@ namespace SkreetOs
             await loop;
         }
 
-        // The network changed, or Windows woke up: no need to wait for the next try.
+        // The network changed, Windows woke up, or the person chose Try now: no need to wait for the next try, and the waits start
+        // short again, since what kept the hub away (sleep, no network) is likely over.
         public void Hurry()
         {
             try { pausing?.Cancel(); } catch (ObjectDisposedException) { }
@@ -473,6 +474,7 @@ namespace SkreetOs
         {
             int wait = 1;
             bool listing = false;
+            DateTime? Next() => DateTime.UtcNow.AddSeconds(wait);
             if (store.Binding() is { Binding: { Confirmed: true } b } && profile() is Profile p && SyncRules.Kind(b.Kind) == p) Others.Load(SyncReplica.FileFor(store), p, b.ProfileId);
             while (!stop.IsCancellationRequested)
             {
@@ -482,21 +484,36 @@ namespace SkreetOs
                     // Changes are listed from here on, also while the hub can't be reached. A pairing from before records gets this too.
                     if (!listing) { Prepare(Pairing().Device); listing = true; }
                     await Session(() => wait = 1, stop);
-                    Set(SyncState.Offline, "The connection to the hub ended.");
+                    Set(SyncState.Offline, "The connection to the hub ended.", retry: Next());
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
                 // Only network trouble is tried again by itself. A refusal stays until the person does something about it.
                 catch (SyncRefusedException ex) { Log(ex.Code); Set(SyncState.Stopped, ex.Message, ex.Code); return; }
                 catch (ObjectDisposedException) { return; }   // SkreetOs is closing
-                catch (SyncTroubleException ex) { Set(SyncState.Offline, ex.Message); }
-                catch (InvalidOperationException) { Set(SyncState.Offline, "SkreetOs's own database was busy."); }
-                catch (Exception ex) when (Network(ex)) { Set(SyncState.Offline, "The hub can't be reached right now."); }
-                catch (Exception ex) { Set(SyncState.Stopped, "Sync turned itself off after a problem: " + ex.Message, SyncCode.NotReady); return; }
+                catch (SyncTroubleException ex) { Set(SyncState.Offline, ex.Message, retry: Next()); }
+                catch (InvalidOperationException) { Set(SyncState.Offline, "SkreetOs's own database was busy.", retry: Next()); }
+                // Why, from the kind of failure only: an exception's own text isn't shown (SyncReach).
+                catch (Exception ex) when (Network(ex)) { Set(SyncState.Offline, SyncReach.Why(ex, Address(), Status.State == SyncState.Connected), retry: Next()); }
+                catch (Exception ex) { Set(SyncState.Stopped, "Sync turned itself off after a problem: " + Shown(ex), SyncCode.NotReady); return; }
+                bool hurried = false;
                 using (pausing = CancellationTokenSource.CreateLinkedTokenSource(stop))
                     try { await Pause(wait, pausing.Token); }
-                    catch (OperationCanceledException) { if (stop.IsCancellationRequested) return; }
-                wait = Math.Min(wait * 2, 60);
+                    catch (OperationCanceledException) { if (stop.IsCancellationRequested) return; hurried = true; }
+                wait = hurried ? 1 : Math.Min(wait * 2, 60);
             }
+        }
+
+        // An unexpected exception's text, masked as anything that leaves the app would be (docs/SYNC.md 4.5): it's shown on screen.
+        static string Shown(Exception ex)
+        {
+            try { return SecretFilter.MaskAll(Util.OneLine(ex.Message, 300)); }
+            catch (Exception) { return ex.GetType().Name; }
+        }
+
+        string Address()
+        {
+            try { return store.Binding()?.Binding?.Address; }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException) { return null; }
         }
 
         async Task Session(Action connected, CancellationToken stop)

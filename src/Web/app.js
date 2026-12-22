@@ -42,8 +42,8 @@ function toast(text, failed) {
   toastTimer = setTimeout(() => t.className = '', failed ? 6000 : 2500);
 }
 
-async function api(path, body) {
-  const token = signIn.token, stop = new AbortController(), timer = setTimeout(() => stop.abort(), 60000);   // a dead connection would keep its button disabled for good
+async function api(path, body, most = 60000) {
+  const token = signIn.token, stop = new AbortController(), timer = setTimeout(() => stop.abort(), most);   // a dead connection would keep its button disabled for good
   let r, data;
   try {
     r = await fetch('/api/' + path, { signal: stop.signal, headers: { ...signIn.headers(), ...body && { 'Content-Type': 'application/json' } }, ...body && { method: 'POST', body: JSON.stringify(body) } });
@@ -1067,6 +1067,7 @@ function tick() {
     e.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' left';
   }
   for (const e of main.querySelectorAll('[data-ago]')) { const t = ago(e.dataset.ago); if (e.textContent !== t) e.textContent = t; }
+  if (link.state === 'offline') showLink();   // its countdown
 }
 setInterval(tick, 1000);
 
@@ -1074,6 +1075,27 @@ setInterval(tick, 1000);
 // The server sends each part that changed, and a ping at least every 15 s. No word for 35 s means the connection is dead
 // even if the phone hasn't noticed (it slept, or changed network), so it starts over.
 let source, heard = 0, retry, wait = 1000;
+// The bar under the header (linkStatus in connection.js): nothing while connected, else trying, waiting for the next try, or back again.
+const link = { state: 'connected', tries: 0, nextAt: 0, why: 'lost', backTimer: 0 };
+function showLink() {
+  const s = linkStatus({ state: link.state, online: navigator.onLine, tries: link.tries, retryIn: link.nextAt - Date.now(), why: link.why }), bar = $('offline');
+  bar.hidden = !s;
+  if (!s) return;
+  bar.dataset.tone = s.tone;
+  if ($('link-text').textContent !== s.text) $('link-text').textContent = s.text;
+  $('link-retry').hidden = !s.retry;
+}
+function linkUp() {
+  if (link.state === 'connected' || link.state === 'back') return;
+  const was = link.tries > 0;
+  link.tries = 0;
+  link.state = was ? 'back' : 'connected';
+  clearTimeout(link.backTimer);
+  if (was) link.backTimer = setTimeout(() => { if (link.state === 'back') { link.state = 'connected'; showLink(); } }, 2500);
+  showLink();
+}
+$('link-retry').addEventListener('click', () => { wait = 1000; start(); });
+addEventListener('offline', showLink);
 
 function connect(all) {
   clearTimeout(retry);
@@ -1081,7 +1103,7 @@ function connect(all) {
   heard = Date.now();
   const s = source = listen(all ? '/api/v2/events' : '/api/events', signIn.headers(), (part, data) => {
     if (s !== source) return;
-    heard = Date.now(); wait = 1000; $('offline').hidden = true;
+    heard = Date.now(); wait = 1000; linkUp();
     if (!Object.hasOwn(state, part)) return;   // a ping
     state[part] = JSON.parse(data);
     if (part === 'commands') {
@@ -1093,7 +1115,7 @@ function connect(all) {
     const first = part === 'options' && !loaded;   // options come last in the first batch: everything is here now
     if (first) loaded = true;
     if (first || view.parts.includes(part)) soon();
-  }, () => { if (s === source) reconnect(); });
+  }, why => { if (s === source) reconnect(why); });
 }
 
 // Parts that arrive together are drawn once, and a busy computer doesn't make the page redraw all the time.
@@ -1102,11 +1124,14 @@ function soon() {
   drawing ??= setTimeout(() => { drawing = null; drawnAt = Date.now(); redraw(); }, Math.max(0, drawnAt + 250 - Date.now()));
 }
 
-function reconnect() {
+// why: 'lost' or 'error', as linkStatus takes it.
+function reconnect(why = 'lost') {
   source?.close();
   source = null;
-  $('offline').hidden = false;
   clearTimeout(retry);
+  clearTimeout(link.backTimer);
+  link.tries++; link.why = why; link.state = 'offline'; link.nextAt = Date.now() + wait;
+  showLink();
   retry = setTimeout(start, wait);
   wait = Math.min(wait * 2, 15000);
 }
@@ -1120,7 +1145,8 @@ function signedOut(refused) {
   source?.close();
   source = null;
   clearTimeout(retry);
-  $('offline').hidden = true;
+  link.tries = 0; link.state = 'connected';
+  showLink();
   draw();
 }
 
@@ -1138,7 +1164,10 @@ async function start() {
   let r;
   await signIn.load();
   const token = signIn.token;
-  try { r = await api('session'); } catch { reconnect(); return; }
+  if (link.state === 'offline') { link.state = 'connecting'; showLink(); }
+  // A hub that's asleep or out of reach often gives no answer at all, so this doesn't wait the minute other requests do.
+  // Signed out (401): the pairing screen, not retries.
+  try { r = await api('session', undefined, 15000); } catch (e) { if (e.lost || paired !== false) reconnect(e.lost ? 'lost' : 'error'); return; }
   showProfile(r.profile);
   hub = !!r.header;
   if (!r.paired) { signedOut(token); return; }

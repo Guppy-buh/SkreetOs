@@ -52,17 +52,34 @@ function eventReader(tell) {
   };
 }
 
-// Live updates over fetch, because EventSource can't send a header. ended: once, whichever way it stops, but not after close().
+// Live updates over fetch, because EventSource can't send a header. ended: once, whichever way it stops, but not after close(),
+// with 'error' when SkreetOs answered but refused the stream, else 'lost'.
 function listen(url, headers, tell, ended) {
   const stop = new AbortController();
+  let why = 'lost';
   (async () => {
     try {
       const r = await fetch(url, { headers, signal: stop.signal, cache: 'no-store' });
-      if (!r.ok) return;
+      if (!r.ok) { why = 'error'; return; }
       const read = eventReader(tell), reader = r.body.getReader(), text = new TextDecoder();
       for (let part; !(part = await reader.read()).done && !stop.signal.aborted;) read(text.decode(part.value, { stream: true }));
     } catch (e) { if (!stop.signal.aborted) console.warn(e); }
-    finally { if (!stop.signal.aborted) { stop.abort(); ended(); } }
+    finally { if (!stop.signal.aborted) { stop.abort(); ended(why); } }
   })();
   return { close: () => stop.abort() };
+}
+
+// What the bar under the header says about the connection to SkreetOs (the hub, or SkreetOs for Linux), or null for no bar.
+// state: 'connected', 'back' (connected again a moment ago), 'connecting' or 'offline'. online: what the browser thinks
+// (navigator.onLine). tries: failed tries in a row. retryIn: ms until the next one. why: 'lost' (no answer) or 'error' (it answered, with an error).
+// Never says more than that: no address, header or token.
+function linkStatus({ state, online = true, tries = 0, retryIn = 0, why = 'lost' }) {
+  if (state === 'connected') return null;
+  if (state === 'back') return { tone: 'good', text: 'Connected to SkreetOs again.', retry: false };
+  if (online === false) return { tone: 'offline', text: 'This phone is offline. SkreetOs reconnects when the network is back.', retry: false };
+  if (state === 'connecting' || tries < 2) return { tone: 'connecting', text: 'Reconnecting to SkreetOs…', retry: false };
+  const s = Math.max(1, Math.ceil(retryIn / 1000)), next = ` Trying again in ${s} s.`;
+  return why === 'error'
+    ? { tone: 'offline', text: 'SkreetOs answered with an error.' + next, retry: true }
+    : { tone: 'offline', text: "Can't reach SkreetOs. The hub may be asleep or switched off, or Tailscale may be off on this phone." + next, retry: true };
 }

@@ -1,58 +1,84 @@
-/* SkreetOs's neutral palette (src\Themes.cs), following the phone's light or dark mode. */
+/* The web app's design system: one look for every page, in the Windows app's phone access and on the Linux hub, for both profiles.
+   Colours are SkreetOs's neutral palette (src\Themes.cs), following the phone's light or dark mode. */
 :root {
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
+  --fs-sm: 13px; --fs-md: 16px; --fs-lg: 18px; --fs-xl: 20px;   /* fields stay at 16px or more: below that an iPhone zooms in */
+  --tap: 44px;   /* the smallest thing a finger has to hit */
+  --radius-sm: 8px; --radius: 10px; --radius-lg: 12px;
   color-scheme: dark;
   --page: #0e0e10; --card: #18181b; --raised: #222226; --line: #2b2b30; --bubble: #2e2850;
-  --text: #f4f4f5; --muted: #a1a1aa; --accent: #8b7cf6; --accent-text: #bcb2ff; --on-accent: #0e0e10;
-  --good: #30d158; --warn: #ff9f0a; --bad: #ff6961;
+  --text: #f4f4f5; --muted: #a1a1aa; --accent: #8b7cf6; --accent-text: #bcb2ff;
+  --ok: #30d158; --warn: #ff9f0a; --danger: #ff6961;
+  --on-accent: #0e0e10;   /* text on a surface filled with accent, warn or danger */
 }
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light;
     --page: #f5f5f7; --card: #ffffff; --raised: #ececf0; --line: #dcdce1; --bubble: #e4dffd;
-    --text: #1d1d1f; --muted: #62626a; --accent: #6148d9; --accent-text: #5137c9; --on-accent: #ffffff;
-    --good: #1a7f37; --warn: #9a5200; --bad: #c9211e;
+    --text: #1d1d1f; --muted: #62626a; --accent: #6148d9; --accent-text: #5137c9;
+    --ok: #1a7f37; --warn: #9a5200; --danger: #c9211e;
+    --on-accent: #ffffff;
   }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--page); overscroll-behavior: none; }
-body { position: fixed; inset: 0; color: var(--text); font: 16px/1.45 -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+body { position: fixed; inset: 0; color: var(--text); font: var(--fs-md)/1.45 -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
 /* app.js keeps --vh at the visible height, so the composer stays above the iPhone's keyboard. */
 #app { height: var(--vh, 100dvh); display: flex; flex-direction: column; max-width: 760px; margin: 0 auto;
        padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+/* The tabs keep clear of the home bar themselves. Without them (pairing) the page does; above the keyboard nothing has to. */
+#app:has(> #tabs[hidden]) { padding-bottom: env(safe-area-inset-bottom); }
+.typing #app { padding-bottom: 0; }
 h1, h2, h3, p { margin: 0; }
 button, select, input, textarea { font: inherit; color: inherit; }
 a { color: var(--accent-text); }
+a, button { -webkit-tap-highlight-color: transparent; }   /* they have their own pressed look */
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 main:focus { outline: none; }
 
-#top { display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 4px 12px; }
-#top h1 { flex: 1; font-size: 20px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 4px; }
+/* Back, title, profile, action. The title gives way, so the action is always at the right edge. */
+#top { display: flex; align-items: center; gap: var(--sp-1); min-height: 52px; padding: var(--sp-1) var(--sp-3); }
+#title { flex: 1; min-width: 0; padding-left: var(--sp-1); font-size: var(--fs-xl); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#back, #profile, #action { flex: none; white-space: nowrap; }
 #back { font-size: 30px; line-height: 1; }
-#profile { font-size: 13px; font-weight: 600; padding: 2px 9px; border: 1px solid currentColor; border-radius: 8px; color: var(--accent-text); }
+#action { margin-left: auto; }
+#profile { font-size: var(--fs-sm); font-weight: 600; padding: 2px 9px; border: 1px solid currentColor; border-radius: var(--radius-sm); color: var(--accent-text); }
 #profile.work { color: var(--warn); }
-#offline { background: var(--raised); color: var(--warn); font-size: 14px; text-align: center; padding: 6px 12px; }
+#offline { display: flex; align-items: center; justify-content: center; gap: var(--sp-2); background: var(--raised); color: var(--warn); font-size: 14px; padding: 6px var(--sp-3); }
 main { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 20px; }
 
-button { min-height: 44px; min-width: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); touch-action: manipulation; }
-button:active { opacity: .7; }
-button:disabled { opacity: .45; }
-button.quiet { background: none; border-color: transparent; color: var(--accent-text); padding: 8px; }
+button { position: relative; min-height: var(--tap); min-width: var(--tap); padding: var(--sp-2) var(--sp-4); border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); touch-action: manipulation; }
+button.quiet { background: none; border-color: transparent; color: var(--accent-text); padding: var(--sp-2); }
 button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.bad { color: var(--danger); }
+/* Tapped once: the next tap does it. Filled, so it can't be taken for the button it was. */
+button.confirm { background: var(--warn); border-color: var(--warn); color: var(--on-accent); font-weight: 600; }
+button.bad.confirm { background: var(--danger); border-color: var(--danger); }
+button:active { opacity: .7; transform: scale(.98); }
+button:disabled { opacity: .45; transform: none; }
+/* On its way: the label keeps its room and is still read out, a spinner stands in for it. */
+button.busy { pointer-events: none; opacity: .7; -webkit-text-fill-color: transparent; }
+button.busy::after { position: absolute; inset: 0; margin: auto; }
+button.busy::after, .state.busy::before, #offline::before { content: ""; box-sizing: border-box; flex: none; width: 18px; height: 18px; border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+#offline::before { width: 14px; height: 14px; }
+@keyframes spin { to { rotate: 1turn; } }
+@keyframes fade { 50% { opacity: .3; } }
 /* The one thing to start from a list. */
-.start { display: flex; align-items: center; justify-content: center; min-height: 48px; margin-bottom: 12px; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; touch-action: manipulation; }
+.start { display: flex; align-items: center; justify-content: center; min-height: 48px; margin-bottom: var(--sp-3); border-radius: var(--radius-lg); background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; touch-action: manipulation; }
 .start:active { opacity: .7; }
-button.bad { color: var(--bad); }
-.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
 
 #tabs { display: flex; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-#tabs a { flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 50px; font-size: 13px; color: var(--muted); text-decoration: none; }
+/* Equal widths while the labels fit; on a narrow phone a longer one takes what it needs, and none wraps. */
+#tabs a { flex: 1; min-width: max-content; display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 50px; padding: 0 var(--sp-1); font-size: var(--fs-sm); white-space: nowrap; color: var(--muted); text-decoration: none; }
 #tabs a[aria-current] { color: var(--accent-text); font-weight: 600; box-shadow: inset 0 2px var(--accent); }
-#badge { background: var(--warn); color: var(--page); border-radius: 9px; min-width: 18px; padding: 0 5px; font-size: 12px; font-weight: 700; text-align: center; }
+#tabs a:active { background: var(--raised); }
+.badge, #badge { display: inline-block; background: var(--warn); color: var(--on-accent); border-radius: 9px; min-width: 18px; padding: 0 5px; font-size: 12px; font-weight: 700; text-align: center; }
 .typing #tabs { display: none; }
 
 #composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
-#composer textarea { flex: 1; width: 0; min-height: 44px; max-height: 34vh; resize: none; }
+#composer textarea { flex: 1; width: 0; min-height: var(--tap); max-height: 34vh; resize: none; }
 #attach { border-radius: 22px; padding: 0; font-size: 24px; line-height: 1; }
 #files { flex: 0 0 100%; max-height: 24vh; overflow-y: auto; }
 .files { display: flex; flex-direction: column; gap: 6px; }
@@ -63,31 +89,39 @@ form > .files { margin-top: 10px; }
 .file .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file .state { color: var(--muted); font-variant-numeric: tabular-nums; }
 .file.failed { flex-wrap: wrap; }
-.file.failed .state { order: 1; flex: 0 0 100%; padding: 0 6px 8px; color: var(--bad); }
+.file.failed .state { order: 1; flex: 0 0 100%; padding: 0 6px 8px; color: var(--danger); }
 .sent { font-size: 14px; color: var(--muted); }
 #send { border-radius: 22px; padding: 0; font-size: 20px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-input, textarea, select { width: 100%; padding: 10px 12px; min-height: 44px; font-size: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+input, textarea, select { width: 100%; padding: 10px var(--sp-3); min-height: var(--tap); font-size: var(--fs-md); background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
 label { display: block; margin-top: 16px; font-size: 14px; color: var(--muted); }
 label > :is(input, textarea, select) { margin-top: 6px; color: var(--text); }
-label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 16px; color: var(--text); margin-top: 8px; }
+label.check { display: flex; align-items: center; gap: 10px; min-height: var(--tap); font-size: var(--fs-md); color: var(--text); margin-top: 8px; }
 label.check input { width: 22px; min-height: 22px; margin: 0; accent-color: var(--accent); }
 label.code input { font: 600 24px ui-monospace, Consolas, monospace; letter-spacing: 3px; text-align: center; text-transform: uppercase; }
 
 .filters { display: flex; gap: 6px; overflow-x: auto; margin: 0 -16px 10px; padding: 2px 16px 4px; scrollbar-width: none; }
 .filters button { flex: none; padding: 6px 14px; font-size: 14px; color: var(--muted); background: none; }
 .filters button[aria-pressed=true] { background: var(--raised); color: var(--text); font-weight: 600; }
-.card { display: block; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
-.card.high { border-color: var(--bad); }
-.card h2 { font-size: 16px; font-weight: 600; margin-top: 2px; }
-.meta { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; font-size: 13px; color: var(--muted); }
+.card { display: block; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--sp-3) 14px; margin-bottom: 10px; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+a.card:active { background: var(--raised); }
+.card.high { border-color: var(--danger); }
+.card h2 { font-size: var(--fs-md); font-weight: 600; margin-top: 2px; }
+.meta { display: flex; flex-wrap: wrap; gap: 2px var(--sp-2); align-items: center; font-size: var(--fs-sm); color: var(--muted); }
 .meta .end { margin-left: auto; }
 .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
-.dot::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
-.Working::before { background: var(--accent); } .NeedsYou::before { background: var(--warn); }
-.Review::before { background: var(--good); } .Error::before { background: var(--bad); }
-.critical { color: var(--bad); } .p-high { color: var(--warn); }
+/* A status, before its label. Each has its own shape, so it reads without colour too: working a disc, needs you a triangle, review a square,
+   error a cross, idle an empty ring. The two that wait for you colour their label as well. app.js writes them as SkreetOs names them (NeedsYou). */
+.dot::before { content: ""; display: inline-block; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; border: 2px solid var(--muted); }
+.dot:is(.working, .Working, .needsyou, .NeedsYou, .review, .Review, .error, .Error, .Online)::before { border: 0; }
+.dot:is(.working, .Working)::before { background: var(--accent); }
+.dot:is(.needsyou, .NeedsYou)::before { background: var(--warn); border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.dot:is(.review, .Review)::before { background: var(--ok); border-radius: 2px; }
+.dot:is(.error, .Error)::before { background: var(--danger); border-radius: 0; clip-path: polygon(22% 0, 50% 28%, 78% 0, 100% 22%, 72% 50%, 100% 78%, 78% 100%, 50% 72%, 22% 100%, 0 78%, 28% 50%, 0 22%); }
+.dot:is(.needsyou, .NeedsYou) { color: var(--warn); font-weight: 600; }
+.dot:is(.error, .Error) { color: var(--danger); font-weight: 600; }
+.critical { color: var(--danger); } .p-high { color: var(--warn); }
 /* A task's changes. The + and − stay in the text, so colour is never the only sign. */
-.added { color: var(--good); } .removed, .deleted { color: var(--bad); } .modified, .renamed { color: var(--warn); }
+.added { color: var(--ok); } .removed, .deleted { color: var(--danger); } .modified, .renamed { color: var(--warn); }
 .counts { display: inline-flex; gap: 8px; }
 .path { overflow-wrap: anywhere; }
 .diff { margin: 10px -16px 0; font: 12.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--card); border: solid var(--line); border-width: 1px 0; }
@@ -95,27 +129,48 @@ label.code input { font: 600 24px ui-monospace, Consolas, monospace; letter-spac
 .diff .add { background: rgb(48 209 88 / .17); } .diff .del { background: rgb(255 80 70 / .17); }
 .diff .hunk { background: var(--raised); color: var(--muted); padding-block: 4px; }
 .diff .meta { display: block; color: var(--muted); font-size: inherit; }
-.empty { color: var(--muted); padding: 28px 8px; text-align: center; }
-.section { font-size: 13px; font-weight: 600; color: var(--muted); margin: 18px 0 8px; }
-.problem { color: var(--bad); margin-top: 12px; }
+.empty { color: var(--muted); padding: 28px var(--sp-2); text-align: center; }
+/* A page that is loading (with .busy: a spinner) or can't be reached. An attached file's own .state is something else (.file .state). */
+.state:where(:not(.file *)) { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); padding: var(--sp-6) var(--sp-2); color: var(--muted); text-align: center; }
+.section { font-size: var(--fs-sm); font-weight: 600; color: var(--muted); margin: 18px 0 8px; }
+.problem { color: var(--danger); margin-top: 12px; }
 /* A list by computer: which one, and whether it's there. */
-.computer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 15px; font-weight: 650; margin: 22px 0 10px; overflow-wrap: anywhere; }
-.computer .end { margin-left: auto; font-size: 13px; font-weight: 400; color: var(--muted); }
-.filters + .computer, main > .computer:first-child { margin-top: 6px; }
-.Online::before { background: var(--good); }
-.card h3 { font-size: 16px; font-weight: 600; margin-top: 2px; }
+.computer, .usage-group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 15px; font-weight: 650; margin: 22px 0 10px; overflow-wrap: anywhere; }
+:is(.computer, .usage-group) .end { margin-left: auto; font-size: var(--fs-sm); font-weight: 400; color: var(--muted); }
+.filters + .computer, main > :is(.computer, .usage-group):first-child { margin-top: 6px; }
+.dot.Online::before { background: var(--ok); }
+.card h3 { font-size: var(--fs-md); font-weight: 600; margin-top: 2px; }
 .note { color: var(--muted); font-size: 14px; margin: 8px 0; overflow-wrap: anywhere; }
 .none { color: var(--muted); font-size: 14px; margin: 0 0 10px; }
 .more { margin-bottom: 10px; } .more summary { color: var(--muted); font-size: 14px; min-height: 44px; padding-top: 11px; }
 .middle { justify-content: center; }
 /* Something you asked another computer for, and how far it is. */
-.card.command { border-style: dashed; } .card.command p { margin-top: 4px; } .card.undone { border-color: var(--bad); }
+.card.command { border-style: dashed; } .card.command p { margin-top: 4px; } .card.undone { border-color: var(--danger); }
 .lead { color: var(--muted); margin: 8px 0 12px; }
+
+/* Usage: under each computer's .usage-group a .card per plan or model, with
+     .usage-row     what it is, and how much ("72%"): always in words, the meter only shows it
+     .meter         > .meter-fill, + .warn from 70%, + .danger from 90%
+     .usage-note    when it starts again, or why there's nothing to show
+     .bars          one child per day; data-label puts a word under it
+   Size a fill or a bar from script: e.style.setProperty('--value', '72%'). The page's CSP ignores style="" in HTML. */
+.usage-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px var(--sp-3); font-variant-numeric: tabular-nums; }
+.meter { height: 8px; margin: 6px 0 var(--sp-3); border-radius: 4px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.meter:last-child { margin-bottom: 2px; }
+.meter-fill { width: var(--value, 0%); max-width: 100%; height: 100%; border-radius: 4px; background: var(--accent); }
+.meter-fill.warn { background: var(--warn); }
+.meter-fill.danger { background: var(--danger); }
+.usage-note { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.bars { display: flex; align-items: flex-end; justify-content: space-around; gap: 2px; height: 96px; margin-top: var(--sp-3); border-bottom: 1px solid var(--line); }
+.bars:has([data-label]) { margin-bottom: 22px; }
+/* A day with a little still shows; a day with nothing doesn't. */
+.bars > * { position: relative; flex: 1; max-width: 24px; height: var(--value, 0%); min-height: min(2px, var(--value, 0%) * 100); border-radius: 4px 4px 0 0; background: var(--accent); }
+.bars > [data-label]::after { content: attr(data-label); position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%); font-size: 12px; white-space: nowrap; color: var(--muted); }
 
 .msg { margin: 14px 0; overflow-wrap: anywhere; }
 .msg.user { margin-left: auto; background: var(--bubble); border-radius: 14px; padding: 9px 13px; width: fit-content; max-width: 85%; }
 .msg.action { font-size: 14px; color: var(--muted); margin: 6px 0; }
-.msg.failed { color: var(--bad); }
+.msg.failed { color: var(--danger); }
 .msg .meta { margin-bottom: 3px; }
 .md > * + * { margin-top: 9px; }
 .md h3 { font-size: 16px; }
@@ -128,10 +183,13 @@ summary { min-height: 36px; padding-top: 8px; }
 
 dialog { width: min(440px, 90vw); padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--text); overflow-wrap: anywhere; }
 dialog::backdrop { background: #0009; }
-dialog h2 { font-size: 18px; margin-bottom: 8px; }
+dialog h2 { font-size: var(--fs-lg); margin-bottom: var(--sp-2); }
 
 #toast { position: fixed; left: 50%; bottom: calc(126px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: 88vw;
-         background: var(--text); color: var(--page); padding: 10px 16px; border-radius: 12px; font-size: 15px; opacity: 0; pointer-events: none; transition: opacity .2s; }
+         background: var(--text); color: var(--page); padding: 10px var(--sp-4); border-radius: var(--radius-lg); font-size: 15px; opacity: 0; pointer-events: none; transition: opacity .2s; }
 #toast.show { opacity: 1; }
-#toast.failed { background: var(--bad); }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+#toast.failed { background: var(--danger); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; }
+  button:active { transform: none; }
+  button.busy::after, .state.busy::before, #offline::before { animation: fade 2s ease-in-out infinite; }
+}

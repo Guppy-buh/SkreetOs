@@ -24,6 +24,7 @@ namespace SkreetOs
         {
             public RemoteCommand Shown = shown;
             public bool Lost;
+            public bool Had;     // the hub took it, so if it doesn't know it any more, that's no word on what became of it
             public readonly TaskCompletionSource<RemoteOrdered> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
@@ -209,17 +210,29 @@ namespace SkreetOs
                         if (!Util.Has(m, "list", out var list) || list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > MostOrders) throw new JsonException();
                         var all = list.Deserialize<List<RemoteCommand>>(JsonSerializerOptions.Web);
                         if (all.Any(c => c == null || !SkreetStore.IsUid(c.Id))) throw new JsonException();
+                        var ended = new List<string>();
+                        Line to;
                         lock (gate)
                         {
+                            to = line;
                             orders = all;
                             foreach (var c in all)
                                 if (ours.ContainsKey(c.Id) || asked.TryGetValue(c.Id, out var a) && a.Lost) { asked.Remove(c.Id); ours[c.Id] = (c, true); }
-                            // The hub lists everything that's on its way, so this one ended without this PC hearing how.
+                            // The hub lists everything that's on its way, so this one ended without this PC hearing how. It knows that for longer than it lists it.
                             var here = all.Select(c => c.Id).ToHashSet();
                             foreach (var (id, was) in ours.Where(x => x.Value.Listed && (x.Value.Command.State is "Waiting" or "Delivered") && !here.Contains(x.Key)).ToList())
-                                ours[id] = (Unheard(was.Command), true);
+                            {
+                                ours.Remove(id);
+                                asked[id] = new(was.Command with { State = nameof(CommandState.Unknown), Message = "SkreetOs asks the hub what became of it." }) { Lost = true, Had = true };
+                                ended.Add(id);
+                            }
                             Trim();
                             version++;
+                        }
+                        foreach (var id in ended)
+                        {
+                            if (to is { Able: true }) _ = Post(to, new { type = "order.ask", profileId, id }, SyncOrder.Command);
+                            _ = AskOn(id);
                         }
                         break;
                     case "ordered": Answered(m); break;
@@ -257,7 +270,8 @@ namespace SkreetOs
                 if (Util.Bool(m, "unsure") && command == null) { a.Answer.TrySetResult(null); return; }
                 var problem = Util.OneLine(Util.Str(m, "problem") ?? "The hub couldn't do that.", 400);
                 // It wasn't done; whoever stopped waiting for it finds that on the list.
-                if (a.Lost && unknown && DateTime.UtcNow - a.Shown.AtUtc >= HubRemembers) a.Shown = Unheard(a.Shown);
+                bool forgotten = unknown && (a.Had || DateTime.UtcNow - a.Shown.AtUtc >= HubRemembers);
+                if (a.Lost && forgotten) a.Shown = Unheard(a.Shown);
                 else if (a.Lost && command == null) a.Shown = a.Shown with
                 {
                     State = nameof(CommandState.NotSent), EndedUtc = DateTime.UtcNow,
@@ -266,7 +280,7 @@ namespace SkreetOs
                 else asked.Remove(id);
                 if (command != null && !ours.ContainsKey(id)) ours[id] = (command, orders.Any(o => o.Id == id));
                 version++;
-                a.Answer.TrySetResult(command != null ? new(command) : secret != null ? new(null, Secret: secret) : new(null, unknown ? NotThere : problem, 409));
+                a.Answer.TrySetResult(command != null ? new(command) : secret != null ? new(null, Secret: secret) : new(null, forgotten ? Unheard(a.Shown).Message : unknown ? NotThere : problem, 409));
             }
         }
 

@@ -1044,7 +1044,7 @@ The protocol is 1.4, and the database version 10. A 1.3 PC or hub keeps syncing 
 - **A lost answer:** the PC keeps the id and asks for its result when the hub is back. It never sends the order again by itself, and the hub
   runs an id once. Until it's known, the window doesn't let you send the same thing again either. What you wrote stays where it is.
 - **What you asked for stays known until the app closes**, in memory, also when the hub's list dropped it after 24 hours. One that ended without
-  this PC hearing how is shown as not known, with a way back to its text.
+  this PC hearing how is asked for by its id. If the hub doesn't know it any more either, it's shown as not known, with a way back to its text.
 - **Text that looks like a key** asks **Edit** or **Send anyway** before it leaves the PC, and the hub looks again. The command is never on a list, in a file or in a log with that text. What it's for keeps it, though: a chat its
   message, and a new task its prompt, because an agent starts from it. That's the same as from the phone, or typed on the hub itself.
 - **What you write for the hub** and don't send stays in memory only if it looks like it holds a key. Any other new task you close is kept as

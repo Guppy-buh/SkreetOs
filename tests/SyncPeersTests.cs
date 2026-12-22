@@ -707,6 +707,13 @@ static class SyncPeersTests
             Check(a.Result.Lost == id, "no answer");
             away.Begin(copies, Line());
             away.Take(Say(new { type = "ordered", id, unknown = true }), me);
+            var waiting = new SyncOthers { AnswerWait = TimeSpan.FromSeconds(5), HubRemembers = TimeSpan.Zero };
+            waiting.Open(hub, "p", null);
+            waiting.Begin(copies, Line());
+            waiting.Take(Say(new { type = "allowed", on = true, grant = SkreetStore.NewUid() }), me);
+            var still = waiting.Order(new OtherOrder(hub, "chat.send", Args(new { chat, text = "slept through" })));
+            waiting.Take(Say(new { type = "ordered", id = Id(), unknown = true }), me);
+            Check(still.Result.Problem.Contains("Look on the hub"), "also to whoever still waits for the answer");
             Check(away.State().Commands.Single() is { State: "Unknown", EndedUtc: not null } longAgo && longAgo.Message.Contains("Look on the hub"), "it isn't said that nothing was done");
             // The hub's list forgets after a day. What was asked for here doesn't, until the app closes.
             var keeps = new SyncOthers { AnswerWait = TimeSpan.FromMilliseconds(600) };
@@ -730,9 +737,12 @@ static class SyncPeersTests
             Check(Now(0).State == "Refused" && Now(1).State == "Done" && Now(2).State == "Delivered" && keeps.State().Commands.Count == 3, "how far each one is, once, and not what was asked for before this app started");
             List();
             Check(Now(0) is { State: "Refused", Message: "why not" } && Now(1).State == "Done", "what became of them is still known when the hub forgot it");
-            Check(Now(2) is { State: "Unknown", EndedUtc: not null } gone && gone.Message.Contains("Look on the hub"), "one that ended unheard is said to be so, and isn't on its way for ever");
-            List(Is(ids[2], "Done"));
-            Check(Now(2).State == "Done", "unless the hub says it after all");
+            int Asks(string id) { lock (sent) return sent.Count(m => Util.Str(m, "type") == "order.ask" && Util.Str(m, "id") == id); }
+            Check(Now(2) is { State: "Unknown", EndedUtc: null } && Asks(ids[2]) == 1 && Asks(ids[0]) + Asks(ids[1]) == 0, "one that ended unheard is asked for, and only that one");
+            keeps.Take(Say(new { type = "ordered", id = ids[2], command = Is(ids[2], "Refused") with { EndedUtc = DateTime.UtcNow, Message = "after two days" } }), me);
+            Check(Now(2) is { State: "Refused", Message: "after two days" }, "and then it's known");
+            List();
+            Check(Now(2).State == "Refused" && Asks(ids[2]) == 1, "for good");
             // Taken, and the connection ended before any list had it. The next list would, if it were still on its way.
             var line2 = Line();
             keeps.Begin(copies, line2);
@@ -751,7 +761,9 @@ static class SyncPeersTests
             keeps.Take(Say(new { type = "allowed", on = true, grant = SkreetStore.NewUid() }), me);
             Check(Now(3).State == "Delivered", "nothing is said before the hub's list is there");
             List();
-            Check(Now(3) is { State: "Unknown", EndedUtc: not null }, "it ended while this PC was away");
+            Check(Now(3) is { State: "Unknown", EndedUtc: null } && Asks(ids[3]) == 1, "it ended while this PC was away, so it's asked for");
+            keeps.Take(Say(new { type = "ordered", id = ids[3], unknown = true }), me);
+            Check(Now(3) is { State: "Unknown", EndedUtc: not null } none && none.Message.Contains("Look on the hub"), "a hub that forgot it doesn't mean that nothing was done");
             // Many more that went well don't push out the one that didn't.
             for (int i = 0; i < 320; i++) Took("Done").Wait();
             List();

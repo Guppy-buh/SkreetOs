@@ -18,17 +18,14 @@ namespace SkreetOs
 
         // Orders whose answer got lost, by id, until the hub says what became of them. The same can't be asked again meanwhile, or it might be done
         // twice. Took: what to do once it turns out that it was taken.
-        sealed record LostOrder(string What, DateTime AtUtc, Action<RemoteCommand> Took);
+        sealed record LostOrder(string What, Action<RemoteCommand> Took);
         readonly Dictionary<string, LostOrder> lostOrders = new();
-        internal static readonly TimeSpan GiveUp = TimeSpan.FromMinutes(2);   // it isn't on the list at all: then nobody will ever say
 
         // What an order would do. For a message also its words, as the hub reads them: another one may go out.
         static string What(string command, string item, string text = null, IEnumerable<string> files = null) => command + "|" + item + (command == "chat.send" ? "\n" + text?.Trim() + "\n" + string.Join("\n", files ?? Array.Empty<string>()) : "");
-        string LostAs(string what) => lostOrders.FirstOrDefault(l => l.Value.What == what && !Settled(l.Key, l.Value.AtUtc)).Key;
+        string LostAs(string what) => lostOrders.FirstOrDefault(l => l.Value.What == what && !Settled(l.Key)).Key;
         bool Unknown(string what) => LostAs(what) != null;
-        bool Settled(string id, DateTime at) => Now?.Command(id) is RemoteCommand c ? !OthersText.Lost(c) : DateTime.UtcNow - at > GiveUp;
-        // It isn't known yet what became of something: the hub's list is followed also while nothing of it is on screen.
-        internal bool Waits => lostOrders.Count > 0 || sent.Keys.Any(id => Now?.Command(id) is RemoteCommand c && OthersText.OnItsWay(c));
+        bool Settled(string id) => Now?.Command(id) is RemoteCommand c && !OthersText.Lost(c);   // not there: this list is older than the order
         // Nothing of the kind is on its way, and none got lost.
         bool Free(string command, string item) => !asking.Contains(command + "|" + item) && !Unknown(What(command, item));
 
@@ -89,7 +86,7 @@ namespace SkreetOs
                 {
                     // It may have been done, so this isn't a failure, and what you wrote stays where it is until it's known.
                     answers[item] = new Answer { Text = r.Problem, Id = lost, Target = order.Target };
-                    lostOrders[lost] = new LostOrder(what, DateTime.UtcNow, took);
+                    lostOrders[lost] = new LostOrder(what, took);
                     return false;
                 }
                 if (r?.Command is not RemoteCommand done) { Say(item, r?.Problem ?? r?.Secret?.Message ?? "That didn't work. Try again.", true); return false; }

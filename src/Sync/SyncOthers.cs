@@ -27,13 +27,16 @@ namespace SkreetOs
             public readonly TaskCompletionSource<RemoteOrdered> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
-        const int MostLost = 20, MostOrders = 200;
+        const int MostLost = 20, MostOrders = 200, MostOurs = 300;
         static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(500);   // a first copy changes with every message: not read each time
         static readonly IReadOnlySet<Guid> Nobody = new HashSet<Guid>();
         static readonly RemoteOthers Nothing = new(Array.Empty<RemoteComputer>(), Array.Empty<RemoteOtherTask>(), Array.Empty<RemoteOtherChat>(), Array.Empty<RemoteOtherNeed>(), Array.Empty<RemoteOtherApproval>(), Array.Empty<RemoteCommand>());
 
         public TimeSpan AskAgain { get; init; } = TimeSpan.FromSeconds(5);
         const int MostAsks = 30;
+        // What was asked for here since the app started, as last heard. The hub's own list forgets after a day, and nobody may have looked by then: what
+        // you wrote for one that wasn't done could no longer be had back. Listed: it was on that list. In memory only.
+        readonly Dictionary<string, (RemoteCommand Command, bool Listed)> ours = new();
         public TimeSpan AnswerWait { get; init; } = TimeSpan.FromSeconds(30);   // long enough to connect again once or twice
         static readonly TimeSpan PageWait = TimeSpan.FromSeconds(20), ViewWait = TimeSpan.FromSeconds(50);
 
@@ -99,6 +102,7 @@ namespace SkreetOs
                     orders = Array.Empty<RemoteCommand>();
                     foreach (var a in asked.Values) a.Answer.TrySetResult(new(null, "This PC isn't paired with that hub any more.", 409));
                     asked.Clear();
+                    ours.Clear();
                     Hush();
                     version++;
                 }
@@ -202,7 +206,13 @@ namespace SkreetOs
                         lock (gate)
                         {
                             orders = all;
-                            foreach (var a in asked.Where(a => a.Value.Lost && all.Any(c => c.Id == a.Key)).ToList()) asked.Remove(a.Key);
+                            foreach (var c in all)
+                                if (ours.ContainsKey(c.Id) || asked.TryGetValue(c.Id, out var a) && a.Lost) { asked.Remove(c.Id); ours[c.Id] = (c, true); }
+                            // The hub lists everything that's on its way, so this one ended without this PC hearing how.
+                            var here = all.Select(c => c.Id).ToHashSet();
+                            foreach (var (id, was) in ours.Where(x => x.Value.Listed && (x.Value.Command.State is "Waiting" or "Delivered") && !here.Contains(x.Key)).ToList())
+                                ours[id] = (Unheard(was.Command), true);
+                            Trim();
                             version++;
                         }
                         break;
@@ -218,6 +228,14 @@ namespace SkreetOs
             catch (Exception ex) when (ex is JsonException or FormatException or NotSupportedException or ArgumentException or InvalidOperationException) { throw SyncRules.Refusal(SyncCode.Malformed); }
             Say();
             return true;
+        }
+
+        static RemoteCommand Unheard(RemoteCommand c) => c with { State = nameof(CommandState.Unknown), EndedUtc = DateTime.UtcNow, Message = "This PC didn't hear in time what became of it. Look on the hub before you ask for it again." };
+
+        // Under gate. The oldest that have ended go first.
+        void Trim()
+        {
+            foreach (var id in ours.Where(x => x.Value.Command.EndedUtc != null).OrderByDescending(x => x.Value.Command.AtUtc).Skip(MostOurs).Select(x => x.Key).ToList()) ours.Remove(id);
         }
 
         void Answered(JsonElement m)
@@ -239,7 +257,7 @@ namespace SkreetOs
                     Message = unknown ? "This never got to the hub, so nothing was done." : secret != null ? "The text looks like it contains a key or password, so nothing was done." : problem
                 };
                 else asked.Remove(id);
-                if (a.Lost && command != null && orders.All(o => o.Id != id)) orders = orders.Prepend(command).ToList();
+                if (command != null && !ours.ContainsKey(id)) ours[id] = (command, orders.Any(o => o.Id == id));
                 version++;
                 a.Answer.TrySetResult(command != null ? new(command) : secret != null ? new(null, Secret: secret) : new(null, unknown ? NotThere : problem, 409));
             }
@@ -279,7 +297,7 @@ namespace SkreetOs
                             : p?.Old == true ? "SkreetOs on this PC is older, so its chat messages can't be shown here. Update it there." : null;
                         all.Add(new SyncSeen(owner, NameOf(owner) ?? "Another PC", on && p?.Online == true, p?.Since, p?.Seen, p?.Live, p?.Text == true, p?.Worked ?? Nobody, "phone", notice), copy with { Synced = Older(p?.Copied, copy.Synced, on) });
                     }
-                    built = all.Done(asked.Values.Where(a => a.Lost).Select(a => a.Shown).Concat(orders).OrderByDescending(o => o.AtUtc).ToList());
+                    built = all.Done(asked.Values.Where(a => a.Lost).Select(a => a.Shown).Concat(orders).Concat(ours.Values.Select(x => x.Command)).DistinctBy(o => o.Id).OrderByDescending(o => o.AtUtc).ToList());
                     builtOf = version;
                     return built;
                 }
@@ -436,7 +454,7 @@ namespace SkreetOs
                 if (mine.Answer.Task.IsCompleted && mine.Answer.Task.Result is RemoteOrdered answer) return answer;
                 now = line;
                 mine.Lost = true;
-                foreach (var old in asked.Where(a => a.Value.Lost).OrderByDescending(a => a.Value.Shown.AtUtc).Skip(MostLost).ToList()) asked.Remove(old.Key);
+                foreach (var old in asked.Where(a => a.Value.Lost).OrderByDescending(a => a.Value.Shown.AtUtc).Skip(MostLost).ToList()) { asked.Remove(old.Key); ours[old.Key] = (old.Value.Shown.EndedUtc == null ? Unheard(old.Value.Shown) : old.Value.Shown, false); }
                 version++;
             }
             // Once more over the connection there is; after that with the next one.

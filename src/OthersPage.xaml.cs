@@ -40,7 +40,7 @@ namespace SkreetOs
         internal void Attach(OthersFeed from)
         {
             feed = from;
-            feed.Updated += () => { if (!feed.Paired) Forget(); else if (IsVisible) Render(); else Settle(); };   // the hub's list forgets after a day: what became of an order isn't left until you look here again
+            feed.Updated += () => { if (!feed.Paired) Forget(); else if (IsVisible) Render(); };
         }
 
         OthersModel Now => feed?.Now;

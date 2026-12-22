@@ -27,13 +27,13 @@ namespace SkreetOs
         int hubTurn;                // goes up when the sheet opens, so a late answer doesn't close another one
         readonly HashSet<string> keys = new();                          // what looked like a key in a text for the hub. In memory only
         readonly Dictionary<string, HubTask> hubSent = new();           // by order: taken by the hub, but it may still say no
-        readonly Dictionary<string, (HubTask Task, DateTime AtUtc)> hubLost = new();   // by order: the answer got lost, so it may be filed
-        internal bool Waits => hubLost.Count > 0;   // as OthersPage.Waits
+        readonly Dictionary<string, HubTask> hubLost = new();   // by order: the answer got lost, so it may be filed
         internal Action Known;      // what became of one of these is known now, also when the hub's list didn't change
         readonly List<HubTask> hubGoing = new();   // sent, and no answer yet: also when the sheet was closed meanwhile
         NewTaskDraft unsaved;       // a draft with a key in it
         bool forHub;                // the hub was picked since the sheet opened, or its text was for the hub before
         HubTask kept;               // what the draft was, when it was for the hub
+        bool filed;                 // the hub has what the open draft says
 
         internal const int MostTitle = 160;
         bool OnHub => hub != null;
@@ -43,7 +43,7 @@ namespace SkreetOs
         {
             hubTurn++;
             hub = null;
-            hubSending = false;
+            hubSending = filed = false;
             forHub = forTask == null && unsaved != null && unsaved.Prompt == PromptBox.Text;
             others?.Look();
             FillWhere();
@@ -62,10 +62,9 @@ namespace SkreetOs
         // nobody should file it twice.
         void FindLost()
         {
-            foreach (var (id, (task, at)) in hubLost.ToList())
+            foreach (var (id, task) in hubLost.ToList())
             {
-                if (others.Now?.Command(id) is not RemoteCommand c) { if (DateTime.UtcNow - at > OthersPage.GiveUp) hubLost.Remove(id); continue; }
-                if (OthersText.Lost(c)) continue;
+                if (others.Now?.Command(id) is not RemoteCommand c || OthersText.Lost(c)) continue;
                 hubLost.Remove(id);
                 bool shown = IsOpen && OnHub && !hubSending && Filled() == task;
                 if (!OthersText.Taken(c)) { hubSent[id] = task; if (shown) ShowProblem(OthersText.Said(c, Hub?.Name ?? "the hub")); continue; }
@@ -175,7 +174,7 @@ namespace SkreetOs
 
             FindLost();
             if (!IsOpen) return;   // it was filed after all
-            if (hubLost.Values.Select(l => l.Task).Concat(hubGoing).Any(l => l.Prompt == t.Prompt && l.Project == t.Project)) { ShowProblem(OthersText.AskedAlready); return; }
+            if (hubLost.Values.Concat(hubGoing).Any(l => l.Prompt == t.Prompt && l.Project == t.Project)) { ShowProblem(OthersText.AskedAlready); return; }
 
             var args = new Dictionary<string, object> { ["project"] = t.Project, ["prompt"] = t.Prompt, ["launch"] = t.Launch };
             if (t.Title != "") args["title"] = t.Title;
@@ -212,7 +211,7 @@ namespace SkreetOs
             if (problem == null)
             {
                 lost = r is { Command: null, Lost: not null };   // the connection ended before the hub answered: it may be filed already
-                if (lost && others.Paired) hubLost[r.Lost] = (t, DateTime.UtcNow);
+                if (lost && others.Paired) hubLost[r.Lost] = t;
                 if (r?.Command is not RemoteCommand done) problem = r?.Problem ?? r?.Secret?.Message ?? "That didn't work. Try again.";
                 else if (OthersText.Bad(done)) problem = OthersText.Said(done, c.Name);
                 else if (OthersText.OnItsWay(done)) hubSent[done.Id] = t;
@@ -241,7 +240,7 @@ namespace SkreetOs
             bool draft = kept == t;
             if (draft && (!IsOpen || forTask != null)) { kept = null; unsaved = null; Drafts.Remove(null); }   // its draft too, but only the very same one
             if (!IsOpen || forTask != null || hubSending) return;
-            if (!OnHub) { if (draft && Same(t)) ShowProblem(OthersText.FiledAlready); return; }   // the draft came back, for this PC by now
+            if (!OnHub) { if (draft && Same(t)) { filed = true; ShowProblem(OthersText.FiledAlready); } return; }   // the draft came back, for this PC by now
             var now = Filled();
             if (now.Prompt != t.Prompt || now.Project != t.Project) return;
             if (now != t) { ShowProblem(OthersText.FiledAlready); return; }
@@ -294,8 +293,9 @@ namespace SkreetOs
         void KeepDraft(NewTaskDraft d)
         {
             if (d.ForTaskId != null) { Drafts.Put(d); return; }   // the draft of a new task stays what it was
-            kept = hubSending ? null : OnHub ? Filled() : Unchanged(d) ? kept : null;   // only looked at: still the one that was for the hub
-            if (hubSending) { unsaved = null; Drafts.Remove(null); return; }   // on its way: if it isn't taken, the page has it (NotTaken)
+            bool same = Unchanged(d);
+            if (hubSending || filed && same) { kept = null; unsaved = null; Drafts.Remove(null); return; }   // on its way: if it isn't taken, the page has it (NotTaken)
+            kept = OnHub ? Filled() : same ? kept : null;   // only looked at: still the one that was for the hub
             if (MayKeep(d)) { unsaved = null; Drafts.Put(d); return; }
             unsaved = d.Copy();
             Drafts.Remove(null);

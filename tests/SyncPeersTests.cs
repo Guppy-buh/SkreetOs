@@ -664,12 +664,12 @@ static class SyncPeersTests
             o.Ended(third);
             Check(a.Result.Problem == SyncOthers.NoAnswer, "it says that it doesn't know");
             Check(a.Result.Lost == id, "and which one it is on the list");
-            Check(o.State().Commands.Single() is { State: "Unknown", Text: null, EndedUtc: null } lost && lost.Id == id && !JsonSerializer.Serialize(o.State()).Contains("SECRETWORDS"), "and shows it, without its text");
+            Check(o.State().Commands.Single(c => c.Id == id) is { State: "Unknown", Text: null, EndedUtc: null } && !JsonSerializer.Serialize(o.State()).Contains("SECRETWORDS"), "and shows it, without its text");
             var fourth = Line();
             Connect(fourth);
             Check(Types().SequenceEqual(new[] { "order", "order.ask" }), "asked when it's back");
             o.Take(Say(new { type = "orders", list = new[] { Is(id, "Done") } }), me);
-            Check(o.State().Commands.Single().State == "Done", "and then it's told once");
+            Check(o.State().Commands.Single(c => c.Id == id).State == "Done", "and then it's told once");
             a = Order("fourth");
             id = Id();
             o.Ended(fourth);
@@ -695,6 +695,35 @@ static class SyncPeersTests
             o.Ended(sixth);
             Connect(Line());
             Check(Types().Count(t => t == "order.ask") == 2 && Types().Count(t => t == "order") == 1, "asked again with the next connection, never sent again");
+            // The hub's list forgets after a day. What was asked for here doesn't, until the app closes.
+            var keeps = new SyncOthers { AnswerWait = TimeSpan.FromMilliseconds(600) };
+            keeps.Open(hub, "p", null);
+            keeps.Begin(copies, Line());
+            keeps.Take(Say(new { type = "allowed", on = true, grant = SkreetStore.NewUid() }), me);
+            var ids = new List<string>();
+            RemoteCommand Now(int i) => keeps.State().Commands.Single(c => c.Id == ids[i]);
+            void List(params RemoteCommand[] all) => keeps.Take(Say(new { type = "orders", list = all }), me);
+            for (int i = 0; i < 3; i++)
+            {
+                var asking = keeps.Order(new OtherOrder(hub, "chat.send", Args(new { chat, text = "kept " + i })));
+                ids.Add(Id());
+                keeps.Take(Say(new { type = "ordered", id = ids[i], command = Is(ids[i], "Delivered") }), me);
+                Check(asking.Result.Command?.State == "Delivered", "taken");
+            }
+            var other = SkreetStore.NewUid();
+            List(Is(other, "Delivered"));
+            Check(Enumerable.Range(0, 3).All(i => Now(i).State == "Delivered") && keeps.State().Commands.Count == 4, "a list from just before it doesn't have it yet: that says nothing");
+            List(Is(ids[0], "Refused") with { EndedUtc = DateTime.UtcNow, Message = "why not" }, Is(ids[1], "Done") with { EndedUtc = DateTime.UtcNow }, Is(ids[2], "Delivered"));
+            Check(Now(0).State == "Refused" && Now(1).State == "Done" && Now(2).State == "Delivered" && keeps.State().Commands.Count == 3, "how far each one is, once, and not what was asked for before this app started");
+            List();
+            Check(Now(0) is { State: "Refused", Message: "why not" } && Now(1).State == "Done", "what became of them is still known when the hub forgot it");
+            Check(Now(2) is { State: "Unknown", EndedUtc: not null } gone && gone.Message.Contains("Look on the hub") && OthersText.Bad(gone) && !OthersText.Lost(gone), "one that ended unheard is said to be so, and isn't on its way for ever");
+            List(Is(ids[2], "Done"));
+            Check(Now(2).State == "Done", "unless the hub says it after all");
+            keeps.Clear();
+            Check(keeps.State().Commands.Count == 0, "nothing of it stays after the pairing");
+            keeps.Open(hub, "p", null);
+            Check(keeps.State().Commands.Count == 0, "nor comes back with the next one");
             // Unsure again and again: asked on over the same connection, until it's known.
             var patient = new SyncOthers { AnswerWait = TimeSpan.FromMilliseconds(100), AskAgain = TimeSpan.FromMilliseconds(40) };
             patient.Open(hub, "p", null);

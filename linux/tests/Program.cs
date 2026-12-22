@@ -71,6 +71,9 @@ try
     Group("New task launch queue");
     Database();
     Group("Database");
+    TaskMoveTests.Run();
+    TaskMoveTests.RunStore(SkreetStore.Shared, SkreetStore.Shared.ProjectFor(Folder("moves")));
+    Group("Task moves");
     SyncStoreTests.Run(temp);
     Group("Sync store");
     await SyncOwnerTests.Run(temp);

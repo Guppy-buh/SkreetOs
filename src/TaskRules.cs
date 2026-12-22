@@ -6,12 +6,7 @@ namespace SkreetOs
     // Small task rules both front ends use: the Windows app (MainWindow.*.cs) and the Linux one (linux/app/WebHost.cs).
     internal static class TaskRules
     {
-        public static string StatusName(TaskState s) => s switch
-        {
-            TaskState.InProgress => "In progress",
-            TaskState.Qa => "QA",
-            _ => s.ToString()
-        };
+        public static string StatusName(TaskState s) => Domain.StatusName(s);
 
         public static TaskState? ParseState(string s) => s?.Trim().ToLowerInvariant().Replace(" ", "_").Replace("-", "_") switch
         {

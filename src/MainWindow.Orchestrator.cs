@@ -181,9 +181,10 @@ namespace SkreetOs
                     {
                         if (FindTask(a.TaskKey) is not TaskItem t) return "✗ No task " + a.TaskKey;
                         if (ParseState(a.Status) is not TaskState to) return "✗ Unknown status " + a.Status;
-                        bool moved = MoveTaskWithCare(t.Id, to, byUser: false);
+                        // The orchestrator acts only on the person's messages, so it may reopen a closed task like they can.
+                        bool moved = MoveTaskWithCare(t.Id, to, byUser: true);
                         RefreshTasks();
-                        return moved ? $"✓ Moved {t.Key} to {StatusName(to)}" : $"✗ {t.Key} can't move to {StatusName(to)} from {StatusName(t.Status)}";
+                        return moved ? $"✓ Moved {t.Key} to {StatusName(to)}" : "✗ " + Domain.CantMove(t.Key, t.Status, to, byUser: true);
                     }
                     case OrchestratorActions.Schedule:
                     {

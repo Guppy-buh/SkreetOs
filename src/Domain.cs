@@ -7,7 +7,7 @@ namespace SkreetOs
     // Pure rules for tasks, agent runs and status readings (no UI, no files), after Kairos IDE's domain package.
     // Everything here is deterministic and covered by tests\Program.cs.
 
-    // A task's status. Resolved and Cancelled are closed; only you can reopen a closed task.
+    // A task's status. Resolved and Cancelled are closed; only you (or the orchestrator, on your word) can reopen a closed task.
     public enum TaskState { Backlog, InProgress, Qa, Resolved, Cancelled }
 
     // One CLI run (a turn, or later a live terminal session):
@@ -29,14 +29,46 @@ namespace SkreetOs
             [TaskState.Backlog] = new[] { TaskState.InProgress, TaskState.Resolved, TaskState.Cancelled },
             [TaskState.InProgress] = new[] { TaskState.Backlog, TaskState.Qa, TaskState.Resolved, TaskState.Cancelled },
             [TaskState.Qa] = new[] { TaskState.InProgress, TaskState.Resolved, TaskState.Cancelled },
-            [TaskState.Resolved] = new[] { TaskState.Backlog, TaskState.InProgress },   // reopen: you only
-            [TaskState.Cancelled] = new[] { TaskState.Backlog, TaskState.InProgress },  // reopen: you only
+            [TaskState.Resolved] = new[] { TaskState.Backlog, TaskState.InProgress },   // reopen: byUser only
+            [TaskState.Cancelled] = new[] { TaskState.Backlog, TaskState.InProgress },  // reopen: byUser only
         };
 
         public static bool IsClosed(TaskState s) => s == TaskState.Resolved || s == TaskState.Cancelled;
 
+        // byUser: the move is asked for by the person, from the UI, the phone or the orchestrator (which acts only on the
+        // person's messages). Automatic moves (an agent starting or finishing) never reopen a closed task.
         public static bool CanMove(TaskState from, TaskState to, bool byUser) =>
             from != to && TaskMoves[from].Contains(to) && (!IsClosed(from) || byUser);
+
+        // Where a task can go from its current status, in board order.
+        public static IReadOnlyList<TaskState> MovesFrom(TaskState from, bool byUser) =>
+            Enum.GetValues<TaskState>().Where(to => CanMove(from, to, byUser)).ToList();
+
+        public static string StatusName(TaskState s) => s switch
+        {
+            TaskState.InProgress => "In progress",
+            TaskState.Qa => "QA",
+            _ => s.ToString()
+        };
+
+        // Why a task (key) didn't move from → to, naming the moves that are allowed from where it is.
+        public static string CantMove(string key, TaskState from, TaskState to, bool byUser)
+        {
+            string who = string.IsNullOrEmpty(key) ? "That task" : key;
+            if (from == to) return $"{who} is already in {StatusName(to)}.";
+            if (CanMove(from, to, byUser)) return $"{who} couldn't be moved to {StatusName(to)}. It may have changed meanwhile; try again.";
+            var allowed = MovesFrom(from, byUser);
+            string reason = $"{who} can't move to {StatusName(to)} from {StatusName(from)}.";
+            if (allowed.Count == 0)
+                return reason + (IsClosed(from) ? $" Only you can reopen a {StatusName(from)} task (to {Join(TaskMoves[from])})." : "");
+            return reason + $" From {StatusName(from)} it can move to {Join(allowed)}.";
+        }
+
+        static string Join(IReadOnlyList<TaskState> states)
+        {
+            var names = states.Select(StatusName).ToList();
+            return names.Count <= 1 ? string.Concat(names) : string.Join(", ", names.Take(names.Count - 1)) + " or " + names[^1];
+        }
 
         // ---------------- runs ----------------
         static readonly Dictionary<RunState, RunState[]> RunMoves = new()

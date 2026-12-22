@@ -17,6 +17,7 @@
     <ProjectReference Include="../app/SkreetOs.Linux.csproj" />
     <!-- The same Personal/Work checks as on Windows, with Linux's folders. -->
     <Compile Include="../../tests/ProfileTests.cs" Link="ProfileTests.cs" />
+    <Compile Include="../../tests/TaskMoveTests.cs" Link="TaskMoveTests.cs" />
     <Compile Include="../../tests/SyncStoreTests.cs" Link="SyncStoreTests.cs" />
     <Compile Include="../../tests/SyncPairingTests.cs" Link="SyncPairingTests.cs" />
     <Compile Include="../../tests/SyncTests.cs" Link="SyncTests.cs" />

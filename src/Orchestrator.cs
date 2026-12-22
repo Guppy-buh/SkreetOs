@@ -442,7 +442,7 @@ namespace SkreetOs
             - create_task: title (3 to 8 words, imperative), prompt (the agent's full brief), folder (the project folder, or null for the current project), priority (critical, high, medium or low), provider (claude, codex, gemini, or null for the default), status ("launch" to start an agent on it right away, or null to leave it in the backlog).
             - launch_agent: task_key, prompt (the brief), provider (or null).
             - message_agent: task_key, text (a follow-up for the agent already working on that task).
-            - move_task: task_key, status (backlog, in_progress, qa, resolved or cancelled).
+            - move_task: task_key, status (backlog, in_progress, qa, resolved or cancelled). Allowed moves: backlog → in_progress, resolved or cancelled; in_progress → backlog, qa, resolved or cancelled; qa → in_progress, resolved or cancelled; resolved or cancelled → backlog or in_progress (reopening).
             - schedule: task_key, when (local time as ISO 8601, like 2026-12-18T09:00), prompt.
             - needs_you: task_key (or null), reason (decision, credentials, review, blocked or question), text (one or two sentences saying exactly what the person has to decide or do).
 

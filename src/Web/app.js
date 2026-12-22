@@ -273,6 +273,58 @@ async function loadDiff(id, file) {
   if (diff === want && view.name === 'diff') redraw();
 }
 
+// ---------------- usage ----------------
+// Not part of the live state (docs/SYNC.md 20): read when the tab is opened, with Refresh, and again on a redraw a minute later.
+// This computer's own is GET /api/usage; a hub also has what each of its PCs last sent it, GET /api/v2/usage. usage.js puts it in words.
+let usage = null;   // { own, pcs, ownProblem, pcsProblem, loading, at, stale }
+const usageDue = () => !usage || usage.stale || (!usage.loading && Date.now() - usage.at > 60000);
+async function loadUsage() {
+  const want = usage = { own: usage?.own, pcs: usage?.pcs, loading: true };
+  const [own, pcs] = await Promise.allSettled([api('usage'), hub || others().length > 0 ? api('v2/usage') : null]);
+  if (own.status === 'fulfilled') want.own = own.value; else want.ownProblem = own.reason.message;
+  if (pcs.status === 'fulfilled') want.pcs = pcs.value || []; else want.pcsProblem = pcs.reason.message;
+  want.loading = false; want.at = Date.now();
+  if (usage === want && view.name === 'usage') redraw();
+}
+
+// A meter only shows what its row says in words, so a screen reader skips it.
+function meter(percent, level) {
+  const fill = h('div.meter-fill' + (level ? '.' + level : ''));
+  fill.style.setProperty('--value', meterValue(percent));   // the page's CSP ignores style="" in HTML
+  return h('div.meter', { 'aria-hidden': 'true' }, fill);
+}
+
+// One computer's usage as cards: plan limits, tokens by tool, the last days and the models. Why there's none when there's none.
+// alone: the only computer on the page, so its "nothing" is the page's empty state.
+function usageCards(u, alone) {
+  if (!hasUsage(u)) return h(alone ? 'p.empty' : 'p.none', null, u.available === false && u.reason || 'Nothing measured yet.');
+  const bars = dayBars(u.daily), busiest = bars && bars.reduce((a, b) => b.tokens > a.tokens ? b : a), models = modelShares(u.models);
+  return [
+    u.updated && h('p.note', null, 'Measured ', agoText(u.updated)),
+    planGroups(u.plan).map(g => h('div.card', null, h('h3', null, g.name + ' plan'), g.windows.map(w => [
+      h('div.usage-row', null, h('span', null, w.name), h('span', null, percentText(w.usedPercent) + ' used')),
+      w.resetsAt && h('p.usage-note', null, resetText(w.resetsAt)),
+      meter(w.usedPercent, meterLevel(w.usedPercent))]))),
+    tokenGroups(u.tokens).map(g => h('div.card', null, h('h3', null, g.name + ' tokens'),
+      g.periods.map(p => h('div.usage-row', null, h('span', null, p.period), h('span', null, tokenText(p.tokens)))))),
+    bars && h('div.card', null, h('h3', null, `Tokens a day, last ${bars.length} days`),
+      h('div.usage-row', null, h('span', null, 'Today'), h('span', null, tokenText(bars[bars.length - 1].tokens))),
+      h('div.usage-row', null, h('span', null, 'Busiest: ' + busiest.text), h('span', null, tokenText(busiest.tokens))),
+      h('div.bars', { 'aria-hidden': 'true' }, bars.map(b => {
+        const e = h('div', { title: `${b.text}: ${tokenText(b.tokens)}`, 'data-label': b.label });
+        e.style.setProperty('--value', b.value);
+        return e;
+      }))),
+    models.length > 0 && h('div.card', null, h('h3', null, 'Models, last 30 days'), models.map(m => [
+      h('div.usage-row', null, h('span.mono', null, m.model), h('span', null, `${tokenText(m.tokens)} · ${m.share}%`)),
+      meter(m.share)]))
+  ];
+}
+
+// A PC on the hub: whether it's there. Its usage is as it last sent it, so it shows while the PC is away.
+const usageHead = c => h('h2.usage-group', null, h('span.dot.' + (c.online ? 'Online' : 'Idle'), null, c.name),
+  h('span.end', null, c.online ? 'Online' : c.lastSeenUtc ? ['Last seen ', agoText(c.lastSeenUtc)] : 'Not connected yet'));
+
 // ---------------- the hub's other computers ----------------
 const others = () => state.computers.filter(c => !c.here);
 const computer = uid => state.computers.find(c => c.uid === uid);
@@ -878,6 +930,22 @@ const views = {
     };
   },
 
+  usage() {
+    if (usageDue()) loadUsage();
+    const u = usage, pcs = u.pcs || [], here = state.computers.find(c => c.here);
+    return {
+      title: 'Usage', tab: 'usage', parts: ['computers'],
+      action: { label: 'Refresh', run: () => { loadUsage(); toast('Reading usage…'); } },
+      nodes: [
+        pcs.length > 0 && h('h2.usage-group', null, h('span.dot.Online', null, here?.name || 'This computer'), h('span.end', null, hub ? 'This hub' : 'This PC')),
+        u.own ? usageCards(u.own, !pcs.length) : u.ownProblem && h('p.problem', { role: 'alert' }, u.ownProblem),
+        u.pcsProblem && h('p.problem', { role: 'alert' }, u.pcsProblem),
+        pcs.map(p => [usageHead(computer(p.computer) || p), usageCards(p.usage || {}, false)]),
+        !u.own && !u.ownProblem && spinner('Reading usage…')
+      ]
+    };
+  },
+
   pair(code) {
     const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
     const linux = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
@@ -924,7 +992,7 @@ function draw() {
   if (!paired) { if (name !== 'pair') [name, rest] = ['pair', []]; }
   else if (name === 'pair' || !Object.hasOwn(views, name)) name = 'tasks';
   const arg = rest.join('/'), key = name + '/' + arg, same = view.key === key;
-  if (!same) { detail = diff = copyDetail = null; readNow = null; if (changes) changes.stale = true; }   // read again each time they're opened
+  if (!same) { detail = diff = copyDetail = null; readNow = null; if (changes) changes.stale = true; if (usage) usage.stale = true; }   // read again each time they're opened
   const next = views[name](arg);
   const stick = next.follow && (!same || main.scrollHeight - main.scrollTop - main.clientHeight < 80), top = main.scrollTop;
   const open = same ? [...main.querySelectorAll('details')].map(d => d.open) : [];

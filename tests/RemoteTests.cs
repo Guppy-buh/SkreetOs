@@ -197,7 +197,7 @@ internal static class RemoteTests
         try
         {
             // The app's own files: no pairing needed, and nothing private in them.
-            foreach (var (path, type) in new[] { ("/", "text/html"), ("/app.js", "text/javascript"), ("/uploads.js", "text/javascript"), ("/style.css", "text/css"), ("/sw.js", "text/javascript"),
+            foreach (var (path, type) in new[] { ("/", "text/html"), ("/app.js", "text/javascript"), ("/uploads.js", "text/javascript"), ("/usage.js", "text/javascript"), ("/style.css", "text/css"), ("/sw.js", "text/javascript"),
                                                  ("/manifest.webmanifest", "application/manifest+json"), ("/apple-touch-icon.png", "image/png"), ("/icon-512.png", "image/png") })
             {
                 var a = await Ask(path);

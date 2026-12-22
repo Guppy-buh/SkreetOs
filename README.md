@@ -94,7 +94,7 @@ It offers **Allow once**, **Allow for this chat**, **Deny** and **Deny and stop*
 - **Settings → ECC** runs [ECC](https://www.npmjs.com/package/ecc-universal)'s tools.
 
 ### iPhone access
-- A web app for your phone: the task queue, agents and their chats, **Needs you**, live approvals and the orchestrator. You can create, start and move tasks, message or stop agents, and answer approvals. It updates live and reconnects by itself.
+- A web app for your phone: the task queue, agents and their chats, **Needs you**, live approvals, the orchestrator and **Usage** (plan limits and tokens, and on a hub each PC's as it last sent it). You can create, start and move tasks, message or stop agents, and answer approvals. It updates live and reconnects by itself.
 - **Photos, videos and files:** in an agent's chat, tap **+** to pick from your photo library, take a photo or video, or choose files. Up to 20 per message and 2 GB each, with thumbnails, upload progress and **Retry**. An upload whose connection dies is tried again by itself, and always ends attached or with an error.
 - **Review changes** on a task with its own worktree shows its changed files, their +/− counts and a coloured diff. It's read-only: merging and discarding stay on the PC.
 - **New agent:** the button at the top of **Tasks** and **Agents** starts an agent on a first message, with photos if you like. **Add project** there makes a new, empty folder in `~/projects` for it (`ProjectsFolder` under `Tasks` in config.json changes where). **New task** takes photos too, when its agent starts now.

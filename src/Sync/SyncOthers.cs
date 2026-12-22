@@ -34,6 +34,8 @@ namespace SkreetOs
 
         public TimeSpan AskAgain { get; init; } = TimeSpan.FromSeconds(5);
         const int MostAsks = 30;
+        // The hub throws away what became of an order after 30 days (Store.cs). After about that long "it never got here" may just be forgotten.
+        public TimeSpan HubRemembers { get; init; } = TimeSpan.FromDays(29);
         // What was asked for here since the app started, as last heard. The hub's own list forgets after a day, and nobody may have looked by then: what
         // you wrote for one that wasn't done could no longer be had back. Listed: it was on that list. In memory only.
         readonly Dictionary<string, (RemoteCommand Command, bool Listed)> ours = new();
@@ -255,7 +257,8 @@ namespace SkreetOs
                 if (Util.Bool(m, "unsure") && command == null) { a.Answer.TrySetResult(null); return; }
                 var problem = Util.OneLine(Util.Str(m, "problem") ?? "The hub couldn't do that.", 400);
                 // It wasn't done; whoever stopped waiting for it finds that on the list.
-                if (a.Lost && command == null) a.Shown = a.Shown with
+                if (a.Lost && unknown && DateTime.UtcNow - a.Shown.AtUtc >= HubRemembers) a.Shown = Unheard(a.Shown);
+                else if (a.Lost && command == null) a.Shown = a.Shown with
                 {
                     State = nameof(CommandState.NotSent), EndedUtc = DateTime.UtcNow,
                     Message = unknown ? "This never got to the hub, so nothing was done." : secret != null ? "The text looks like it contains a key or password, so nothing was done." : problem

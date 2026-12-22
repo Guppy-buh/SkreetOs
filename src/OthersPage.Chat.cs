@@ -282,7 +282,9 @@ namespace SkreetOs
             sent.Remove(id);
             var d = DraftOf(s.Chat);
             d.Text = string.IsNullOrWhiteSpace(d.Text) || d.Text.Trim() == s.Text.Trim() ? s.Text : string.IsNullOrWhiteSpace(s.Text) ? d.Text : s.Text + "\n\n" + d.Text;
-            foreach (var f in s.Files) if (!d.Files.Contains(f) && d.Files.Count < RemoteUploads.MaxPerMessage) d.Files.Add(f);
+            var over = new List<string>();
+            foreach (var f in s.Files.Where(f => !d.Files.Contains(f))) if (d.Files.Count < RemoteUploads.MaxPerMessage) d.Files.Add(f); else over.Add(Path.GetFileName(f));
+            if (over.Count > 0) Say(s.Chat, $"At most {RemoteUploads.MaxPerMessage} files go with one message, so these aren't attached: {string.Join(", ", over)}.", true);
             if (copy?.Uid == s.Chat) PutText(d.Text);
         }
 

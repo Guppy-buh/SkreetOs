@@ -695,6 +695,19 @@ static class SyncPeersTests
             o.Ended(sixth);
             Connect(Line());
             Check(Types().Count(t => t == "order.ask") == 2 && Types().Count(t => t == "order") == 1, "asked again with the next connection, never sent again");
+            // Back after so long that the hub may have thrown away what became of it: "never got here" doesn't mean that nothing was done any more.
+            var away = new SyncOthers { AnswerWait = TimeSpan.FromMilliseconds(100), HubRemembers = TimeSpan.Zero };
+            away.Open(hub, "p", null);
+            var cut = Line();
+            away.Begin(copies, cut);
+            away.Take(Say(new { type = "allowed", on = true, grant = SkreetStore.NewUid() }), me);
+            a = away.Order(new OtherOrder(hub, "chat.send", Args(new { chat, text = "long ago" })));
+            id = Id();
+            away.Ended(cut);
+            Check(a.Result.Lost == id, "no answer");
+            away.Begin(copies, Line());
+            away.Take(Say(new { type = "ordered", id, unknown = true }), me);
+            Check(away.State().Commands.Single() is { State: "Unknown", EndedUtc: not null } longAgo && longAgo.Message.Contains("Look on the hub"), "it isn't said that nothing was done");
             // The hub's list forgets after a day. What was asked for here doesn't, until the app closes.
             var keeps = new SyncOthers { AnswerWait = TimeSpan.FromMilliseconds(600) };
             keeps.Open(hub, "p", null);

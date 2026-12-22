@@ -463,6 +463,22 @@ static class OthersLive
             Click(By(asked, "Edit and send again"));
             Wait(0.3);
             Check(input.Text == "Draw Hydra instead\n\nSomething else", "and both are there: " + input.Text);
+            // More files than go with one message: it says which ones it left out.
+            var box = Call(page, "DraftOf", FakeOthers.HubChat);
+            var attached = (List<string>)box.GetType().GetField("Files").GetValue(box);
+            attached.AddRange(Enumerable.Range(0, 3).Select(i => $"C:\\made-up\\first {i}.txt"));
+            input.Text = "With attached";
+            Click(On<Button>("SendBtn"));
+            Until(() => On<TextBlock>("ChatSaid").Text.StartsWith("Not known yet"), "lost with its files");
+            attached.Clear();
+            attached.AddRange(Enumerable.Range(0, RemoteUploads.MaxPerMessage - 1).Select(i => $"C:\\made-up\\second {i}.txt"));
+            input.Text = "Others";
+            fake.Turn_(fake.Commands[^1].Id, "Refused", "not now");
+            Until(() => Buttons(asked).Contains("Edit and send again"), "refused");
+            Click(By(asked, "Edit and send again"));
+            Wait(0.3);
+            Check(attached.Count == RemoteUploads.MaxPerMessage && On<TextBlock>("ChatSaid").Text.Contains("first 1.txt, first 2.txt"), "no file goes missing without a word: " + On<TextBlock>("ChatSaid").Text);
+            attached.Clear();
             input.Text = "";
 
             // A new task

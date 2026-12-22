@@ -98,7 +98,8 @@ namespace SkreetOs
             else
             {
                 var title = r.Title ?? Util.OneLine(r.Prompt, 70);
-                (id, _) = store.CreateTask(store.ProjectFor(r.Folder), title, r.Priority ?? "medium");
+                (id, job.TaskKey) = store.CreateTask(store.ProjectFor(r.Folder), title, r.Priority ?? "medium");
+                job.TaskId = id;   // from here on it's there, whatever goes wrong next: never told as if nothing was filed
                 if (services.Helpers && (r.Title == null || r.Priority == null)) _ = services.Track(NameTask(id, r.Prompt, r.Title == null ? title : null, r.Priority != null));
             }
             job.TaskId = id;

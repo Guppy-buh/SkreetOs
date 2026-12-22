@@ -381,6 +381,12 @@ async Task HubCommands()
     Check(turn.Prompt.Contains("Do it") && turn.Permission == (App.Config.Tasks.For("claude").Permission ?? Providers.Get("claude").DefaultPermission), "with this computer's own permission mode: " + turn.Permission);
     var chat = (await Agent()).ChatUid;
 
+    // Filed, and then the disk is full: it's told as filed, or you'd ask again and have it twice.
+    store.Db.Exec("CREATE TRIGGER full BEFORE UPDATE OF prompt ON tasks BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+    var half = await Is(Take("task.create", new { project, prompt = "Too much", title = "Half filed", launch = true }), CommandState.Done, "filed without its agent");
+    store.Db.Exec("DROP TRIGGER full");
+    Check(half.Message.Contains(SyncCommand.NoAgent) && store.ListTasks(false).Count(t => t.Title == "Half filed") == 1 && turns.Count == 0, "and it says so: " + half.Message);
+
     // Behind a turn that's stopped, and behind one that fails.
     var queued = Take("chat.send", new { chat, text = "queued" });
     await Until(() => Agent().Result.Queued == 1, "it waits for the turn");

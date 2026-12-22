@@ -476,6 +476,7 @@ static class OthersLive
             input.Text = "Others";
             fake.Turn_(fake.Commands[^1].Id, "Refused", "not now");
             Until(() => Buttons(asked).Contains("Edit and send again"), "refused");
+            Call(page, "Say", FakeOthers.HubChat, "About something else.", false);
             Click(By(asked, "Edit and send again"));
             Wait(0.3);
             Check(attached.Count == RemoteUploads.MaxPerMessage && On<TextBlock>("ChatSaid").Text.Contains("first 1.txt, first 2.txt") && On<TextBlock>("ChatSaid").Text.StartsWith("Refused: not now. "), "no file goes missing without a word: " + On<TextBlock>("ChatSaid").Text);

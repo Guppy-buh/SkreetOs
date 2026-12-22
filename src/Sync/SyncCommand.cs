@@ -15,6 +15,7 @@ namespace SkreetOs
     {
         // How a new task whose agent couldn't start is told. It's done, for asking again would file it twice, but whoever asked has to know (OthersText.Partly).
         public const string NoAgent = " is saved, but its agent didn't start: ";
+        public static bool Partly(RemoteCommand c) => c.State == "Done" && c.Command == "task.create" && c.Message?.Contains(NoAgent, StringComparison.Ordinal) == true;
 
         enum Is { Id, Text, Line, Provider, Priority, Column, Choice, Flag }
         sealed record Arg(string Name, Is What, bool Needed = true);

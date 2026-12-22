@@ -771,13 +771,16 @@ static class SyncPeersTests
             var quick = new List<Task<RemoteOrdered>>();
             for (int i = 0; i < 25; i++) quick.Add(keeps.Order(new OtherOrder(hub, "chat.send", Args(new { chat, text = "no answer " + i }))));
             Task.WaitAll(quick.ToArray());
-            Check(Now(4) is { State: "Unknown", EndedUtc: null }, "still asked for");
+            Check(Now(4) is { State: "Unknown", EndedUtc: null } && keeps.State().Commands.Count(c => c is { State: "Unknown", EndedUtc: null }) == 26, "still asked for, and so are the others");
             keeps.Take(Say(new { type = "ordered", id = ids[4], command = Is(ids[4], "Done") with { EndedUtc = DateTime.UtcNow } }), me);
             Check(Now(4).State == "Done", "and heard");
-            // Many more that went well don't push out the one that didn't.
+            // Many more that went well don't push out the one that didn't, nor a task that's filed but has no agent.
+            var half = keeps.Order(new OtherOrder(hub, "task.create", Args(new { prompt = "half" })));
+            ids.Add(Id());
+            keeps.Take(Say(new { type = "ordered", id = ids[5], command = Is(ids[5], "Done") with { Command = "task.create", EndedUtc = DateTime.UtcNow, Message = "ORB-001" + SyncCommand.NoAgent + "no room." } }), me);
             for (int i = 0; i < 400; i++) Took("Done").Wait();
             List();
-            Check(Now(0).State == "Refused" && keeps.State().Commands.Count < 400, "a refused one stays, and the list doesn't grow for ever: " + keeps.State().Commands.Count);
+            Check(half.Result.Command != null && Now(5).State == "Done" && Now(0).State == "Refused" && keeps.State().Commands.Count < 400, "a refused one stays, and the list doesn't grow for ever: " + keeps.State().Commands.Count);
             keeps.Clear();
             Check(keeps.State().Commands.Count == 0, "nothing of it stays after the pairing");
             keeps.Open(hub, "p", null);

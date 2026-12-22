@@ -254,7 +254,7 @@ namespace SkreetOs
         // Under gate. Only what was done: one that wasn't may be the way back to what you wrote.
         void Trim()
         {
-            foreach (var id in ours.Where(x => x.Value.Command.State == nameof(CommandState.Done)).OrderByDescending(x => x.Value.Command.AtUtc).Skip(MostOurs).Select(x => x.Key).ToList()) ours.Remove(id);
+            foreach (var id in ours.Where(x => x.Value.Command.State == nameof(CommandState.Done) && !SyncCommand.Partly(x.Value.Command)).OrderByDescending(x => x.Value.Command.AtUtc).Skip(MostOurs).Select(x => x.Key).ToList()) ours.Remove(id);
         }
 
         void Answered(JsonElement m)
@@ -475,7 +475,7 @@ namespace SkreetOs
                 if (mine.Answer.Task.IsCompleted && mine.Answer.Task.Result is RemoteOrdered answer) return answer;
                 now = line;
                 mine.Lost = true;
-                foreach (var old in asked.Where(a => a.Value.Lost && !(a.Value.Had && a.Value.Shown.EndedUtc == null)).OrderBy(a => a.Value.Shown.EndedUtc != null).ThenByDescending(a => a.Value.Shown.AtUtc).Skip(MostLost).ToList()) { asked.Remove(old.Key); ours[old.Key] = (old.Value.Shown.EndedUtc == null ? Unheard(old.Value.Shown) : old.Value.Shown, false); }
+                foreach (var old in asked.Where(a => a.Value.Lost && a.Value.Shown.EndedUtc != null).OrderByDescending(a => a.Value.Shown.AtUtc).Skip(MostLost).ToList()) { asked.Remove(old.Key); ours[old.Key] = (old.Value.Shown, false); }
                 version++;
             }
             // Once more over the connection there is; after that with the next one.

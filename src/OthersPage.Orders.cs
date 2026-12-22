@@ -22,8 +22,8 @@ namespace SkreetOs
         readonly Dictionary<string, LostOrder> lostOrders = new();
         internal static readonly TimeSpan GiveUp = TimeSpan.FromMinutes(2);   // it isn't on the list at all: then nobody will ever say
 
-        // What an order would do. For a message also its words: another one may go out.
-        static string What(string command, string item, string text = null, IEnumerable<string> files = null) => command + "|" + item + (command == "chat.send" ? "\n" + text + "\n" + string.Join("\n", files ?? Array.Empty<string>()) : "");
+        // What an order would do. For a message also its words, as the hub reads them: another one may go out.
+        static string What(string command, string item, string text = null, IEnumerable<string> files = null) => command + "|" + item + (command == "chat.send" ? "\n" + text?.Trim() + "\n" + string.Join("\n", files ?? Array.Empty<string>()) : "");
         string LostAs(string what) => lostOrders.FirstOrDefault(l => l.Value.What == what && !Settled(l.Key, l.Value.AtUtc)).Key;
         bool Unknown(string what) => LostAs(what) != null;
         bool Settled(string id, DateTime at) => Now?.Command(id) is RemoteCommand c ? !OthersText.Lost(c) : DateTime.UtcNow - at > GiveUp;

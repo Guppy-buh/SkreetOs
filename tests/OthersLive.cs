@@ -404,6 +404,10 @@ static class OthersLive
             Press(input, Key.Enter);
             Wait(0.3);
             Check(fake.Orders.Count == n + 1 && input.Text == "Draw Charon too", "not with Enter either");
+            input.Text = "Draw Charon too \n";
+            Press(input, Key.Enter);
+            Wait(0.2);
+            Check(!On<Button>("SendBtn").IsEnabled && fake.Orders.Count == n + 1, "nor with a space more");
             input.Text = "Draw Charon too, please";
             Check(On<Button>("SendBtn").IsEnabled, "but something else can");
             input.Text = "Draw Charon too";
@@ -567,9 +571,26 @@ static class OthersLive
             Click(In<Button>("SubmitBtn"));
             Wait(0.3);
             Check(fake.Orders.Count == gone && In<TextBlock>("Problem").Text == OthersText.AskedAlready, "the same isn't filed twice while the first has no answer");
-            Wait(1.6);
+            Until(() => !sheet.IsOpen, "the sheet closing once the hub has it");
+            Check(fake.Orders.Count == gone && sheet.Drafts.Get(null) == null, "nor after it");
+            New(1);
+            prompt.Text = "Paint the Trojans";
+            Click(In<Button>("SubmitBtn"));
+            sheet.Close();
+            New(1);
+            prompt.Text = "Paint the Trojans";
+            In<TextBox>("TitleBox").Text = "Both camps";
+            Until(() => In<TextBlock>("Problem").Text == OthersText.FiledAlready, "that the hub has it");
+            Check(sheet.IsOpen && In<TextBox>("TitleBox").Text == "Both camps", "another title isn't thrown away");
             fake.OrderTakes = TimeSpan.Zero;
-            prompt.Text = "";
+
+            // A title is never cut before it's looked at.
+            In<TextBox>("TitleBox").Text = new string('x', 130) + " password=Tr0ub4dor&3xyzabcde and more words after it";
+            gone = fake.Orders.Count;
+            Click(In<Button>("SubmitBtn"));
+            Wait(0.2);
+            Check(fake.Orders.Count == gone && In<TextBlock>("Problem").Text.StartsWith("The title is too long"), "a title that's too long isn't cut and sent");
+            prompt.Text = In<TextBox>("TitleBox").Text = "";
             sheet.Close();
 
             // A key typed for the hub and then not sent there.

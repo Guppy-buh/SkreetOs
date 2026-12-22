@@ -41,6 +41,7 @@ namespace SkreetOs
         public static string Notice(RemoteComputer c) => string.IsNullOrWhiteSpace(c?.Notice) ? null : c.Notice.Trim();
 
         public const string AskedAlready = "It isn't known yet whether this was done already. SkreetOs asks the hub what became of it; until it's known the same can't be asked twice.";
+        public const string FiledAlready = "The hub has this one already. Press Create again only if you want another.";
         public const string KeepsTask = "The hub also keeps this text in the task, because its agent starts from it.";
         public const string AskChats = "Your other PCs can't show this PC's chat messages yet: that wasn't asked when you turned copying them on. Choose in Settings → Connections → SkreetOs hub.";
 

@@ -130,6 +130,22 @@ namespace SkreetOs
                     .Select(m => new RemoteMessage(m.Role == "user" ? "user" : "agent", m.Role == "user" ? null : "Orchestrator", m.Text, Array.Empty<string>(), m.Time)).ToList();
         }
 
+        // ---------------- usage ----------------
+        // Each PC's usage record, kept in its copy (docs/SYNC.md 4.1), in the form of GET /api/usage. The hub's own is that, so it isn't here.
+        internal const string NoUsage = "That PC hasn't sent its usage yet. It sends it once SkreetOs there has scanned, if its version is new enough.";
+
+        RemoteUsage UsageOf(string device) =>
+            read.GetValueOrDefault(device)?.Records.Select(r => r.Body).OfType<SyncUsage>().FirstOrDefault()?.ToRemote() ?? RemoteUsage.None(NoUsage);
+
+        public RemoteUsage Usage(string computer) => AllUsage().FirstOrDefault(u => u.Computer == computer)?.Usage;
+
+        public IReadOnlyList<RemoteComputerUsage> AllUsage()
+        {
+            var state = State();
+            lock (gate)
+                return state.Computers.Where(c => !c.Here).Select(c => new RemoteComputerUsage(c.Uid, c.Name, c.Online, c.LastSeenUtc, UsageOf(c.Uid))).ToList();
+        }
+
         // ---------------- doing something ----------------
         public RemoteUploads Files => hub.Commands.Files;
         public bool TakesFiles(string chatUid) => Find<SyncChat>(chatUid) != null || own.HasChat(chatUid);

@@ -129,8 +129,9 @@ static class SyncOwnerTests
         foreach (var (table, _, _) in SkreetStore.Synced)
             Check(store.Db.Query("SELECT uid FROM " + table) is { Count: 1 } rows && SkreetStore.IsUid(rows[0]["uid"] as string), "every row has its id: " + table);
         Check(owner.After(null) == null, "a first copy needs a snapshot");
+        store.SaveUsage(SyncId.ToDatabase(Me), JsonSerializer.Serialize(SyncUsage.From(RemoteUsage.None("No usage reported yet")), JsonSerializerOptions.Web));   // what the app's first scan gives
         var copy = Whole(owner);
-        Check(SyncData.Types.Values.All(t => Of(copy, t) == 1) && copy.Count == 8, "with everything in it: " + string.Join(", ", copy.Keys));
+        Check(SyncData.Types.Values.All(t => Of(copy, t) == 1) && copy.Count == 9, "with everything in it: " + string.Join(", ", copy.Keys));
         var at = store.Position();
         owner.Prepare(Computer());
         Check(store.Position() == at && owner.After(at) is { Records.Count: 0 } none && none.To == at, "preparing again changes nothing");

@@ -47,6 +47,10 @@ namespace SkreetOs
     public sealed record RemoteDayUsage(DateOnly Date, long Tokens);
     public sealed record RemoteModelUsage(string Model, long Tokens);
 
+    // GET /api/v2/usage on a hub: each of its PCs' usage as the PC last sent it (docs/SYNC.md 4.1), in the form of GET /api/usage. A PC that has sent
+    // none (an older SkreetOs, or no scan yet) has Available false and says why. The hub's own usage is its GET /api/usage.
+    public sealed record RemoteComputerUsage(string Computer, string Name, bool Online, DateTime? LastSeenUtc, RemoteUsage Usage);
+
     public sealed record RemoteState(IReadOnlyList<RemoteTask> Tasks, IReadOnlyList<RemoteAgent> Agents, IReadOnlyList<RemoteNeed> Needs,
                                      IReadOnlyList<RemoteApproval> Approvals, RemoteOrchestrator Orchestrator, RemoteOptions Options);
 
@@ -107,6 +111,8 @@ namespace SkreetOs
         string Allow(string computerUid, bool on);                             // whether that PC may control the hub. null = done, else why not
         RemoteUploads Files { get; }                                           // where files wait for the command they go with
         bool TakesFiles(string chatUid);
+        RemoteUsage Usage(string computerUid) => null;                         // as that PC last sent it. null = no such PC
+        IReadOnlyList<RemoteComputerUsage> AllUsage() => Array.Empty<RemoteComputerUsage>();   // each PC's, in the order of State's computers
     }
 
     // MainWindow implements it (MainWindow.Remote.cs), and so does the Linux app (linux/app/WebHost.cs); tests use a fake. Called from server threads: the host marshals.

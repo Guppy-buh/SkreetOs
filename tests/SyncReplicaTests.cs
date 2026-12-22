@@ -168,7 +168,8 @@ static class SyncReplicaTests
         {
             new SyncComputer("Home " + odd, "Windows", "1.2", new SyncKeyBlock(1, 4999), [new SyncInstalledAgent("claude", "Claude")]), new SyncProject("app", "APP", "app", "host.test/team/app"),
             NewTask("APP-001", odd, odd), new SyncAgent(Guid.NewGuid(), null, "claude", null, "high", "auto", odd, odd, Now), new SyncSchedule(Guid.NewGuid(), Now, "daily", "claude", true),
-            new SyncNeed(null, "claude", "why", odd, Now, Now), new SyncOrchestratorMessage("you", odd, Now.AddTicks(1234567)), new SyncChat("1", "codex", null, odd, Guid.NewGuid(), null, Now, Now, null)
+            new SyncNeed(null, "claude", "why", odd, Now, Now), new SyncOrchestratorMessage("you", odd, Now.AddTicks(1234567)), new SyncChat("1", "codex", null, odd, Guid.NewGuid(), null, Now, Now, null),
+            new SyncUsage(true, odd, Now, [new SyncPlanUsage("claude", odd, 12.5, Now)], [new SyncTokenUsage("claude", "Today", 5)], [new SyncDayUsage(DateOnly.FromDateTime(Now), 5)], [new SyncModelUsage(odd, 5)])
         }) owner.Set(data);
         Check(owner.Now.Count == SyncData.Types.Count, "each type is tried");
         var file = NewFile("types");
@@ -183,7 +184,7 @@ static class SyncReplicaTests
         {
             Equal(copy, owner, "after a restart");
             var (at, counts) = copy.Summary(owner.Owner);
-            Check(copy.Owners().Single() == owner.Owner && at == Now && counts.Count == 8 && counts.Values.All(n => n == 1), "and its summary");
+            Check(copy.Owners().Single() == owner.Owner && at == Now && counts.Count == SyncData.Types.Count && counts.Values.All(n => n == 1), "and its summary");
             copy.Synced(owner.Owner, Now.AddMinutes(5));
             copy.Synced(Guid.NewGuid(), Now);
             Check(copy.Summary(owner.Owner).Synced == Now.AddMinutes(5) && copy.Owners().Count == 1, "up to date later on");

@@ -78,6 +78,8 @@ try
     Group("Sync commands");
     await SyncPeersTests.Run(temp);
     Group("Sync other computers");
+    await SyncUsageTests.Run(temp);
+    Group("Sync usage");
     await SyncPairingTests.Run(temp);
     Group("Sync pairing");
     HandedPort();

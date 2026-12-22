@@ -130,6 +130,7 @@ namespace SkreetOs
         {
             var change = SyncId.FromDatabase(at.ChangeId);
             if (Computer(at.Rev, change) is ISyncRecord me) yield return me;
+            if (Usage(at.Rev, change) is ISyncRecord usage) yield return usage;
             foreach (var kind in Kinds)
                 for (long last = 0; ;)
                 {
@@ -147,6 +148,7 @@ namespace SkreetOs
         {
             if (Id(line.Uid) is not Guid uid || Id(line.ChangeId) is not Guid change) return null;
             if (line.Type == "computer") return uid == owner ? Computer(line.Rev, change) : null;
+            if (line.Type == "usage") return uid == owner ? Usage(line.Rev, change) : null;
             if (Kinds.FirstOrDefault(k => k.Type == line.Type) is not Kind kind) return null;
             if (line.Deleted) return kind.Make(uid, owner, line.Rev, change, null);
             var row = Safely(() => store.Db.Query(kind.Sql + "x.uid = ?", line.Uid)).FirstOrDefault();
@@ -158,6 +160,14 @@ namespace SkreetOs
             if (Safely(store.Self) is not string saved) return null;
             try { return new SyncRecord<SyncComputer>(owner, owner, rev, change, false, JsonSerializer.Deserialize<SyncComputer>(saved, JsonSerializerOptions.Web)); }
             catch (Exception ex) when (ex is JsonException or ArgumentNullException) { return null; }   // edited by hand; Prepare writes it again
+        }
+
+        // What this computer measures about usage, as last saved (SkreetStore.SaveUsage). Null before the first scan, and on a computer that measures none.
+        ISyncRecord Usage(long rev, Guid change)
+        {
+            if (store.Usage() is not string saved) return null;
+            try { return JsonSerializer.Deserialize<SyncUsage>(saved, JsonSerializerOptions.Web) is SyncUsage u ? new SyncRecord<SyncUsage>(owner, owner, rev, change, false, u) : null; }
+            catch (Exception ex) when (ex is JsonException or ArgumentNullException) { return null; }
         }
 
         // ---------------- from rows to records ----------------

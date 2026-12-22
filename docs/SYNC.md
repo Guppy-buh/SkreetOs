@@ -99,6 +99,7 @@ data        the fields below
 | `need` | task uid, agent, reason, text, created, resolved | `needs_you` |
 | `orchestratorMessage` | role, text, time | `orchestrator_messages` |
 | `chat` | name, provider, model, title, task uid, project uid, created, last active, closed | a new `chats` table, kept up to date from the open panes (`PaneState`, `Agent`) |
+| `usage` | available, reason, updated, plan windows (tool, window name, used percent, resets at), tokens (tool, period, count), tokens per day, top models (model, count). Its uid is the computer's own deviceId | the app's last scan, as its own `GET /api/usage` gives it ([section 20](#20-usage-per-pc)) |
 
 `repo` must have any user name, password or token removed. If it can't be parsed, it's left out.
 
@@ -132,7 +133,7 @@ detail of an approval goes only to a PC that can answer it.
 | Never syncs | Why |
 |---|---|
 | `~/.claude`, `~/.codex`, `~/.gemini`, `~/.claude.json`, git credentials, SSH keys, environment variables, MCP settings | Sign-ins and keys. You sign in on each computer yourself |
-| Account names, emails, plans, usage and limits | They identify an account |
+| Account names, emails and plan names | They identify an account. Usage numbers do sync, as the `usage` record ([section 20](#20-usage-per-pc)): counts, percentages and times only |
 | Hook tokens, device tokens, token hashes, paired device lists, private keys | Access to SkreetOs itself |
 | `config.json` as a whole, and every setting in it | Paths, windows, permission modes and devices belong to one computer (**D5**) |
 | Repository files, worktrees, patches, worktree archives, and diffs as stored data | Code moves through git only. The one exception is viewing a task's changes on the phone, or the hub's own on a PC you allowed, passed through live and never stored ([7.9](#79-viewing-a-tasks-changes), **D6**) |
@@ -1060,3 +1061,25 @@ The protocol is 1.4, and the database version 10. A 1.3 PC or hub keeps syncing 
 - **Whoever can use the hub's terminal as that profile's user** can also allow a PC. That user could already do anything on the hub.
 - **By hand** ([12.5](#125-on-the-real-machines)): checks 4, 5, 6 and 9 were skipped by choice. The ones worth doing now are 7 and 8, and trying a
   PC that isn't allowed, then allowed, then taken back.
+
+## 20. Usage per PC
+
+Each PC sends what Settings → Usage measures, so the hub knows every PC's usage and a page can show it (the web app's Usage tab).
+
+- **What goes.** The `usage` record ([4.1](#41-stored-records)): the same numbers as that PC's own `GET /api/usage` (`UsageReport.ForPhone`). Plan
+  windows are a percentage and a reset time; the rest are token counts by tool and period, by day (14 days) and by model (top 8). No account
+  name, email or plan name. Text goes through `SecretFilter` like any record, lists are capped at 100, and numbers can't be negative.
+- **When.** After each scan, while the PC is paired (`SyncPc.ShareUsage`, from `MainWindow.ShareUsage`). A change is listed only when the numbers
+  changed, or their time is 15 minutes newer, so an idle PC adds next to nothing. The PC keeps it in memory only (`SkreetStore.SaveUsage`): each
+  scan makes it again, so it needs no table, and after a start it goes with the first scan.
+- **On the hub.** It's kept in that PC's copy like any record, so it stays while the PC is away and after the hub starts again, and goes when the
+  PC is removed. The profile's other PCs get it in their copies too; Windows doesn't show it yet.
+- **For a page**, on the hub's phone port, with the same bearer token as the rest of `/api/v2`:
+  - `GET /api/v2/usage`: one entry per PC, in the order of `state`'s computers:
+    `[{ computer, name, online, lastSeenUtc, usage }]`, where `usage` has the form of `GET /api/usage`:
+    `{ available, reason, updated, plan: [{tool, name, usedPercent, resetsAt}], tokens: [{tool, period, tokens}], daily: [{date, tokens}], models: [{model, tokens}] }`.
+  - `GET /api/v2/computers/<uid>/usage`: one PC's `usage`. 404 for a uid that isn't one of the hub's PCs.
+  - The hub's own usage is its `GET /api/usage`. The Linux app measures none, and says so.
+- **Older versions.** A PC that doesn't send it (an older SkreetOs, or no scan yet) shows `available: false` with the reason *That PC hasn't sent
+  its usage yet*. An older hub doesn't know the type and skips it ([7.7](#77-versions)), so the protocol stays 1.4.
+

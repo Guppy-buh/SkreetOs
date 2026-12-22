@@ -730,7 +730,7 @@ if (args.Contains("--live-approvals")) await LiveApprovals.Run(temp.Path, args.C
 
 ChatPaneIdTests.Run(temp.Path); Console.WriteLine("Chat pane id checks passed.");
 
-// part: owner, copies, records1, records2, chats or commands, which don't depend on each other. Null: all of them.
+// part: owner, copies, records1, records2, chats, commands, peers or usage, which don't depend on each other. Null: all of them.
 static async Task RecordChecks(string folder, string part = null)
 {
     if (part is null or "owner") { await SyncOwnerTests.Run(folder); Console.WriteLine("Sync owner checks passed."); }
@@ -739,6 +739,7 @@ static async Task RecordChecks(string folder, string part = null)
     if (part is null or "chats") { await SyncChatsTests.Run(folder, () => new RemoteTests.FakeHost()); Console.WriteLine("Sync chat checks passed."); }
     if (part is null or "commands") { await SyncCommandsTests.Run(folder, () => new RemoteTests.FakeHost()); Console.WriteLine("Sync command checks passed."); }
     if (part is null or "peers") { await SyncPeersTests.Run(folder, () => new RemoteTests.FakeHost()); Console.WriteLine("Sync other computers checks passed."); }
+    if (part is null or "usage") { await SyncUsageTests.Run(folder); Console.WriteLine("Sync usage checks passed."); }
 }
 
 static async Task PairingChecks(string folder)

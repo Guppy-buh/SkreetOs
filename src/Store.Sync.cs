@@ -179,6 +179,22 @@ namespace SkreetOs
             });
         }
 
+        // The usage record as last saved, as JSON, or null (SyncPc.ShareUsage). Only in memory: every scan makes it again, so it needs no table, and
+        // after a start nothing is sent until the first scan. A change is logged only while tracking is on, so a PC that isn't paired adds no lines;
+        // when tracking starts, the first snapshot has it anyway.
+        string usage;
+        readonly object usageGate = new();
+        internal string Usage() { lock (usageGate) return usage; }
+        internal void SaveUsage(string uid, string data)
+        {
+            lock (usageGate)
+            {
+                if (usage == data) return;
+                Db.InTransaction(() => { if (Tracking) AddChange("usage", uid); return 0; });
+                usage = data;
+            }
+        }
+
         // repo: host/path only (SyncText.Repo), or null.
         internal void SetRepo(long project, string repo) => Db.Exec("UPDATE projects SET repo=? WHERE id=? AND repo IS NOT ?", repo, project, repo);
 

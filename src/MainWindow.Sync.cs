@@ -126,6 +126,19 @@ namespace SkreetOs
 
         void SyncNetworkChanged(object sender, EventArgs e) => sync.Hurry();
 
+        // What the hub hears of this PC's usage (Sync\SyncPc.cs): the numbers its phone gets from GET /api/usage, from the scan that just ran. Only
+        // while it's paired; SyncPc sends it only when something changed.
+        void ShareUsage()
+        {
+            if (sync == null) return;
+            var scan = last;
+            _ = Task.Run(() =>
+            {
+                try { if (sync.SharesUsage) sync.ShareUsage(new UsageReport(scan, DateTime.Now).ForPhone()); }
+                catch (Exception) { }   // the next scan tries again
+            });
+        }
+
         // Called once SkreetOs is up (App.OnStartup), never in --snapshot mode.
         internal void StartSync() => _ = DoSync(() => { sync.Start(); return Task.CompletedTask; });
 

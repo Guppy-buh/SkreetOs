@@ -42,7 +42,7 @@ static class SyncStoreTests
     static void MatchesRecords(string dir)
     {
         var tables = SkreetStore.Synced.ToDictionary(t => t.Type, t => t.Columns);
-        Check(tables.Keys.Append("computer").ToHashSet().SetEquals(SyncData.Types.Values), "the database and the records have the same types");   // a computer has no table
+        Check(tables.Keys.Append("computer").Append("usage").ToHashSet().SetEquals(SyncData.Types.Values), "the database and the records have the same types");   // a computer and its usage have no table
         // Where a field has another name than its column.
         var names = new Dictionary<string, string>
         {
@@ -50,7 +50,7 @@ static class SyncStoreTests
             ["agent.task_uid"] = "task_id", ["agent.permission_mode"] = "permission", ["agent.updated"] = "updated_at", ["schedule.task_uid"] = "task_id", ["schedule.next_time"] = "fire_at",
             ["need.task_uid"] = "task_id", ["orchestratorMessage.time"] = "at", ["chat.task_uid"] = "task_id", ["chat.project_uid"] = "project_id", ["chat.created"] = "created_at", ["chat.last_active"] = "active_at", ["chat.closed"] = "closed_at"
         };
-        foreach (var (record, type) in SyncData.Types.Where(t => t.Value != "computer"))
+        foreach (var (record, type) in SyncData.Types.Where(t => t.Value is not ("computer" or "usage")))
         {
             var fields = record.GetProperties().Where(p => p.Name != "EqualityContract").Select(p => System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(p.Name))
                 .Select(f => names.GetValueOrDefault(type + "." + f, f));

@@ -148,7 +148,8 @@ internal abstract record SyncData
     internal static readonly IReadOnlyDictionary<Type, string> Types = new Dictionary<Type, string>
     {
         [typeof(SyncComputer)] = "computer", [typeof(SyncProject)] = "project", [typeof(SyncTask)] = "task", [typeof(SyncAgent)] = "agent",
-        [typeof(SyncSchedule)] = "schedule", [typeof(SyncNeed)] = "need", [typeof(SyncOrchestratorMessage)] = "orchestratorMessage", [typeof(SyncChat)] = "chat"
+        [typeof(SyncSchedule)] = "schedule", [typeof(SyncNeed)] = "need", [typeof(SyncOrchestratorMessage)] = "orchestratorMessage", [typeof(SyncChat)] = "chat",
+        [typeof(SyncUsage)] = "usage"
     };
 }
 
@@ -260,6 +261,76 @@ internal sealed record SyncChat(string Name, string Provider, string Model, stri
     public string Provider { get; } = SyncText.Clean(Provider);
     public string Model { get; } = SyncText.Clean(Model);
     public string Title { get; } = SyncText.Title(Title);
+}
+
+// What a computer measures about usage: the same numbers as its own GET /api/usage (UsageReport.ForPhone), so the hub can show each PC's
+// (docs/SYNC.md 4.1). One record per computer, with the computer's own id as its uid. No account name or email: plan windows are a percentage and
+// a time, the rest are token counts by tool, period, day and model. Lists are capped, numbers can't be negative or not a number.
+internal sealed record SyncUsage(bool Available, string Reason, DateTime? Updated, SyncPlanUsage[] Plan, SyncTokenUsage[] Tokens, SyncDayUsage[] Daily,
+    SyncModelUsage[] Models) : SyncData
+{
+    internal const int Most = 100;
+    // A record with only a newer time isn't sent again until it is this much newer.
+    internal static readonly TimeSpan Refresh = TimeSpan.FromMinutes(15);
+
+    public string Reason { get; } = SyncText.Clean(Reason);
+    public SyncPlanUsage[] Plan { get; } = Cap(Plan);
+    public SyncTokenUsage[] Tokens { get; } = Cap(Tokens);
+    public SyncDayUsage[] Daily { get; } = Cap(Daily);
+    public SyncModelUsage[] Models { get; } = Cap(Models);
+
+    static T[] Cap<T>(T[] list) where T : class => (list ?? Array.Empty<T>()).Where(x => x != null).Take(Most).ToArray();
+    internal static long Count(long n) => Math.Max(0, n);
+
+    internal static SyncUsage From(RemoteUsage u) => new(u.Available, u.Reason, u.Updated,
+        u.Plan?.Select(p => new SyncPlanUsage(p.Tool, p.Name, p.UsedPercent, p.ResetsAt)).ToArray(),
+        u.Tokens?.Select(t => new SyncTokenUsage(t.Tool, t.Period, t.Tokens)).ToArray(),
+        u.Daily?.Select(d => new SyncDayUsage(d.Date, d.Tokens)).ToArray(),
+        u.Models?.Select(m => new SyncModelUsage(m.Model, m.Tokens)).ToArray());
+
+    internal RemoteUsage ToRemote() => new(Available, Available ? null : Reason ?? "No usage reported yet", Updated,
+        Plan.Select(p => new RemotePlanUsage(p.Tool, p.Name, p.UsedPercent, p.ResetsAt)).ToList(),
+        Tokens.Select(t => new RemoteTokenUsage(t.Tool, t.Period, t.Tokens)).ToList(),
+        Daily.Select(d => new RemoteDayUsage(d.Date, d.Tokens)).ToList(),
+        Models.Select(m => new RemoteModelUsage(m.Model, m.Tokens)).ToList());
+
+    // Whether what was sent (JSON, as Data gives it) still says the same: the same numbers, and a time that isn't Refresh older.
+    internal bool SameAs(string sent)
+    {
+        if (sent == null) return false;
+        try
+        {
+            var before = JsonSerializer.Deserialize<SyncUsage>(sent, JsonSerializerOptions.Web);
+            if (before == null || Updated - before.Updated >= Refresh || before.Updated - Updated >= Refresh || Updated.HasValue != before.Updated.HasValue) return false;
+            return JsonSerializer.Serialize(this with { Updated = null }, JsonSerializerOptions.Web) == JsonSerializer.Serialize(before with { Updated = null }, JsonSerializerOptions.Web);
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException) { return false; }
+    }
+}
+
+internal sealed record SyncPlanUsage(string Tool, string Name, double UsedPercent, DateTime? ResetsAt)
+{
+    public string Tool { get; } = SyncText.Clean(Tool);
+    public string Name { get; } = SyncText.Clean(Name);
+    public double UsedPercent { get; } = double.IsFinite(UsedPercent) ? Math.Clamp(UsedPercent, 0, 1000) : 0;
+}
+
+internal sealed record SyncTokenUsage(string Tool, string Period, long Tokens)
+{
+    public string Tool { get; } = SyncText.Clean(Tool);
+    public string Period { get; } = SyncText.Clean(Period);
+    public long Tokens { get; } = SyncUsage.Count(Tokens);
+}
+
+internal sealed record SyncDayUsage(DateOnly Date, long Tokens)
+{
+    public long Tokens { get; } = SyncUsage.Count(Tokens);
+}
+
+internal sealed record SyncModelUsage(string Model, long Tokens)
+{
+    public string Model { get; } = SyncText.Clean(Model);
+    public long Tokens { get; } = SyncUsage.Count(Tokens);
 }
 
 internal sealed record SyncMessage(string Role, string Speaker, string Text, DateTime? Time, IReadOnlyList<string> Tools)

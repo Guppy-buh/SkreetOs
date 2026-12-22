@@ -138,6 +138,7 @@ namespace SkreetOs
                 // The watcher runs first: it also sets each session's status tone, which the lists below show.
                 try { WatchForEvents(); } catch { }
                 ApplyResult();
+                ShareUsage();   // MainWindow.Sync.cs: the hub's Usage tab
             }
             catch (Exception ex)
             {

@@ -262,6 +262,8 @@ namespace SkreetOs
                     await Copied(c, o.Messages(id, long.TryParse(c.Request.Query["before"], out var before) ? before : null));
                     break;
                 case "GET v2 computers * orchestrator" when others is IRemoteComputers o: await Copied(c, o.Orchestrator(id)); break;
+                case "GET v2 usage" when others is IRemoteComputers o: await Send(c, 200, o.AllUsage()); break;
+                case "GET v2 computers * usage" when others is IRemoteComputers o: await Copied(c, o.Usage(id)); break;
                 case "GET v2 tasks * changes" when others is IRemoteComputers o: await Passed(c, await o.TaskChanges(id)); break;
                 case "GET v2 tasks * diff" when others is IRemoteComputers o:
                     if (!RemoteDiffs.IsId(c.Request.Query["file"])) await Error(c, 400, "Pick a file from the task's changes.");

@@ -436,6 +436,30 @@ namespace SkreetOs
             try { pausing?.Cancel(); } catch (ObjectDisposedException) { }
         }
 
+        // What this PC measures about usage (UsageReport.ForPhone, the same as its own GET /api/usage), for the hub's Usage tab. It goes as the usage
+        // record (docs/SYNC.md 4.1), and only when its numbers changed or its time is SyncUsage.Refresh newer, so a scan with nothing new adds no change.
+        // Does nothing without a confirmed pairing. On any thread; a busy database just waits for the next scan.
+        public bool SharesUsage
+        {
+            get
+            {
+                try { return store is { RecordsReady: true } && store.Binding() is { Binding.Confirmed: true }; }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException) { return false; }
+            }
+        }
+
+        public void ShareUsage(RemoteUsage usage)
+        {
+            if (usage == null || !SharesUsage || device() is not string id || !SkreetStore.IsUid(id)) return;
+            try
+            {
+                var now = SyncUsage.From(usage);
+                if (now.SameAs(store.Usage())) return;
+                store.SaveUsage(id, JsonSerializer.Serialize(now, JsonSerializerOptions.Web));
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException) { }
+        }
+
         SyncOwner own;
 
         SyncOwner Prepare(string id)

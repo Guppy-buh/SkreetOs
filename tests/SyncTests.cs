@@ -291,6 +291,7 @@ internal static class SyncTests
         Round("need", new SyncNeed(null, "a", "decision", "Which one?", when, null));
         Round("orchestratorMessage", new SyncOrchestratorMessage("you", "Hello", when));
         Round("chat", new SyncChat(null, "claude", null, "T", id, null, when, when, null));
+        Round("usage", new SyncUsage(true, null, when, [new SyncPlanUsage("claude", "5 hours", 12.3, when)], [new SyncTokenUsage("claude", "Today", 5)], [new SyncDayUsage(new DateOnly(2026, 12, 20), 5)], [new SyncModelUsage("opus", 5)]));
         Check(Throws(() => new SyncRecord<SyncData>(id, owner, 1, id, false, new SyncOrchestratorMessage("you", "x", when))), "a record of no type in particular can't be made");
         Check(SyncData.Types.Keys.ToHashSet().SetEquals(typeof(SyncData).Assembly.GetTypes().Where(t => t.BaseType == typeof(SyncData))), "every record type has its name");
 

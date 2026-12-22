@@ -410,7 +410,7 @@ static class OthersLive
             Check(!On<Button>("SendBtn").IsEnabled && fake.Orders.Count == n + 1, "nor with a space more");
             input.Text = "Draw Charon too, please";
             Check(On<Button>("SendBtn").IsEnabled, "but something else can");
-            input.Text = "Draw Charon too";
+            input.Text = "Draw Charon too ";
             Shoot("dark-21-answer-lost");
             Call(w, "SetTaskRail", true);
             Until(() => Words(rail).Contains("has no answer yet"), "the line in the rail");
@@ -532,6 +532,13 @@ static class OthersLive
             Check(!On<Button>("RenameBtn").IsEnabled, "nor a second one begun");
             Until(() => On<Button>("RenameBtn").IsEnabled, "the answer");
             fake.OrderTakes = TimeSpan.Zero;
+            Click(On<Button>("RenameBtn"));
+            int renames = fake.Orders.Count;
+            On<TextBox>("RenameBox").Text = new string('x', 150) + " and what comes after it";
+            Press(On<TextBox>("RenameBox"), Key.Enter);
+            Wait(0.2);
+            Check(fake.Orders.Count == renames && On<TextBox>("RenameBox").Text.Length > 160 && On<TextBlock>("TaskSaid").Text.StartsWith("The title is too long"), "a title that's too long isn't cut and sent here either");
+            Press(On<TextBox>("RenameBox"), Key.Escape);
 
             // The yes was taken back while a new task waited: its text isn't lost.
             var prompt = In<TextBox>("PromptBox");
@@ -582,7 +589,20 @@ static class OthersLive
             In<TextBox>("TitleBox").Text = "Both camps";
             Until(() => In<TextBlock>("Problem").Text == OthersText.FiledAlready, "that the hub has it");
             Check(sheet.IsOpen && In<TextBox>("TitleBox").Text == "Both camps", "another title isn't thrown away");
+            In<TextBox>("TitleBox").Text = "";
+
+            // Closed twice before the answer.
+            prompt.Text = "Paint the Hildas";
+            Click(In<Button>("SubmitBtn"));
+            sheet.Close();
+            New(1);
+            prompt.Text = "Paint the Hildas";
+            sheet.Close();
+            Check(sheet.Drafts.Get(null)?.Prompt == "Paint the Hildas", "kept while nobody knows");
+            Until(() => sheet.Drafts.Get(null) == null, "the draft gone once the hub has it");
             fake.OrderTakes = TimeSpan.Zero;
+            New(1);
+            prompt.Text = "Paint something else";
 
             // A title is never cut before it's looked at.
             In<TextBox>("TitleBox").Text = new string('x', 130) + " password=Tr0ub4dor&3xyzabcde and more words after it";

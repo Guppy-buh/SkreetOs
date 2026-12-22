@@ -33,7 +33,7 @@ namespace SkreetOs
         bool forHub;                // the hub was picked since the sheet opened, or its text was for the hub before
         HubTask kept;               // what the draft was, when it was for the hub
 
-        const int MostTitle = 160;
+        internal const int MostTitle = 160;
         bool OnHub => hub != null;
         RemoteComputer Hub => others is { Paired: true } ? others.Now?.Hub?.Computer : null;
 
@@ -69,7 +69,6 @@ namespace SkreetOs
                 if (!OthersText.Taken(c)) { hubSent[id] = task; if (shown) ShowProblem(OthersText.Said(c, Hub?.Name ?? "the hub")); continue; }
                 if (OthersText.OnItsWay(c)) hubSent[id] = task;
                 Filed(task);
-                if (!IsOpen && kept == task) { kept = null; unsaved = null; Drafts.Remove(null); }   // only the very same one
             }
         }
 
@@ -168,7 +167,7 @@ namespace SkreetOs
             if (t.Prompt == "") { ShowProblem("Write what the task is about."); PromptBox.Focus(); return; }
             if (t.Prompt.Length > RemoteServer.MaxText) { ShowProblem($"This is too long for the hub: {t.Prompt.Length:N0} characters, and the most is {RemoteServer.MaxText:N0}."); PromptBox.Focus(); return; }
             // Never shortened here: what's cut off could be what shows that it holds a key.
-            if (t.Title.Length > MostTitle) { ShowProblem($"The title is too long: {t.Title.Length:N0} characters, and the most is {MostTitle}."); TitleBox.Focus(); return; }
+            if (t.Title.Length > MostTitle) { ShowProblem(OthersText.LongTitle(t.Title)); TitleBox.Focus(); return; }
             if (!OthersText.Usable(c)) { ShowProblem(OthersText.Problem(c)); return; }
             if (t.Project == null) { ShowProblem($"{c.Name} has no projects yet. Start one there first."); return; }
 
@@ -237,6 +236,7 @@ namespace SkreetOs
         // The hub has it, and the sheet was closed and filled in again meanwhile: the same isn't left there to be filed once more.
         void Filed(HubTask t)
         {
+            if (!IsOpen && kept == t) { kept = null; unsaved = null; Drafts.Remove(null); }   // its draft too, but only the very same one
             if (!IsOpen || !OnHub || hubSending) return;
             var now = Filled();
             if (now.Prompt != t.Prompt || now.Project != t.Project) return;

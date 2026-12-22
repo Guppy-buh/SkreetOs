@@ -248,7 +248,7 @@ namespace SkreetOs
             {
                 // Taken: only now it leaves the box, and it's still known here in case the hub says no later.
                 if (OthersText.OnItsWay(done)) sent[done.Id] = new SentText(chat.Uid, text, files);
-                if (d.Text != text) return;   // the answer got lost and came later: by now you wrote something else
+                if (d.Text.Trim() != text.Trim()) return;   // the answer got lost and came later: by now you wrote something else
                 d.Text = "";
                 d.Files.RemoveAll(files.Contains);
                 if (copy?.Uid != chat.Uid) return;

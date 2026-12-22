@@ -310,7 +310,7 @@
                             <DockPanel x:Name="RenameRow" Margin="0,6,0,0" Visibility="Collapsed">
                                 <Button DockPanel.Dock="Right" Content="Cancel" Style="{StaticResource Act}" Margin="6,0,0,0" Click="RenameCancel_Click"/>
                                 <Button x:Name="RenameSave" DockPanel.Dock="Right" Content="Rename" Style="{StaticResource Act}" Margin="6,0,0,0" Click="RenameSave_Click"/>
-                                <TextBox x:Name="RenameBox" MaxLength="160" PreviewKeyDown="RenameBox_KeyDown" AutomationProperties.Name="New title"/>
+                                <TextBox x:Name="RenameBox" PreviewKeyDown="RenameBox_KeyDown" AutomationProperties.Name="New title"/>
                             </DockPanel>
                             <TextBlock x:Name="TaskWhere" Style="{StaticResource Small}" Margin="0,4,0,0"/>
                             <WrapPanel x:Name="TaskActions" Margin="0,12,0,0">

@@ -213,8 +213,9 @@ namespace SkreetOs
         async void SaveName()
         {
             if (OpenTask is not RemoteOtherTask t || renaming != t.Uid) return;
-            var title = Util.OneLine(RenameBox.Text ?? "", 160).Trim();
+            var title = Util.OneLine(RenameBox.Text ?? "", int.MaxValue);   // never cut: what's cut off could be what shows that it holds a key
             if (title == renamingFrom) { StopRenaming(); return; }
+            if (title.Length > NewTaskSheet.MostTitle) { Say(t.Uid, OthersText.LongTitle(title), true); RenderDetail(); return; }
             if (title == "") { Say(t.Uid, "Write a title first.", true); RenderDetail(); return; }
             var done = await Ask("task.rename|" + t.Uid, t.Uid, new OtherOrder(t.Owner, "task.rename", new Dictionary<string, object> { ["task"] = t.Uid, ["title"] = title }, renamingFrom), RenameSave, RenameBox);
             if (done && renaming == t.Uid) StopRenaming();   // else what you typed stays in the box

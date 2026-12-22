@@ -100,6 +100,7 @@ static class SyncPairingTests
         public SyncPc Sync;
         public ILocalChats Local;   // counts from the next Restart
         public ICommandHost Host;   // that too
+        public TimeSpan AnswerWait = TimeSpan.FromSeconds(10);
         public string Folder => Path.GetDirectoryName(Store.FilePath);
         public string Uploads => Path.Combine(Folder, "phone");
 
@@ -113,7 +114,7 @@ static class SyncPairingTests
         // As after closing and starting SkreetOs again: only what was saved is left. The copy goes through JSON, as config.json does.
         public void Restart(string protocol = SyncRules.Protocol) => Sync = new SyncPc(Store, () => Kind, () => Device, Vault,
             () => JsonSerializer.Deserialize<SyncBinding>(JsonSerializer.Serialize(Copy)), b => Copy = b)
-            { Protocol = protocol, Every = TimeSpan.FromMilliseconds(20), EveryLive = TimeSpan.FromMilliseconds(20), Local = Local, Host = Host, CommandFiles = Uploads, Pause = async (wait, stop) => { Retries++; lock (Waits) Waits.Add(wait); await Task.Delay(20, stop); } };
+            { Protocol = protocol, Every = TimeSpan.FromMilliseconds(20), EveryLive = TimeSpan.FromMilliseconds(20), Local = Local, Host = Host, CommandFiles = Uploads, Others = new SyncOthers { AnswerWait = AnswerWait }, Pause = async (wait, stop) => { Retries++; lock (Waits) Waits.Add(wait); await Task.Delay(20, stop); } };
 
         public string State => Dump(Store) + Vault.Token + JsonSerializer.Serialize(Copy);
 
@@ -150,6 +151,7 @@ static class SyncPairingTests
         public DateTime Now = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         public SyncHub Sync;
         public ICommandHost Host;   // for what the phone asks of the hub itself; counts from the next Restart
+        public ILocalChats Local;   // the hub's own open chats; that too
         public string Files => Path.Combine(Path.GetDirectoryName(Store.FilePath), "sync", "files");
 
         Hub(Profile kind, string keyFile)
@@ -177,6 +179,7 @@ static class SyncPairingTests
             }
             Sync = new SyncHub(Store, Kind, Device, KeyFile, "test", () => Now) { Protocol = protocol, Every = TimeSpan.FromMilliseconds(20) };
             Sync.Commands.Wait = TimeSpan.FromMilliseconds(100);
+            Sync.Peers.Local = Local;
             if (Host != null) Sync.Commands.Serve(Host, Path.Combine(Path.GetDirectoryName(Store.FilePath), "phone"));
             await Sync.StartAsync(new[] { IPAddress.Loopback }, port, "local");
         }

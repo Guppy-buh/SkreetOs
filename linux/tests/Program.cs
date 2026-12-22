@@ -76,6 +76,8 @@ try
     Group("Sync chats");
     await SyncCommandsTests.Run(temp);
     Group("Sync commands");
+    await SyncPeersTests.Run(temp);
+    Group("Sync other computers");
     await SyncPairingTests.Run(temp);
     Group("Sync pairing");
     HandedPort();

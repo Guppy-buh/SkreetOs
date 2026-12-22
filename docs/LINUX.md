@@ -253,9 +253,14 @@ sudo -u skreetos-personal env -i HOME=/home/skreetos-personal XDG_RUNTIME_DIR=/r
 6. The phone can only look at the PC until you click **Allow control from my phone** on that card. Then it can start, message and stop
    agents, answer approvals, change tasks and look at changed code there. What you ask while the PC is off waits on the hub. **Stop
    control from my phone** turns it off at once.
+7. The PC shows this hub's tasks and chats, and those of your other PCs of the profile. It can only look at them until you allow it to
+   use the hub: on the hub's page on your phone, open **Tasks**, scroll down to **PCs that may control this hub**, and tap **Allow…** at
+   that PC. Anyone at that PC can then start, message and stop agents on the hub, answer their permission requests, change its tasks
+   and look at changed code. **Take back** there ends it at once. Your other PCs stay view-only in Windows; the phone can control them.
 
 The same command with `--list-pcs` instead of `--pair-pc` shows the paired PCs, their ids, when each last synced and how much of it
-is copied here. `--remove-pc ID` cuts one off at once and deletes its copies on the hub. The copies are in `sync/replica.db` in the
+is copied here, and whether it may control this hub. `--allow-pc ID` and `--forbid-pc ID` give and take back that yes, as the phone's
+page does. `--remove-pc ID` cuts one off at once and deletes its copies on the hub. The copies are in `sync/replica.db` in the
 hub's data folder.
 
 To undo the ports:
@@ -344,6 +349,7 @@ only the browser tab doesn't; start SkreetOs again to get the tab back.
 | `--listen tailscale` or `all` | let your phone connect: over Tailscale, or also your home network (remembered; `--listen local` undoes it) |
 | `--pair` | print an address and a code for the phone |
 | `--pair-pc`, `--list-pcs`, `--remove-pc ID` | pair a Windows PC with this SkreetOs, show the paired ones with their last sync, cut one off and delete its copies |
+| `--allow-pc ID`, `--forbid-pc ID` | let a paired PC control this SkreetOs, and take that back |
 | `--sync-port N` | accept PCs on this port, from this computer only: for trying pairing out |
 | `--build`, `--no-build`, `--test` | build only · start the last good build · run the Linux checks |
 

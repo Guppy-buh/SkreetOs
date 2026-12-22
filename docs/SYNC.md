@@ -1,10 +1,12 @@
 # SkreetOs sync: design
 
-**Status: steps 1 to 5 of [section 14](#14-order-of-work) are built: the groundwork, pairing a PC with a hub while refusing the wrong
+**Status: all six steps of [section 14](#14-order-of-work) are built: the groundwork, pairing a PC with a hub while refusing the wrong
 profile, read-only copies of projects, tasks and chat details, and on the hub's phone page the live state and, after you say yes once,
 the messages of a PC's chats. After another yes on that PC, the phone can also use it: message, start and stop agents, answer
-approvals, and change tasks.** Sections [15](#15-what-step-2-built), [16](#16-what-step-3-built), [17](#17-what-step-4-built) and
-[18](#18-what-step-5-built) say where that stops short of this design. It describes how a Windows PC, the always-on Linux hub (the Steam
+approvals, and change tasks. The Windows app shows the hub and the profile's other PCs, and can use the hub, and only the hub, once you
+allow that PC on the hub's phone page.** Sections [15](#15-what-step-2-built), [16](#16-what-step-3-built), [17](#17-what-step-4-built),
+[18](#18-what-step-5-built) and [19](#19-what-step-6-built) say where that stops short of this design. The checks on the real machines
+([12.5](#125-on-the-real-machines)) that nobody has done yet are listed in section 19. It describes how a Windows PC, the always-on Linux hub (the Steam
 Machine) and the phone share one profile's tasks and chats. A later wave implements it. Choices that belong to you are
 marked **D1** to **D10** and collected in [section 13](#13-decisions), which also records the ones you've settled.
 
@@ -109,7 +111,8 @@ newest 500 messages of each chat that was active in the last 30 days (**D4**).
 Chats from terminals, IDEs and the desktop apps, which Windows shows in its session browser, don't sync (**D4**).
 
 **Only after a yes.** A PC copies no chat messages until you click *Also copy chat messages* on its SkreetOs hub card. It asks once
-for each pairing ([section 17](#17-what-step-4-built)).
+for each pairing ([section 17](#17-what-step-4-built)). Whether the profile's other PCs may show them too is part of that question since
+step 6, and a PC that said yes before is asked again for that part ([section 19](#19-what-step-6-built)).
 
 ### 4.3 Live only
 
@@ -121,6 +124,9 @@ Sent while connected, held in memory, never written to a replica, gone when the 
   agent, when it expires
 - whether the orchestrator is busy or watching
 
+The hub passes these on to the profile's other PCs too, and tells them the same about itself. There they're also only in memory. The
+detail of an approval goes only to a PC that can answer it.
+
 ### 4.4 Never
 
 | Never syncs | Why |
@@ -129,7 +135,7 @@ Sent while connected, held in memory, never written to a replica, gone when the 
 | Account names, emails, plans, usage and limits | They identify an account |
 | Hook tokens, device tokens, token hashes, paired device lists, private keys | Access to SkreetOs itself |
 | `config.json` as a whole, and every setting in it | Paths, windows, permission modes and devices belong to one computer (**D5**) |
-| Repository files, worktrees, patches, worktree archives, and diffs as stored data | Code moves through git only. The one exception is viewing a task's changes on the phone, passed through live and never stored ([7.9](#79-viewing-a-tasks-changes), **D6**) |
+| Repository files, worktrees, patches, worktree archives, and diffs as stored data | Code moves through git only. The one exception is viewing a task's changes on the phone, or the hub's own on a PC you allowed, passed through live and never stored ([7.9](#79-viewing-a-tasks-changes), **D6**) |
 | CLI transcript files and CLI session ids | Transcripts hold full tool output. Only the fields in 4.2 leave the computer |
 | `runs`, `events`, logs, database files and backups | Local history and diagnostics |
 | Context facts (`context/*.md`), agent definitions, plugins, automations and their output | Not in the first version (**D5**) |
@@ -413,7 +419,8 @@ records takes the same path without the network. While a PC is offline, its own 
 **State**, shown to the sender: Waiting → Delivered → Done, Refused, Not sent, Expired, Cancelled or Unknown.
 
 **Control has to be allowed.** A PC does nothing the hub asks until you click **Allow control from my phone** on its hub card
-([18](#18-what-step-5-built)). The PC checks that itself, for every command.
+([18](#18-what-step-5-built)). The PC checks that itself, for every command. The hub does nothing a PC asks until you allow that PC on
+the hub's phone page, and passes nothing on from one PC to another ([19](#19-what-step-6-built)).
 
 **At most once.** The owner keeps every started id and its result for 30 days, which is longer than any command lives, and
 such an id never runs twice. Changes to the database are saved together with their result. Starting or messaging an agent
@@ -967,3 +974,83 @@ The protocol is 1.3. A 1.2 PC or hub keeps syncing with a 1.3 one; the phone or 
 - **A failed start** of a new task leaves the task there, and the phone says so: start its agent from the task.
 - **At most 100 commands** wait for one computer.
 - **Finished commands** are listed for 24 hours. The PC keeps ids and results for 30 days.
+
+## 19. What step 6 built
+
+The Windows app shows the tasks and chats of every computer in the profile, and can use the hub.
+
+| Computer | In Windows |
+|---|---|
+| This PC | As before |
+| The hub | See its tasks, chats, approvals and questions. Use it once you've allowed this PC there |
+| Your other PCs of the profile | See them. Only the phone can control them |
+
+Nothing moves by itself. A new task runs on this PC unless you pick the hub in **New task**.
+
+| File | What it does |
+|---|---|
+| `src/Sync/SyncPeers.cs` | The hub: passes on what it and its PCs are doing, and the messages of a chat someone opened |
+| `src/Sync/SyncOthers.cs` | The PC: keeps what it hears in memory, reads the copies, and sends orders to the hub |
+| `src/Sync/SyncShown.cs` | Puts one computer's copies and live state together, for the phone's page and for Windows |
+| `src/Sync/SyncHubCommands.cs` | The hub: takes an order from a PC, or refuses it |
+| `src/OthersPage*.cs`, `src/MainWindow.Others.cs`, `src/Others*.cs` | The Windows screens |
+
+`tests/SyncPeersTests.cs` covers the protocol with a real connection, also in the Linux checks, and `tests/OthersTests.cs` and
+`tests/OthersLive.cs` the screens. `linux/tests` runs a PC's orders against the hub's real agents behind a pretend CLI.
+
+### A PC may use the hub after your yes there
+
+- **On the hub's phone page: Tasks → PCs that may control this hub.** Each paired PC is listed by name with **Allow…** or **Take back**. It's off until
+  you say yes, also for PCs that were paired before. `--allow-pc ID` and `--forbid-pc ID` in the hub's terminal do the same.
+- **It allows** whoever is at that PC to start, message and stop agents on the hub, answer their permission requests (once, never for the
+  whole chat), create and change its tasks, attach files, and look at the code its tasks changed.
+- **It never allows** choosing a model or permission mode, naming a folder, passing arguments to a CLI, changing a setting, using the hub's
+  orchestrator, or reaching another PC through the hub.
+- **The hub decides.** Only the phone's page and the hub's terminal can give the yes; no message from a PC can. Each yes has an id of its own
+  (`sync_computers.allowed`), every order carries it, and the hub checks it when the order arrives and again right before it's carried out.
+- **Taking it back** works at once. What that PC asked for and hasn't started ends as cancelled or *Not sent*, and its waiting files are
+  deleted. An agent that already works goes on. Removing the PC, or pairing it again, forgets the yes.
+- **An order that names any other computer than the hub** is refused, whatever yes it carries.
+
+### Seeing the other computers
+
+- **Messages** are asked for when someone opens a chat, and while it stays open. They're never written down on the PC that looks.
+- **A PC's messages** go to the other PCs only after a yes there that says so (`sync_binding.chat_others`). A PC that had said yes to the
+  phone alone is asked again, and nothing goes to other PCs until then. It can be turned off for the other PCs alone.
+- **The rest** (records, live state) goes to every PC of the profile, as section [4](#4-what-syncs-and-what-never-does) lists it. The question at pairing says so.
+- **Kept apart.** What belongs to another computer is never in this PC's database, so it can't count towards the agent limit, schedules,
+  worktree cleanup, alerts for this PC's panes, prompt routing or the orchestrator.
+
+### On the wire
+
+The protocol is 1.4, and the database version 10. A 1.3 PC or hub keeps syncing with a 1.4 one, and the app says which to update.
+
+| Message | Meaning |
+|---|---|
+| `allowed {on, grant}` | Hub to PC: whether you let it use the hub. First thing in a session, and when that changes |
+| `peer {owner, name, online, since, seen, copied, text, old, worked[], live}` | Hub to PC: one other computer, or the hub, as it is now. `text`: its messages may be asked for |
+| `chat.copy {owner, on, share}` | PC to hub: `share` is new, and says whether its messages may go to other PCs |
+| `chat.open {id, owner, chat, before, have}` and `chat.page` | PC to hub, when someone looks at a chat. `have`: what's already there, so nothing is sent twice |
+| `order {id, target, command, grant, args, expect, anyway, files[], draft}` and `ordered` | PC to hub: one command for the hub's own things, and whether it was taken |
+| `order.ask {id}` | PC to hub: what became of that id. Without its text |
+| `orders {list[]}` | Hub to PC: what that PC asked for and what became of it, without texts |
+| `view {id, view, task, file, control}` and `view.result` | As from the hub to a PC in step 5, now also from an allowed PC for the hub's tasks |
+| `POST /sync/files` | A file that goes with an order, over the same pinned connection. Refused without the yes |
+
+### Offline, and lost answers
+
+- **While the hub can't be reached** nothing can be sent to it, and the app says so. There's no waiting list on the PC.
+- **A lost answer:** the PC keeps the id and asks for its result when the hub is back. It never sends the order again by itself, and the hub
+  runs an id once.
+- **Text that looks like a key** asks **Edit** or **Send anyway** before it leaves the PC, and the hub looks again. Such text is never on a list, in a file or in a log.
+
+### Where this document left something open, or step 6 does less than it says
+
+- **The hub's orchestrator** can only be used on the phone. Windows shows what other computers' orchestrators said, no more.
+- **A chat has to be open on the hub** to get a message, as on a PC.
+- **Files** can be attached to a message to the hub.
+- **The mark "You, from" a PC** and its time are part of the open chat, like the phone's: after the hub starts again it's an ordinary message.
+- **The list of what a PC asked** is that PC's own. The phone doesn't show it, and the PC doesn't show the phone's.
+- **Whoever can use the hub's terminal as that profile's user** can also allow a PC. That user could already do anything on the hub.
+- **By hand** ([12.5](#125-on-the-real-machines)): checks 4, 5, 6 and 9 were skipped by choice. The ones worth doing now are 7 and 8, and trying a
+  PC that isn't allowed, then allowed, then taken back.

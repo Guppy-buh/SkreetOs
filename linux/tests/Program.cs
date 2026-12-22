@@ -64,6 +64,11 @@ try
     Group("Profile");
     if (OperatingSystem.IsWindows()) Skip("CLI lookup, nvm and npm links"); else { Clis(); Group("CLI lookup"); }
     if (OperatingSystem.IsWindows()) Skip("Hook copy: file modes and links"); else { Hooks(); Group("Hook copy"); }
+    // Before Database(): the orchestrator's in-memory check needs SkreetStore.Shared still unset.
+    OrchestratorTests.Run(temp);
+    Group("Orchestrator");
+    TaskLaunchTests.Run(temp);
+    Group("New task launch queue");
     Database();
     Group("Database");
     SyncStoreTests.Run(temp);

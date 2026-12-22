@@ -193,8 +193,10 @@ namespace SkreetOs
                         if (utc < DateTime.UtcNow.AddMinutes(-1)) return "✗ That time has passed";
                         var provider = ProviderOrDefault(a.Provider);
                         var prefs = App.Config.Tasks.For(provider);
-                        if (!string.IsNullOrWhiteSpace(a.Prompt)) SkreetStore.Try(s => s.SetPrompt(t.Id, a.Prompt));
-                        SkreetStore.Try(s => s.AddSchedule(t.Id, utc, "none", provider, prefs.Model, prefs.Effort, prefs.Permission));
+                        // Not SkreetStore.Try: that drops a failed write, and the orchestrator would then report ✓ for nothing.
+                        if (SkreetStore.Shared is not SkreetStore store) return "✗ The task database is unavailable";
+                        if (!string.IsNullOrWhiteSpace(a.Prompt)) store.SetPrompt(t.Id, a.Prompt);
+                        store.AddSchedule(t.Id, utc, "none", provider, prefs.Model, prefs.Effort, prefs.Permission);
                         RefreshTasks();
                         return $"✓ {t.Key} scheduled for {when:ddd d MMM HH:mm}";
                     }

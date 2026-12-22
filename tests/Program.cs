@@ -89,6 +89,14 @@ if (args.Contains("--remote"))
     return;
 }
 
+if (args.Contains("--usage"))
+{
+    await UsageTests.Run();
+    Console.WriteLine("Usage checks passed.");
+    if (args.Contains("--live")) await UsageTests.Live();   // this PC's own history files
+    return;
+}
+
 if (args.Contains("--secrets"))
 {
     SecretTests.Run();
@@ -659,6 +667,8 @@ await ProviderStatusTests.Run();
 Console.WriteLine("Provider status checks passed.");
 await RemoteTests.Run();
 Console.WriteLine("iPhone access checks passed.");
+await UsageTests.Run();
+Console.WriteLine("Usage checks passed.");
 if (args.Contains("--live-helper"))
     Console.WriteLine("Live helper: " + (await HelperModels.StatusPhrase("Please fix the tab order on the settings page and add a test") ?? "(no answer) " + HelperModels.LastError));
 

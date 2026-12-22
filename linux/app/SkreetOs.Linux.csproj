@@ -87,6 +87,7 @@
     <Compile Include="../../src/TaskRules.cs" LinkBase="Engine" />
     <Compile Include="../../src/Terminal/TerminalTypes.cs" LinkBase="Engine" />
     <Compile Include="../../src/ToolInfo.cs" LinkBase="Engine" />
+    <Compile Include="../../src/UsageReport.cs" LinkBase="Engine" />
     <Compile Include="../../src/Util.cs" LinkBase="Engine" />
     <Compile Include="../../src/WorktreeArchive.cs" LinkBase="Engine" />
     <Compile Include="../../src/WorktreeRestore.cs" LinkBase="Engine" />

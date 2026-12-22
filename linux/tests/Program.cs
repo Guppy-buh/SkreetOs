@@ -512,7 +512,10 @@ async Task Web()
     try
     {
         await Ask("state", expect: 401);
+        await Ask("usage", expect: 401);
         await Ask("pair", new { code = auth.NewCode(), name = "Test" });
+        var usage = await Ask("usage");   // this app measures none (docs/LINUX.md), and says so
+        Check(!usage.GetProperty("available").GetBoolean() && usage.GetProperty("reason").GetString() == "Usage is not available on this computer" && usage.GetProperty("plan").GetArrayLength() == 0, "Usage: " + usage);
         // P9: one browser, three independent sign-ins on the same host. Ports don't scope cookies, so a hub sets none and takes none.
         var personalAuth = new RemoteAuth();
         var workAuth = new RemoteAuth();

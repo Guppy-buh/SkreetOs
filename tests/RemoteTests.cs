@@ -213,7 +213,7 @@ internal static class RemoteTests
                     await Expect(200, "Manifest icon", icon.GetProperty("src").GetString());
 
             // Nothing without pairing.
-            foreach (var path in new[] { "state", "events", "tasks/1", "tasks/1/changes", "tasks/1/diff?file=0123456789abcdef", "agents/a-1/messages", "nonsense" }) await Expect(401, "Unpaired GET " + path, "/api/" + path);
+            foreach (var path in new[] { "state", "events", "usage", "tasks/1", "tasks/1/changes", "tasks/1/diff?file=0123456789abcdef", "agents/a-1/messages", "nonsense" }) await Expect(401, "Unpaired GET " + path, "/api/" + path);
             foreach (var path in new[] { "tasks", "projects", "tasks/1/move", "tasks/1/launch", "agents/a-1/messages", "agents/a-1/files", "agents/a-1/discard", "agents/a-1/stop", "orchestrator", "needs/5/done", "approvals/ap1", "unpair" })
                 await Expect(401, "Unpaired POST " + path, "/api/" + path, new { text = "hi" }, r => { if (path.EndsWith("/files")) r.Content = Bytes(new byte[10]); });
             Check(!Directory.Exists(folder), "An unpaired phone writes nothing");
@@ -541,6 +541,7 @@ internal static class RemoteTests
         public volatile string Title = "First task";
         public bool Break;
         public string Prompt = "Do it";
+        public RemoteUsage Measured;   // null: a host that measures no usage (UsageTests)
         public readonly List<TaskItem> Reviewed = new();   // tasks with a worktree (RemoteDiffTests)
 
         Task<RemoteResult> Did(string call)
@@ -557,6 +558,7 @@ internal static class RemoteTests
             new[] { new RemoteApproval("ap1", "a-1", "Agent", "Bash", "Run it", "dir", "C:\\x", "Low", null, true, new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc)) },
             new RemoteOrchestrator(false, false, Array.Empty<RemoteMessage>()),
             new RemoteOptions(new[] { "C:\\x" }, "C:\\x", new[] { new RemoteProvider("claude", "Claude") }, "claude")));
+        Task<RemoteUsage> IRemoteHost.Usage() => Task.FromResult(Measured ?? RemoteUsage.None("Usage is not available on this computer"));
         public Task<RemoteTaskDetail> TaskDetail(long id) => Break ? throw new InvalidOperationException("secret detail")
             : Task.FromResult(id == 1 ? new RemoteTaskDetail(1, Prompt, null, "C:\\x") : null);
         public Task<RemoteChanges> TaskChanges(long id) => Task.FromResult(RemoteDiffs.List(Reviewed.FirstOrDefault(t => t.Id == id)));

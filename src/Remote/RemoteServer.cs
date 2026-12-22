@@ -280,6 +280,7 @@ namespace SkreetOs
                     c.Response.ContentType = "application/json; charset=utf-8";
                     await c.Response.WriteAsync("{" + string.Join(",", (await Sections()).Select(s => $"\"{s.Key}\":{s.Value}")) + "}", c.RequestAborted);
                     break;
+                case "GET usage": await Send(c, 200, await host.Usage()); break;
                 case "GET tasks *": await Found(c, await host.TaskDetail(number)); break;
                 case "GET tasks * changes": await Found(c, await host.TaskChanges(number)); break;
                 case "GET tasks * diff":   // ?file= an Id from that list, never a path

@@ -62,6 +62,10 @@ button.busy { pointer-events: none; opacity: .7; -webkit-text-fill-color: transp
 button.busy::after { position: absolute; inset: 0; margin: auto; }
 button.busy::after, .state.busy::before, #offline::before { content: ""; box-sizing: border-box; flex: none; width: 18px; height: 18px; border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
 #offline::before { width: 14px; height: 14px; }
+/* The spinner only while it's trying: offline waits for its next try, and good says it's back. */
+#offline:not([data-tone="connecting"])::before { content: none; }
+#offline[data-tone="good"] { color: var(--ok); }
+#offline #link-retry { min-height: 0; padding: 0 var(--sp-2); font-size: inherit; }
 @keyframes spin { to { rotate: 1turn; } }
 @keyframes fade { 50% { opacity: .3; } }
 /* The one thing to start from a list. */

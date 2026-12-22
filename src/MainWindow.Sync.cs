@@ -23,7 +23,8 @@ namespace SkreetOs
                 CredentialVault.For(Profiles.Current), () => App.Config.Sync,
                 b => Dispatcher.Invoke(() => { App.Config.Sync = b; App.Config.Save(); })) { Version = MainUpdates.InstalledRevision ?? "", Local = new OpenChats(this), Host = new PhoneCommands(this) };
             sync.Changed += () => Dispatcher.BeginInvoke(new Action(RenderSync));
-            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += SyncNetworkChanged;   // also when Windows wakes up
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += SyncNetworkChanged;   // often also when Windows wakes up, but not always
+            Microsoft.Win32.SystemEvents.PowerModeChanged += SyncPowerChanged;
             RenderSync();
             InitOthers(sync.Others);
         }
@@ -125,6 +126,7 @@ namespace SkreetOs
         }
 
         void SyncNetworkChanged(object sender, EventArgs e) => sync.Hurry();
+        void SyncPowerChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e) { if (e.Mode == Microsoft.Win32.PowerModes.Resume) sync.Hurry(); }
 
         // What the hub hears of this PC's usage (Sync\SyncPc.cs): the numbers its phone gets from GET /api/usage, from the scan that just ran. Only
         // while it's paired; SyncPc sends it only when something changed.
@@ -145,6 +147,7 @@ namespace SkreetOs
         internal void StopSync()
         {
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= SyncNetworkChanged;
+            Microsoft.Win32.SystemEvents.PowerModeChanged -= SyncPowerChanged;
             sync.Closing();   // before the chats close: what's queued in them from the phone comes again after the next start
             _ = sync.Stop();
         }
@@ -163,7 +166,7 @@ namespace SkreetOs
                     SyncState.Connected when s.UpToDate => $"Your {profile} hub at {row.Binding.Address} has a copy of everything it should have.{Last(s.Synced)}",
                     SyncState.Connected => $"Copying to your {profile} hub at {row.Binding.Address}…",
                     SyncState.Stopped => s.Message + Last(s.Synced),
-                    SyncState.Offline => $"{s.Message}{Last(s.Synced)} Your work here goes on, and changes are copied later. SkreetOs keeps trying.",
+                    SyncState.Offline => $"{s.Message}{Last(s.Synced)} Your work here goes on, and changes are copied later. {Next(s.Retry)}",
                     _ => $"Connecting to your {profile} hub at {row.Binding.Address}…"
                 });
             if (syncReplacing && syncProblem == null)
@@ -194,7 +197,8 @@ namespace SkreetOs
             // Also for a PC that isn't paired any more but still belongs to a hub that's gone.
             SyncPairedRow.Visibility = (paired || row is { Bound: true }) && !asking && !syncReplacing ? Visibility.Visible : Visibility.Collapsed;
             SyncUnpairBtn.Visibility = paired ? Visibility.Visible : Visibility.Collapsed;
-            SyncRetryBtn.Visibility = paired && s.State == SyncState.Stopped ? Visibility.Visible : Visibility.Collapsed;
+            SyncRetryBtn.Visibility = paired && s.State is SyncState.Stopped or SyncState.Offline ? Visibility.Visible : Visibility.Collapsed;
+            SyncRetryBtn.Content = s.State == SyncState.Offline ? "Try now" : "Try again";
             SyncCard.IsEnabled = !syncBusy;
             RenderChatText(paired && !asking && !syncReplacing && SkreetStore.Shared.ChatTextReady, s.State == SyncState.Connected);
             RenderControl(paired && !asking && !syncReplacing && SkreetStore.Shared.ControlReady, s.State == SyncState.Connected);
@@ -267,6 +271,9 @@ namespace SkreetOs
         static string Last(DateTime? synced) => synced is not DateTime at ? "" :
             " Last synced " + (at.ToLocalTime().Date == DateTime.Today ? "at " + at.ToLocalTime().ToString("t") : "on " + at.ToLocalTime().ToString("g")) + ".";
 
+        static string Next(DateTime? retry) => retry is DateTime at && at > DateTime.UtcNow
+            ? $"SkreetOs tries again by itself at {at.ToLocalTime():T}." : "SkreetOs keeps trying.";
+
         static string Count(long n, string what) => $"{n:N0} {what}{(n == 1 ? "" : "s")}";
 
         // One thing at a time. Whatever goes wrong is shown on the card, never thrown at the window.
@@ -332,6 +339,11 @@ namespace SkreetOs
             });
         }
 
-        void SyncRetry_Click(object sender, RoutedEventArgs e) => StartSync();
+        // Offline: the loop is waiting for its next try, so that try comes now. Stopped: the loop ended, so it starts again.
+        void SyncRetry_Click(object sender, RoutedEventArgs e)
+        {
+            if (sync.Status.State == SyncState.Offline) sync.Hurry();
+            else StartSync();
+        }
     }
 }

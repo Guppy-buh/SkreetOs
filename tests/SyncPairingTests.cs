@@ -58,6 +58,7 @@ static class SyncPairingTests
         await WrittenDownTwice();
         await WrongKey();
         await ComesAndGoes();
+        await Hurried();
         await HandedSocket();
         if (host != null) await OtherPort(host);
     }
@@ -101,6 +102,7 @@ static class SyncPairingTests
         public ILocalChats Local;   // counts from the next Restart
         public ICommandHost Host;   // that too
         public TimeSpan AnswerWait = TimeSpan.FromSeconds(10);
+        public Func<int, CancellationToken, Task> Hold;   // instead of the short pause before each new try, when set
         public string Folder => Path.GetDirectoryName(Store.FilePath);
         public string Uploads => Path.Combine(Folder, "phone");
 
@@ -114,7 +116,7 @@ static class SyncPairingTests
         // As after closing and starting SkreetOs again: only what was saved is left. The copy goes through JSON, as config.json does.
         public void Restart(string protocol = SyncRules.Protocol) => Sync = new SyncPc(Store, () => Kind, () => Device, Vault,
             () => JsonSerializer.Deserialize<SyncBinding>(JsonSerializer.Serialize(Copy)), b => Copy = b)
-            { Protocol = protocol, Every = TimeSpan.FromMilliseconds(20), EveryLive = TimeSpan.FromMilliseconds(20), Local = Local, Host = Host, CommandFiles = Uploads, Others = new SyncOthers { AnswerWait = AnswerWait }, Pause = async (wait, stop) => { Retries++; lock (Waits) Waits.Add(wait); await Task.Delay(20, stop); } };
+            { Protocol = protocol, Every = TimeSpan.FromMilliseconds(20), EveryLive = TimeSpan.FromMilliseconds(20), Local = Local, Host = Host, CommandFiles = Uploads, Others = new SyncOthers { AnswerWait = AnswerWait }, Pause = async (wait, stop) => { Retries++; lock (Waits) Waits.Add(wait); await (Hold?.Invoke(wait, stop) ?? Task.Delay(20, stop)); } };
 
         public string State => Dump(Store) + Vault.Token + JsonSerializer.Serialize(Copy);
 
@@ -855,7 +857,35 @@ static class SyncPairingTests
         int port = hub.Sync.Port;
         await hub.Sync.StopAsync();
         await Until(() => pc.Retries > 1 && pc.Sync.Status.State is SyncState.Offline or SyncState.Connecting, "it keeps trying: " + pc.Sync.Status);
+        // Nothing listens on the port now: the PC says so, and when it tries next, without any of the exception's own text.
+        await Until(() => pc.Sync.Status is { State: SyncState.Offline, Retry: not null } s && s.Message.Contains("SkreetOs isn't running there"), "why it's offline: " + pc.Sync.Status);
+        Check(pc.Sync.Status.Message.StartsWith("127.0.0.1 ") || pc.Sync.Status.Message.StartsWith("localhost "), "the hub's host, without its port: " + pc.Sync.Status.Message);
         await hub.Restart(port);
+        await Until(() => pc.Sync.Status.State == SyncState.Connected, "back: " + pc.Sync.Status);
+        Check(pc.Sync.Status.Retry == null, "no next try once it's connected");
+    }
+
+    // Windows woke up, the network changed, or the person chose Try now: the waiting try comes at once, and the waits start short again.
+    static async Task Hurried()
+    {
+        await using var hub = await Hub.Start(Profile.Personal);
+        using var pc = new Pc(Profile.Personal);
+        await pc.Join(hub);
+        int port = hub.Sync.Port, held = 0;
+        var holding = new SemaphoreSlim(0);
+        pc.Hold = async (wait, stop) => { if (Interlocked.Increment(ref held) == 1) { holding.Release(); await Task.Delay(Timeout.Infinite, stop); } else await Task.Delay(20, stop); };
+        lock (pc.Waits) pc.Waits.Clear();
+        await hub.Sync.StopAsync();
+        Check(await holding.WaitAsync(TimeSpan.FromSeconds(30)), "it waits for its next try");
+        var waiting = pc.Sync.Status;
+        Check(waiting is { State: SyncState.Offline, Retry: DateTime at } && at > DateTime.UtcNow.AddSeconds(-5) && at < DateTime.UtcNow.AddSeconds(5), "it says when that is: " + waiting);
+        pc.Sync.Hurry();
+        await Until(() => { lock (pc.Waits) return pc.Waits.Count >= 4; }, "it tries again at once, and then keeps trying");
+        int[] waits;
+        lock (pc.Waits) waits = pc.Waits.Take(4).ToArray();
+        Check(waits.SequenceEqual(new[] { 1, 1, 2, 4 }), "after a hurry the waits start again from a second: " + string.Join(", ", waits));
+        await hub.Restart(port);
+        pc.Sync.Hurry();
         await Until(() => pc.Sync.Status.State == SyncState.Connected, "back: " + pc.Sync.Status);
     }
 

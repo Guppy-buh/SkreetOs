@@ -1,4 +1,7 @@
-﻿using System.Text.Json;
+﻿using System.Net.Http;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text.Json;
 using SkreetOs;
 
 internal static class SyncTests
@@ -6,6 +9,29 @@ internal static class SyncTests
     static void Check(bool ok, string name)
     {
         if (!ok) throw new Exception("Sync " + name);
+    }
+
+    // Why the hub can't be reached (Sync/SyncReach.cs): from the kind of failure, in words the person can act on, and never with the
+    // exception's own text, which could hold a request or header.
+    static void Reach()
+    {
+        const string marker = "Bearer abc123-not-shown";
+        Exception Socket(SocketError e) => new HttpRequestException(marker, new SocketException((int)e));
+        Check(SyncReach.Kind(Socket(SocketError.HostNotFound)) == SyncReach.NoName, "R1 a name that isn't found");
+        Check(SyncReach.Kind(new HttpRequestException(HttpRequestError.NameResolutionError, marker)) == SyncReach.NoName, "R1 a name that isn't found, as HttpClient says it");
+        Check(SyncReach.Kind(Socket(SocketError.ConnectionRefused)) == SyncReach.Refused, "R1 nothing listening");
+        Check(SyncReach.Kind(Socket(SocketError.TimedOut)) == SyncReach.Silent, "R1 no answer");
+        Check(SyncReach.Kind(Socket(SocketError.HostUnreachable)) == SyncReach.Silent, "R1 out of reach");
+        Check(SyncReach.Kind(new TimeoutException(marker)) == SyncReach.Silent, "R1 too slow to answer");
+        Check(SyncReach.Kind(Socket(SocketError.NetworkDown)) == SyncReach.NoNetwork, "R1 no network here");
+        Check(SyncReach.Kind(new WebSocketException(WebSocketError.ConnectionClosedPrematurely, new IOException(marker, new SocketException((int)SocketError.ConnectionReset))), true) == SyncReach.Dropped, "R1 a drop after connecting");
+        Check(SyncReach.Kind(new IOException(marker)) == SyncReach.Other && SyncReach.Kind(new IOException(marker), true) == SyncReach.Dropped, "R1 anything else");
+        foreach (var e in new Exception[] { Socket(SocketError.HostNotFound), Socket(SocketError.ConnectionRefused), new TimeoutException(marker), new IOException(marker) })
+            Check(!SyncReach.Why(e, "hub.example.ts.net:8379").Contains(marker) && !SyncReach.Why(e, "hub.example.ts.net:8379", true).Contains(marker), "R2 never the exception's text");
+        var silent = SyncReach.Why(new TimeoutException(), "hub.example.ts.net:8379");
+        Check(silent.StartsWith("hub.example.ts.net didn't answer") && silent.Contains("asleep") && silent.Contains("Tailscale") && !silent.Contains("8379"), "R3 the host, what to check, no port: " + silent);
+        Check(SyncReach.Host("[fd7a:115c::1]:8379") == "fd7a:115c::1" && SyncReach.Host("fd7a:115c::1") == "fd7a:115c::1" && SyncReach.Host("hub:1") == "hub", "R3 addresses");
+        Check(SyncReach.Host(null) == "the hub" && SyncReach.Host("user:pw@hub:1") == "the hub" && SyncReach.Host("hub/path") == "the hub", "R3 what isn't a plain host");
     }
 
     static void Fields<T>(string expected)
@@ -16,6 +42,8 @@ internal static class SyncTests
 
     public static void Run()
     {
+        Reach();
+
         Fields<SyncRecord<SyncTask>>("type uid owner rev changeId deleted data");
         Fields<SyncKeyBlock>("start end");
         Fields<SyncInstalledAgent>("id name");

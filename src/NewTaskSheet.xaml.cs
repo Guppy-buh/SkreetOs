@@ -283,6 +283,7 @@ namespace SkreetOs
                 start = local.ToUniversalTime();
             }
             if (launch && Providers.Get(provider)?.Availability() is string missing) { ShowProblem(missing); return; }
+            if (forHub && target == null) TitleBox.Text = Util.OneLine(TitleBox.Text ?? "", int.MaxValue);   // looked at as the hub would have got it (MayKeep)
             if (!SecretWarning.MaySend(PromptBox) || target == null && !SecretWarning.MaySend(TitleBox)) return;
 
             var request = new NewTaskRequest

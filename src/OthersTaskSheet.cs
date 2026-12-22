@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -287,10 +288,13 @@ namespace SkreetOs
             return d;
         }
 
+        // Also its folder, start and the rest: a draft you changed for this PC is another one.
+        bool Unchanged(NewTaskDraft d) => (unsaved ?? Drafts.Get(null)) is NewTaskDraft had && JsonSerializer.Serialize(had) == JsonSerializer.Serialize(d);
+
         void KeepDraft(NewTaskDraft d)
         {
             if (d.ForTaskId != null) { Drafts.Put(d); return; }   // the draft of a new task stays what it was
-            kept = hubSending ? null : OnHub ? Filled() : kept != null && Same(kept) ? kept : null;   // only looked at: still the one that was for the hub
+            kept = hubSending ? null : OnHub ? Filled() : Unchanged(d) ? kept : null;   // only looked at: still the one that was for the hub
             if (hubSending) { unsaved = null; Drafts.Remove(null); return; }   // on its way: if it isn't taken, the page has it (NotTaken)
             if (MayKeep(d)) { unsaved = null; Drafts.Put(d); return; }
             unsaved = d.Copy();

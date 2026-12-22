@@ -260,6 +260,7 @@ namespace SkreetOs
         // After every change: what became of the messages that were on their way.
         void Settle()
         {
+            foreach (var a in answers.Values) Latest(a);   // what's said next to it too, before the list forgets it
             // An order whose answer got lost, and now it's known after all.
             foreach (var (id, l) in lostOrders.Where(l => Settled(l.Key, l.Value.AtUtc)).ToList())
             {

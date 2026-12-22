@@ -174,6 +174,7 @@ sealed class FakeOthers : IOtherComputers
         return new RemoteOrdered(null, NoAnswer, 504, Lost: id);
     }
 
+    public void DropLast() { lock (gate) Commands.RemoveAt(Commands.Count - 1); Touch(); }
     public void Turn_(string id, string state, string message) { lock (gate) { var i = Commands.FindIndex(c => c.Id == id); Commands[i] = Commands[i] with { State = state, Message = message, EndedUtc = DateTime.UtcNow }; } Touch(); }
 }
 
@@ -432,8 +433,25 @@ static class OthersLive
             Check(!(bool)w.GetType().GetProperty("OthersShow", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(w) && input.Text == "Draw Vesta too", "nothing of the other computers is on screen");
             fake.Turn_(fake.Commands[^1].Id, "Done", "Sent");
             Until(() => input.Text == "", "that it was sent, with the page away");
+            fake.DropLast();   // a day later
+            Wait(1);
             tabs.SelectedItem = others;
             Wait(0.5);
+            Check(!On<TextBlock>("ChatSaid").Text.Contains("Not known yet"), "and nothing says any more that it isn't known: " + On<TextBlock>("ChatSaid").Text);
+            input.Text = "Draw Pallas too";
+            Click(On<Button>("SendBtn"));
+            Until(() => On<TextBlock>("ChatSaid").Text.StartsWith("Not known yet"), "lost again while you leave");
+            tabs.SelectedIndex = 0;
+            Call(w, "SetTaskRail", true);   // which goes on asking for the list
+            Wait(1);
+            fake.Turn_(fake.Commands[^1].Id, "NotSent", "the hub never got it");
+            Wait(1.5);
+            fake.DropLast();
+            Wait(1.5);
+            Call(w, "SetTaskRail", false);
+            tabs.SelectedItem = others;
+            Wait(0.5);
+            Check(input.Text == "Draw Pallas too" && On<TextBlock>("ChatSaid").Text == "Not sent: the hub never got it", "a no is still there too, also when the list forgot it: " + On<TextBlock>("ChatSaid").Text);
 
             input.Text = "Draw Nix too";
             Click(On<Button>("SendBtn"));
@@ -633,6 +651,26 @@ static class OthersLive
                 prompt.Text = "";
                 sheet.Close();
             }
+            // Changed for this PC meanwhile: that's another one, and it stays.
+            fake.OrderTakes = TimeSpan.FromSeconds(4);
+            int had = fake.Commands.Count;
+            New(1);
+            prompt.Text = "Paint the Damocloids";
+            Click(In<Button>("SubmitBtn"));
+            sheet.Close();
+            New(1);
+            prompt.Text = "Paint the Damocloids";
+            sheet.Close();
+            New(0);
+            In<TextBox>("FolderBox").Text = Path.GetTempPath();
+            sheet.Close();
+            Check(fake.Commands.Count == had, "no answer yet");
+            Until(() => fake.Commands.Count > had, "the hub having it");
+            Wait(1);
+            Check(sheet.Drafts.Get(null) is { Prompt: "Paint the Damocloids" } own2 && own2.Folder == Path.GetTempPath(), "a draft changed for this PC isn't thrown away");
+            New(0);
+            prompt.Text = "";
+            sheet.Close();
             fake.OrderTakes = TimeSpan.Zero;
 
             // A title that only looks like a key without its extra spaces isn't written down either.
@@ -644,6 +682,18 @@ static class OthersLive
             Check(sheet.Drafts.Get(null) == null, "but the way it would be sent it does, so it stays out of the drafts file");
             New(1);
             Check(In<TextBox>("TitleBox").Text.StartsWith("password"), "it's still there until the app closes");
+            Click(On3("WhereChips")[0]);
+            In<TextBox>("FolderBox").Text = Path.GetTempPath();
+            In<CheckBox>("LaunchCheck").IsChecked = false;
+            bool warned = false;
+            var no = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+            no.Tick += (_, _) => { foreach (Window d in w.OwnedWindows) if (d.Title == "Send this?") { warned = true; d.Close(); } };
+            no.Start();
+            Click(In<Button>("SubmitBtn"));
+            no.Stop();
+            Check(warned && sheet.IsOpen, "filed on this PC after all, it's asked about too");
+            In<CheckBox>("LaunchCheck").IsChecked = true;
+            Click(On3("WhereChips")[1]);
             In<TextBox>("TitleBox").Text = "";
             prompt.Text = "Paint something else";
 

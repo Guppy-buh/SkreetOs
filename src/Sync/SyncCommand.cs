@@ -13,6 +13,9 @@ namespace SkreetOs
     // whatever isn't listed is refused, so there is no way to name a folder, a permission mode, CLI arguments, a setting, or "allow for this chat".
     internal sealed class SyncCommand
     {
+        // How a new task whose agent couldn't start is told. It's done, for asking again would file it twice, but whoever asked has to know (OthersText.Partly).
+        public const string NoAgent = " is saved, but its agent didn't start: ";
+
         enum Is { Id, Text, Line, Provider, Priority, Column, Choice, Flag }
         sealed record Arg(string Name, Is What, bool Needed = true);
         // Life: how long it waits for its computer. Null: that has to be connected. Expects: the value you saw has to come along.

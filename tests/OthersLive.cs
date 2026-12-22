@@ -174,6 +174,7 @@ sealed class FakeOthers : IOtherComputers
         return new RemoteOrdered(null, NoAnswer, 504, Lost: id);
     }
 
+    public void Age(TimeSpan by) { lock (gate) Commands[^1] = Commands[^1] with { AtUtc = Commands[^1].AtUtc - by, EndedUtc = Commands[^1].EndedUtc - by }; Touch(); }
     public void Turn_(string id, string state, string message) { lock (gate) { var i = Commands.FindIndex(c => c.Id == id); Commands[i] = Commands[i] with { State = state, Message = message, EndedUtc = DateTime.UtcNow }; } Touch(); }
 }
 
@@ -477,7 +478,7 @@ static class OthersLive
             Until(() => Buttons(asked).Contains("Edit and send again"), "refused");
             Click(By(asked, "Edit and send again"));
             Wait(0.3);
-            Check(attached.Count == RemoteUploads.MaxPerMessage && On<TextBlock>("ChatSaid").Text.Contains("first 1.txt, first 2.txt"), "no file goes missing without a word: " + On<TextBlock>("ChatSaid").Text);
+            Check(attached.Count == RemoteUploads.MaxPerMessage && On<TextBlock>("ChatSaid").Text.Contains("first 1.txt, first 2.txt") && On<TextBlock>("ChatSaid").Text.StartsWith("Refused: not now. "), "no file goes missing without a word: " + On<TextBlock>("ChatSaid").Text);
             attached.Clear();
             input.Text = "";
 
@@ -502,6 +503,20 @@ static class OthersLive
             fake.Turn_(fake.Commands[^1].Id, "Done", "Filed as ORB-020");
             Until(() => !sheet.IsOpen, "the sheet closing");
             Check(sheet.Drafts.Get(null) == null, "it closes once the hub has it, and leaves no draft to file twice");
+
+            // Filed, but without its agent: that isn't gone from the list after a few minutes, or nobody would know that nothing works on it.
+            Create("Draw Sedna");
+            Until(() => In<TextBlock>("Problem").Text == FakeOthers.NoAnswer, "no answer");
+            sheet.Close();
+            fake.Turn_(fake.Commands[^1].Id, "Done", "ORB-021" + SyncCommand.NoAgent + "4 agents are working. Start it from the task.");
+            fake.Age(TimeSpan.FromDays(2));
+            Open(FakeOthers.Hub, null);
+            Until(() => Words(asked).Contains("ORB-021 is saved, but its agent didn't start"), "that its agent didn't start, two days later");
+            Check(!Buttons(asked).Contains("Edit and send again"), "it's filed, so nothing offers to file it again");
+            Click(By(asked, "Hide: New task"));
+            Wait(0.3);
+            Check(!Words(asked).Contains("ORB-021"), "until you put it away");
+            sheet.Drafts.Remove(null);
 
             fake.OrderTakes = TimeSpan.FromSeconds(0.4);
             Create("Draw the Oort cloud");

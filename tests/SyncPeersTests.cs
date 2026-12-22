@@ -764,10 +764,20 @@ static class SyncPeersTests
             Check(Now(3) is { State: "Unknown", EndedUtc: null } && Asks(ids[3]) == 1, "it ended while this PC was away, so it's asked for");
             keeps.Take(Say(new { type = "ordered", id = ids[3], unknown = true }), me);
             Check(Now(3) is { State: "Unknown", EndedUtc: not null } none && none.Message.Contains("Look on the hub"), "a hub that forgot it doesn't mean that nothing was done");
-            // Many more that went well don't push out the one that didn't.
-            for (int i = 0; i < 320; i++) Took("Done").Wait();
+            // What the hub took is asked for however many others got no answer.
+            ids.Add(Took("Delivered").Result);
+            List(Is(ids[4], "Delivered"));
             List();
-            Check(Now(0).State == "Refused" && keeps.State().Commands.Count < 320, "a refused one stays, and the list doesn't grow for ever: " + keeps.State().Commands.Count);
+            var quick = new List<Task<RemoteOrdered>>();
+            for (int i = 0; i < 25; i++) quick.Add(keeps.Order(new OtherOrder(hub, "chat.send", Args(new { chat, text = "no answer " + i }))));
+            Task.WaitAll(quick.ToArray());
+            Check(Now(4) is { State: "Unknown", EndedUtc: null }, "still asked for");
+            keeps.Take(Say(new { type = "ordered", id = ids[4], command = Is(ids[4], "Done") with { EndedUtc = DateTime.UtcNow } }), me);
+            Check(Now(4).State == "Done", "and heard");
+            // Many more that went well don't push out the one that didn't.
+            for (int i = 0; i < 400; i++) Took("Done").Wait();
+            List();
+            Check(Now(0).State == "Refused" && keeps.State().Commands.Count < 400, "a refused one stays, and the list doesn't grow for ever: " + keeps.State().Commands.Count);
             keeps.Clear();
             Check(keeps.State().Commands.Count == 0, "nothing of it stays after the pairing");
             keeps.Open(hub, "p", null);

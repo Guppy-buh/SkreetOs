@@ -475,7 +475,7 @@ namespace SkreetOs
                 if (mine.Answer.Task.IsCompleted && mine.Answer.Task.Result is RemoteOrdered answer) return answer;
                 now = line;
                 mine.Lost = true;
-                foreach (var old in asked.Where(a => a.Value.Lost).OrderByDescending(a => a.Value.Shown.AtUtc).Skip(MostLost).ToList()) { asked.Remove(old.Key); ours[old.Key] = (old.Value.Shown.EndedUtc == null ? Unheard(old.Value.Shown) : old.Value.Shown, false); }
+                foreach (var old in asked.Where(a => a.Value.Lost && !(a.Value.Had && a.Value.Shown.EndedUtc == null)).OrderBy(a => a.Value.Shown.EndedUtc != null).ThenByDescending(a => a.Value.Shown.AtUtc).Skip(MostLost).ToList()) { asked.Remove(old.Key); ours[old.Key] = (old.Value.Shown.EndedUtc == null ? Unheard(old.Value.Shown) : old.Value.Shown, false); }
                 version++;
             }
             // Once more over the connection there is; after that with the next one.

@@ -505,7 +505,7 @@ namespace SkreetOs
             launches.Dismiss(job.Id);
             var why = (job.Error ?? "It couldn't be started").TrimEnd('.') + ".";
             // A new task is there by now, so asking for it again would make a second one.
-            return l.Task == null && job.TaskKey != null ? CommandEnd.Done($"{job.TaskKey} is saved, but its agent didn't start: {why} Start it from the task.") : CommandEnd.Refused(why);
+            return l.Task == null && job.TaskKey != null ? CommandEnd.Done($"{job.TaskKey}{SyncCommand.NoAgent}{why} Start it from the task.") : CommandEnd.Refused(why);
         }
 
         void ICommandHost.Filed(long task, string prompt, bool named, bool ranked)

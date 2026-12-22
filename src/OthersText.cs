@@ -105,6 +105,9 @@ namespace SkreetOs
         // Nobody can cancel these from a PC, so a cancelled one wasn't done either: the yes was taken back while it waited.
         public static bool Bad(RemoteCommand c) => !Taken(c) && !Lost(c);
 
+        // The task is filed, but nothing works on it. That stays on the list until you put it away.
+        public static bool Partly(RemoteCommand c) => c.State == "Done" && c.Command == "task.create" && c.Message?.Contains(SyncCommand.NoAgent, StringComparison.Ordinal) == true;
+
         // How far it is, in words.
         public static string Said(RemoteCommand c, string name)
         {

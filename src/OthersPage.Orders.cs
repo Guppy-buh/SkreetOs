@@ -146,8 +146,8 @@ namespace SkreetOs
             {
                 bool again = c.About != null && !newer.Add((c.Command, c.About));
                 var ended = c.EndedUtc ?? c.AtUtc;
-                return OthersText.OnItsWay(c) || OthersText.Lost(c) || (OthersText.Bad(c) ? CanAgain(c) || !again && ended > now.AddDays(-1) : ended > now.AddMinutes(-5));
-            }).ToList();
+                return OthersText.OnItsWay(c) || OthersText.Lost(c) || OthersText.Partly(c) || (OthersText.Bad(c) ? CanAgain(c) || !again && ended > now.AddDays(-1) : ended > now.AddMinutes(-5));
+            }).OrderBy(c => c.State == "Done" && !OthersText.Partly(c)).ToList();   // what's simply done comes last
         }
 
         // New tasks that never got to the hub, and the New task sheet was closed by then. Only known here.
@@ -167,7 +167,7 @@ namespace SkreetOs
         internal event Action Asks;   // what was asked for changed without the hub saying so
 
         // For the task rail: how many are on their way, how many weren't done, and how many nobody knows yet.
-        internal (int Going, int Failed, int Lost) Asked(OtherSide s) => Fresh(s) is var all ? (all.Count(OthersText.OnItsWay), all.Count(OthersText.Bad), all.Count(OthersText.Lost)) : default;
+        internal (int Going, int Failed, int Lost) Asked(OtherSide s) => Fresh(s) is var all ? (all.Count(OthersText.OnItsWay), all.Count(c => OthersText.Bad(c) || OthersText.Partly(c)), all.Count(OthersText.Lost)) : default;
 
         void RenderAsked(OtherSide s)
         {
@@ -191,7 +191,7 @@ namespace SkreetOs
             var about = About(c);
             var said = OthersText.Said(c, on.Name);
             row.Children.Add(new TextBlock { Text = OthersText.Name(c.Command) + (about == null ? "" : " · " + about), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = "Asked " + OthersText.When(c.AtUtc) });
-            row.Children.Add(new TextBlock { Text = said, FontSize = 11, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 46, ToolTip = said, Foreground = OthersText.Bad(c) ? Res("Danger") : Res("Muted") });
+            row.Children.Add(new TextBlock { Text = said, FontSize = 11, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 46, ToolTip = said, Foreground = OthersText.Bad(c) || OthersText.Partly(c) ? Res("Danger") : Res("Muted") });
             var buttons = new WrapPanel { Margin = new Thickness(-8, 0, 0, 0) };
             void Small(string text, string id, string say, Action run)
             {

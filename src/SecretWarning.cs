@@ -146,14 +146,15 @@ namespace SkreetOs
             return false;
         }
 
-        static bool Ask(Window owner, SecretHit hit)
+        // extra: what else there is to know before you send it.
+        internal static bool Ask(Window owner, SecretHit hit, string extra = null)
         {
-            var dialog = Build(hit, key => (Brush)Application.Current.FindResource(key));
+            var dialog = Build(hit, key => (Brush)Application.Current.FindResource(key), extra);
             dialog.Owner = owner;
             return dialog.ShowDialog() == true;
         }
 
-        internal static Window Build(SecretHit hit, Func<string, Brush> Res)
+        internal static Window Build(SecretHit hit, Func<string, Brush> Res, string extra = null)
         {
             var dialog = new Window
             {
@@ -163,6 +164,7 @@ namespace SkreetOs
             var panel = new StackPanel { Margin = new Thickness(18) };
             panel.Children.Add(new TextBlock { Text = hit.Message, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold });
             panel.Children.Add(new TextBlock { Text = Advice, TextWrapping = TextWrapping.Wrap, Foreground = Res("Muted"), Margin = new Thickness(0, 8, 0, 0) });
+            if (extra != null) panel.Children.Add(new TextBlock { Text = extra, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
             var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
             var send = new Button { Content = "Send anyway", Padding = new Thickness(14, 6, 14, 6) };
             send.Click += (_, _) => dialog.DialogResult = true;
@@ -171,7 +173,7 @@ namespace SkreetOs
             actions.Children.Add(edit);
             panel.Children.Add(actions);
             dialog.Content = panel;
-            AutomationProperties.SetHelpText(dialog, hit.Message);
+            AutomationProperties.SetHelpText(dialog, hit.Message + (extra == null ? "" : " " + extra));
             dialog.Loaded += (_, _) => edit.Focus();
             return dialog;
         }

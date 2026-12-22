@@ -271,6 +271,8 @@ namespace SkreetOs
         public TaskSettings Tasks { get; set; } = new TaskSettings();
         // Task worktrees: auto-clean and how long their archives are kept (WorktreeArchive.cs).
         public WorktreeSettings Worktrees { get; set; } = new WorktreeSettings();
+        // Other computers whose group under the task rail is folded away, by their id (MainWindow.Others.cs).
+        public List<string> OthersFolded { get; set; } = new();
         // Built-in terminals (Terminal/, MainWindow.Terminals.cs).
         public TerminalSettings Terminal { get; set; } = new TerminalSettings();
         // The orchestrator chat (Orchestrator.cs, MainWindow.Orchestrator.cs).

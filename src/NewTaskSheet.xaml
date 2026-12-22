@@ -39,6 +39,13 @@
 
                     <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="620">
                         <StackPanel Margin="20,0,20,14">
+                            <!-- where it's filed and runs: only while this PC is paired with a hub (OthersTaskSheet.cs) -->
+                            <StackPanel x:Name="WhereRow" Margin="0,0,0,12" Visibility="Collapsed">
+                                <TextBlock Text="Where" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                <WrapPanel x:Name="WhereChips"/>
+                                <TextBlock x:Name="WhereNote" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            </StackPanel>
+
                             <!-- prompt -->
                             <Grid>
                                 <TextBox x:Name="PromptBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="110" MaxHeight="260"
@@ -62,7 +69,11 @@
                                     <ColumnDefinition Width="14"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel>
+                                <StackPanel x:Name="ProjectPanel" Visibility="Collapsed">
+                                    <TextBlock Text="Project on the hub" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                    <ComboBox x:Name="ProjectBox" HorizontalAlignment="Stretch" SelectionChanged="Project_Changed" AutomationProperties.Name="Project on the hub"/>
+                                </StackPanel>
+                                <StackPanel x:Name="FolderPanel">
                                     <TextBlock Text="Project folder" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
                                     <DockPanel>
                                         <Button DockPanel.Dock="Right" Content="Browse…" Padding="10,4" Margin="6,0,0,0" Click="Browse_Click"/>
@@ -89,6 +100,13 @@
                             <Border Height="1" Background="{StaticResource Line}" Margin="0,14,0,10"/>
                             <CheckBox x:Name="LaunchCheck" Content="Launch an agent now" IsChecked="True"
                                       Checked="Launch_Changed" Unchecked="Launch_Changed"/>
+                            <!-- on the hub: which agent, or the one set there. Its model and permission mode are the hub's own. -->
+                            <StackPanel x:Name="HubLaunch" Margin="0,8,0,0" Visibility="Collapsed">
+                                <WrapPanel x:Name="HubProviders"/>
+                                <CheckBox x:Name="HubWorktree" Margin="0,8,0,0" ToolTip="The agent works on its own branch in a separate folder on the hub.">
+                                    <TextBlock Text="Work in its own git worktree (review and merge it on the hub)" TextWrapping="Wrap"/>
+                                </CheckBox>
+                            </StackPanel>
                             <StackPanel x:Name="LaunchPanel" Margin="0,8,0,0">
                                 <WrapPanel x:Name="ProviderChips"/>
                                 <CheckBox x:Name="RestoreCheck" Margin="0,8,0,0" Visibility="Collapsed" Checked="Restore_Changed" Unchecked="Restore_Changed"

@@ -142,6 +142,14 @@ if (args.Contains("--sync-pairing"))
     return;
 }
 
+if (args.Contains("--others"))
+{
+    OthersTests.Run();
+    // --live <folder>: with pictures of the window, which is off-screen (OthersLive.cs)
+    OthersLive.Run(Array.IndexOf(args, "--live") is int at && at >= 0 && at + 1 < args.Length ? args[at + 1] : null);
+    return;
+}
+
 if (args.Contains("--chat-scroll"))
 {
     ChatScrollTests.Run();

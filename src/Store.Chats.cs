@@ -92,6 +92,10 @@ namespace SkreetOs
         internal List<ChatToCopy> ChatsToCopy(DateTime since) => Db.Query("SELECT uid, provider, session_id, active_at, sent_load, sent_next, sent_at FROM chats WHERE active_at >= ? AND uid IS NOT NULL ORDER BY active_at DESC", since)
             .Select(r => new ChatToCopy((string)r["uid"], (string)r["provider"], r["session_id"] as string, Util.Date((string)r["active_at"]) ?? default, r["sent_load"] as string, r["sent_next"] as long? ?? 0, Util.Date(r["sent_at"] as string))).ToList();
 
+        // Where a chat's own history is.
+        internal (string Provider, string SessionId, DateTime Active)? SessionOf(string uid) => Db.Query("SELECT provider, session_id, active_at FROM chats WHERE uid=?", uid)
+            .Select(r => ((string, string, DateTime)?)((string)r["provider"], r["session_id"] as string, Utc(r["active_at"]))).FirstOrDefault();
+
         // all: when it was read, if the hub now has everything of it. Null while more is to come. Only while the person's yes stands: an answer
         // that comes in after they turned it off mustn't bring the marks back.
         internal void SentText(string uid, string load, long next, DateTime? all) =>

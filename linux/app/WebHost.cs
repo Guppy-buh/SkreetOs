@@ -11,7 +11,7 @@ namespace SkreetOs
 {
     // What MainWindow is in the Windows app: the tasks, the agents and the orchestrator, behind the web interface
     // (IRemoteHost, src/Remote/RemoteServer.cs). Everything runs on the main loop.
-    internal sealed class WebHost : IRemoteHost, IOrchestratorHost, ICommandHost
+    internal sealed class WebHost : IRemoteHost, IOrchestratorHost, ICommandHost, ILocalChats
     {
         const int ShownMessages = 60, ShownClosedTasks = 30, KeptAgents = 24;
         // Agent numbers start over with each launch. This keeps an old link from reaching another agent.
@@ -129,12 +129,12 @@ namespace SkreetOs
             var r = job.Request;
             if (!r.Launch) return Task.CompletedTask;
             var task = NeedStore().GetTask(job.TaskId ?? 0) ?? throw new InvalidOperationException("That task isn't in the database any more.");
-            if (Launch(task, r.Provider, r.Model, r.Effort, r.Permission, r.Prompt, byUser: true, r.Files, r.PhoneUtc) is string problem) throw new InvalidOperationException(problem);
+            if (Launch(task, r.Provider, r.Model, r.Effort, r.Permission, r.Prompt, byUser: true, r.Files, r.PhoneUtc, r.PcName) is string problem) throw new InvalidOperationException(problem);
             return Task.CompletedTask;
         }
 
         // Starts an agent on a task. Returns why it couldn't, or null.
-        string Launch(TaskItem t, string provider, string model, string effort, string permission, string prompt, bool byUser, IReadOnlyList<string> files = null, DateTime? phone = null)
+        string Launch(TaskItem t, string provider, string model, string effort, string permission, string prompt, bool byUser, IReadOnlyList<string> files = null, DateTime? phone = null, string pc = null)
         {
             int working = agents.Count(a => a.Busy), most = AgentLimit.Resolve(Config.MaxAgents);
             if (working >= most) return $"{working} agents are working, which is the most allowed. Try again when one finishes, or raise MaxAgents in {AppConfig.FilePath}.";
@@ -149,7 +149,7 @@ namespace SkreetOs
             {
                 Number = nextNumber++, Name = t.Key, Tool = provider, Folder = folder, Permission = permission, Model = model, Effort = effort, TaskId = t.Id, RowId = row
             });
-            var problem = agent.Send(TaskRules.TaskPrompt(t, prompt), files, phone);
+            var problem = agent.Send(TaskRules.TaskPrompt(t, prompt), files, phone, pc: pc);
             if (problem != null) Remove(agent);
             while (agents.Count > KeptAgents && agents.Where(a => !a.Busy).MinBy(a => a.UsedUtc) is Agent oldest) Remove(oldest);
             SaveAgents();
@@ -346,7 +346,7 @@ namespace SkreetOs
             if (AgentById(agentId) is not Agent a) return null;
             if (!a.Busy) a.Unread = false;   // you're looking at it
             return (IReadOnlyList<RemoteMessage>)a.Chat.Messages.TakeLast(ShownMessages).Select(m => new RemoteMessage(
-                m.IsUser ? "user" : "agent", m.IsUser ? null : string.IsNullOrEmpty(m.Model) ? m.Speaker : m.Model, Util.Clip(m.Text, RemoteServer.MaxText),
+                m.IsUser ? "user" : "agent", m.IsUser ? m.PcName == null ? null : "You, from " + m.PcName : string.IsNullOrEmpty(m.Model) ? m.Speaker : m.Model, Util.Clip(m.Text, RemoteServer.MaxText),
                 m.Tools.Select(t => Util.OneLine(t.Name + (string.IsNullOrEmpty(t.Input) ? "" : ": " + t.Input), 300)).ToList(), m.Ts?.ToUniversalTime())).ToList();
         });
 
@@ -498,7 +498,7 @@ namespace SkreetOs
             var job = launches.Enqueue(new NewTaskRequest
             {
                 TaskId = l.Task?.Id, Prompt = l.Prompt, Folder = l.Folder, Title = l.Title, Priority = l.Priority, Launch = true, Worktree = l.Worktree, Provider = provider,
-                Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc, Halted = c.Halted
+                Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc, PcName = c.From, Halted = c.Halted
             });
             if (await job.Completion) return CommandEnd.Done("Started an agent on " + job.TaskKey);
             launches.Dismiss(job.Id);
@@ -514,6 +514,17 @@ namespace SkreetOs
 
         void ICommandHost.Changed() => Refresh();
         void ICommandHost.DropEnded() { foreach (var a in agents) a.DropEnded(); }
+
+        // ---------------- ILocalChats ----------------
+        // What the profile's PCs see of this computer's own chats (src/Sync/SyncPeers.cs).
+        readonly SyncChats.Transcripts transcripts = new(() => App.Config);
+        IReadOnlyList<ChatMessage> ILocalChats.Transcript(string provider, string sessionId) => transcripts.Read(provider, sessionId);
+        Task<T> ILocalChats.Look<T>(Func<LocalNow, T> look) => loop.Do(() => look(new LocalNow(
+            agents.Select(a => new LocalChat(a.ChatUid, a.Chat, a.Tone.ToString(), a.Activity, a.Busy, a.TurnId, a.Queued)).ToList(),
+            (from r in Approvals.Pending
+             let a = agents.FirstOrDefault(a => a.Owns(r))
+             where a != null && !a.DecidesPermissionsItself
+             select new LocalApproval(r, a.ChatUid, a.Tool == "claude")).ToList(), orchestrator.Busy, orchestrator.Watching)));
 
         // ---------------- IOrchestratorHost ----------------
         string IOrchestratorHost.Snapshot()

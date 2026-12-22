@@ -107,6 +107,18 @@ namespace SkreetOs
             if (id != null && Take(device, agent, new[] { id }) is { } files) foreach (var u in files) Delete(u.Path);
         }
 
+        // Whoever uploaded these may not send them any more.
+        internal void Forget(string device)
+        {
+            List<Upload> gone;
+            lock (unsent)
+            {
+                gone = unsent.Values.Where(u => u.Device == device).ToList();
+                foreach (var u in gone) unsent.Remove(u.Id);
+            }
+            foreach (var u in gone) Delete(u.Path);
+        }
+
         // A file name that is safe on Windows and on one line of a prompt; the extension stays.
         public static string SafeName(string name)
         {

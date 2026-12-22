@@ -272,6 +272,15 @@ namespace SkreetOs
                     if (o.Cancel(id)) await Send(c, 200, new { message = "Cancelled" });
                     else await Error(c, 409, "It's too late to cancel that: its computer has it already.");
                     break;
+                case "POST v2 computers * allow" when others is IRemoteComputers o:   // {on}: whether that PC may control this hub. Only a phone's page asks this
+                    if (!Util.Has(body, "on", out var on) || on.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) { await Error(c, 400, "Say whether that PC may control the hub."); break; }
+                    try
+                    {
+                        if (o.Allow(id, on.GetBoolean()) is string why) await Error(c, 404, why);
+                        else { Wake(); await Send(c, 200, new { message = on.GetBoolean() ? "That PC can control this hub now" : "That PC can't control this hub any more" }); }
+                    }
+                    catch (InvalidOperationException) { await Error(c, 503, "The hub's database was busy, so nothing was changed. Try again."); }
+                    break;
                 case "POST v2 chats * discard" when others is IRemoteComputers o:
                     o.Files.Discard(device, id, Util.Str(body, "file"));
                     await Send(c, 200, new { message = "Removed" });

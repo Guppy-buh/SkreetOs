@@ -372,6 +372,8 @@ namespace SkreetOs
                     (IReadOnlyDictionary<string, long>)counts);
         });
 
+        public DateTime? SyncedAt(Guid owner) => Do(CouldNotRead, () => Util.Date(db.Scalar("SELECT synced_at FROM owners WHERE owner=?", Id(owner)) as string));
+
         // had: what this gave before. Only what's new since then is read and filtered again, which is nearly all of the work.
         public IReadOnlyList<ISyncRecord> Records(Guid owner, IReadOnlyList<ISyncRecord> had = null) => Do(CouldNotRead, () =>
         {
@@ -595,6 +597,9 @@ namespace SkreetOs
         // Another one whenever the chat's messages changed. Only chats that have any.
         public IReadOnlyDictionary<Guid, string> TextVersions(Guid owner) => Do(CouldNotRead, () =>
             db.Query("SELECT chat, load, edits FROM texts WHERE owner=?", Id(owner)).ToDictionary(r => SyncId.FromDatabase((string)r["chat"]), r => ((string)r["load"])[..8] + "." + r["edits"]));
+
+        public string TextVersion(Guid owner, Guid chat) => Do(CouldNotRead, () =>
+            db.Query("SELECT load, edits FROM texts WHERE owner=? AND chat=?", Id(owner), Id(chat)).Select(r => ((string)r["load"])[..8] + "." + r["edits"]).FirstOrDefault());
 
         // The newest messages before a number (null = from the end), oldest first, and the number of the first one. Null: there's no text of this chat.
         public (long First, bool Earlier, IReadOnlyList<SyncMessage> Messages)? Text(Guid owner, Guid chat, int most, long? before = null) => Do(CouldNotRead, () =>

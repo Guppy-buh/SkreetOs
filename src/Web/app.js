@@ -219,7 +219,7 @@ function message(m) {
   if (m.role === 'action') return h('p.msg.action' + (m.text.startsWith('✗') ? '.failed' : ''), null, m.text);
   if (m.role === 'user') {   // attached files show as names: their folder on the PC means nothing here
     const [, text, files] = m.text.match(/^([^]*?)\n\nAttached files:\n((?:- .+(?:\n|$))+)$/) || [null, m.text, ''];
-    return h('div.msg.user', null, text.split('\n').flatMap((l, i) => i ? [h('br'), l] : [l]),
+    return h('div.msg.user', null, m.who && h('div.meta', null, h('span', null, m.who), h('span', null, time(m.atUtc))), text.split('\n').flatMap((l, i) => i ? [h('br'), l] : [l]),
       files.split('\n').filter(Boolean).map(f => h('div.sent', null, '📎 ' + folderName(f.slice(2)))));
   }
   const who = m.who || (m.role === 'watch' ? 'Watching' : 'Orchestrator');
@@ -274,6 +274,25 @@ function presence(c) {
 const computerHead = c => h('h2.computer', null, h('span.dot.' + (c.online ? 'Online' : 'Idle'), null, c.name), presence(c));
 // This hub's own part of a list. Only when there are others, so a page without any looks as it always did.
 const ownHead = () => { const c = state.computers.find(c => c.here); return c && others().length > 0 && h('h2.computer', null, h('span.dot.Online', null, c.name), h('span.end', null, 'This hub')); };
+
+
+// Which PCs may control this hub. Given and taken back only here (or in the hub's terminal), never by a PC.
+const allowedPcs = () => others().filter(c => c.allowed);
+const allowLink = () => others().length > 0 && h('a.card', { href: '#pcs' }, h('h3', null, 'PCs that may control this hub'),
+  h('p.meta', null, allowedPcs().length ? allowedPcs().map(c => c.name).join(', ') : 'None'));
+const allowMeans = 'start, message and stop agents on this hub, answer their permission requests, create and change its tasks, and look at the code they changed';
+function allowPc(c) {
+  const no = button('', 'Cancel', () => ask.close()), hubName = computer(ownUid())?.name || 'this hub';
+  const ask = h('dialog', { 'aria-label': `Let ${c.name} control this hub?` },
+    h('h2', null, `Let ${c.name} control ${hubName}?`),
+    h('p', null, `Anyone at that PC can then ${allowMeans}.`),
+    h('p.lead', null, 'Agents it starts use the model and permission mode saved on this hub. It can’t change settings, and it can’t control your other PCs. You can take this back here at any time.'),
+    h('div.row', null, button('.main', 'Allow', async b => { if (await act(b, `v2/computers/${c.uid}/allow`, { on: true })) ask.close(); }), no));
+  ask.addEventListener('close', () => { ask.remove(); redraw(); });
+  document.body.append(ask);
+  ask.showModal();
+  no.focus();
+}
 
 const usable = uid => computer(uid)?.control === 'on';
 // Why it can't be used from here, or that what you do has to wait. Nothing when it's simply there.
@@ -516,7 +535,24 @@ const views = {
         others().map(c => {
           const theirs = state.otherTasks.filter(t => t.owner === c.uid && groups[filter](t));
           return [computerHead(c), asked(x => x.owner === c.uid && x.command === 'task.create').map(commandCard), theirs.map(copiedTaskCard), !theirs.length && h('p.none', null, c.copiedUtc ? filter === 'Open' ? 'No open tasks.' : 'Nothing here.' : 'Nothing copied yet.')];
-        })
+        }),
+        others().length > 0 && h('p.section', null, 'Control'),
+        allowLink()
+      ]
+    };
+  },
+
+  pcs() {
+    return {
+      title: 'Control this hub', tab: 'tasks', back: 'tasks', parts: ['computers'],
+      nodes: [
+        h('p.lead', null, `A PC you allow here can ${allowMeans}. Anyone who uses that PC can do that, so allow only PCs you trust. Every PC starts as not allowed, also after it's paired again.`),
+        others().map(c => h('div.card', null,
+          h('div.meta', null, h('span.dot.' + (c.online ? 'Online' : 'Idle'), null, c.online ? 'Online' : 'Offline'), h('span.end', null, c.allowed ? 'May control this hub' : 'Can only look')),
+          h('h2', null, c.name),
+          h('div.row', null, c.allowed ? button('.bad', 'Take back', b => act(b, `v2/computers/${c.uid}/allow`, { on: false })) : button('', 'Allow…', () => allowPc(c))))),
+        allowedPcs().length > 0 && h('p.note', null, 'Taking it back works at once. What that PC asked for and hasn’t started yet is cancelled; an agent that’s already working goes on.'),
+        !others().length && h('p.empty', null, loaded ? 'No PC is paired with this hub.' : 'Loading…')
       ]
     };
   },

@@ -15,6 +15,10 @@ namespace SkreetOs
     //   command {id, …}            hub → PC (SyncCommand.Wire). Again after each new connection, until there's a result
     //   result  {id, state, message}
     //   view    {id, …}            hub → PC, and view.result back: a task's changes, passed through and never kept
+    // A PC may ask too, for the hub's own things only and after a yes given on the hub (docs/SYNC.md 19). Its commands go on the same list:
+    //   order {id, target, command, grant, args, expect, anyway, files, draft}   PC → hub, answered with ordered {id, command | problem | secret}
+    //   order.ask {id}                                                           what became of one whose answer got lost → ordered, unknown: true = it never got here
+    //   orders {list}                                                            hub → PC: its own commands and how far they are, whenever that changed
     // A command's text is deleted as soon as it has ended. Text the person sent although it looks like a key is only ever in memory.
     internal sealed class SyncHubCommands
     {
@@ -61,7 +65,7 @@ namespace SkreetOs
         // host: the hub's window, so to speak. Whatever was still open from before goes to it first.
         public void Serve(ICommandHost host, string uploadFolder = null)
         {
-            here = new SyncCommands(store, host, me, () => "own", uploadFolder);
+            here = new SyncCommands(store, host, me, () => SyncCommands.Own, uploadFolder) { PcOf = yes => store.AllowedBy(yes)?.Name };
             here.Ended += (id, end) => Result(me, id, end);
             _ = Task.Run(ForMe);
         }
@@ -112,7 +116,7 @@ namespace SkreetOs
         public async Task Deliver(string device, Link link, CancellationToken stop)
         {
             await link.Told.Task.WaitAsync(stop);
-            foreach (var row in store.OpenCommands(device).Where(r => r.State == CommandState.Delivered)) await link.Send(Message(row), SyncOrder.Command, null);
+            foreach (var row in store.OpenCommands(device).Where(r => r.State == CommandState.Delivered && r.Pc == null)) await link.Send(Message(row), SyncOrder.Command, null);
             while (true)
             {
                 foreach (var row in store.OpenCommands(device).Where(r => r.State == CommandState.Waiting))
@@ -120,6 +124,7 @@ namespace SkreetOs
                     stop.ThrowIfCancellationRequested();
                     if (row.Expires <= now()) { End(row.Id, OutOfTime, CommandState.Waiting); continue; }
                     if (Orphan(row)) continue;
+                    if (row.Pc != null) { End(row.Id, CommandEnd.Refused(OnlyPhone), CommandState.Waiting); continue; }   // never on the list to begin with
                     if (link.Control == null || row.Control != link.Control) { End(row.Id, TurnedOff, CommandState.Waiting); continue; }
                     if (Message(row) is not object message) continue;
                     // From here on it can't be called back. Written down before it goes out, so it's never taken for one that didn't.
@@ -129,9 +134,26 @@ namespace SkreetOs
             }
         }
 
-        // Ends one whose phone was removed. True: it did.
-        bool Orphan(CommandRow row) => row.State == CommandState.Waiting && row.Phone != null && !Paired(row.Phone) &&
-            End(row.Id, new CommandEnd(CommandState.Cancelled, "The phone that asked for this was removed from the hub."), CommandState.Waiting);
+        // Ends one whose phone was removed, or whose PC may not control the hub any more. True: it did.
+        bool Orphan(CommandRow row) => row.State == CommandState.Waiting && (row.Pc != null
+            ? !Stands(row.Pc, row.Control) && End(row.Id, new CommandEnd(CommandState.Cancelled, "This PC may not control the hub any more."), CommandState.Waiting)
+            : row.Phone != null && !Paired(row.Phone) && End(row.Id, new CommandEnd(CommandState.Cancelled, "The phone that asked for this was removed from the hub."), CommandState.Waiting));
+
+        // Whether that's the yes this PC has right now.
+        bool Stands(string pc, string yes) => yes != null && store.AllowedOf(pc) == yes;
+
+        // The yes for a PC was taken back, or it was removed: at once, for whatever hasn't started.
+        public void Withdraw(string pc)
+        {
+            lock (adding)   // so one that's being added is seen here, or sees that the yes is gone
+                try { foreach (var row in store.OpenCommands(me).Where(r => r.Pc == pc)) Orphan(row); }
+                catch (InvalidOperationException) { }   // busy: the next tick, and it's asked again before it starts
+            here?.Withdraw();
+            Files.Forget(Sender(pc));
+        }
+
+        // Whose files they are: a PC's never pass for a phone's.
+        internal static string Sender(string pc) => "pc:" + pc;
 
         static readonly CommandEnd OutOfTime = new(CommandState.Expired, "That computer wasn't connected in time."), TurnedOff = new(CommandState.Cancelled, "Control from your phone was turned off on that computer.");
 
@@ -250,7 +272,8 @@ namespace SkreetOs
             return !link.Able ? "update" : link.Control != null ? "on" : "off";
         }
 
-        public IReadOnlyList<RemoteCommand> List() => store.RecentCommands(now() - Shown, MostShown).Select(Show).ToList();
+        // What the phones asked for, or that PC.
+        public IReadOnlyList<RemoteCommand> List(string pc = null) => store.RecentCommands(now() - Shown, MostShown, pc).Select(Show).ToList();
 
         static RemoteCommand Show(CommandRow c)
         {
@@ -259,15 +282,44 @@ namespace SkreetOs
             return new(c.Id, c.Target, c.Command, c.About, c.State.ToString(), c.Message, text == "" ? null : text, c.Created, c.Ended, c.Expires);
         }
 
-        // savedPrompt: what the hub's copy says a task was saved with; its keys are hidden there.
-        public async Task<RemoteOrdered> Order(RemoteOrder o, string name, Func<string, string> savedPrompt)
+        // ---------------- a PC ----------------
+        internal const string OnlyPhone = "From a PC only the hub can be controlled. Your phone can control the other computers.",
+            NotFromPc = "This PC may not control the hub. Allow it once on the hub's page on your phone: Tasks, then PCs that may control this hub.";
+        // What a PC may ask of the hub. Not its orchestrator, which can start and change anything there by itself, and the yes doesn't say so.
+        static readonly HashSet<string> FromPcs = new() { "chat.send", "chat.stop", "approval.answer", "task.launch", "task.create", "task.move", "task.priority", "task.pin", "task.rename", "need.resolve" };
+        static readonly HashSet<string> OrderFields = new() { "type", "profileId", "id", "target", "command", "grant", "args", "expect", "anyway", "files", "draft" };
+
+        // pc: the device whose session this came over, whatever the message says. current: whether that's still its connection.
+        // Everything is asked on the hub's own data: the yes, that it's about the hub itself, and what's in it.
+        public async Task<RemoteOrdered> OrderFrom(string pc, JsonElement m, Func<string, string> savedPrompt, Func<bool> current)
+        {
+            if (m.EnumerateObject().Any(p => !OrderFields.Contains(p.Name)) || m.EnumerateObject().GroupBy(p => p.Name).Any(g => g.Count() > 1) || !Util.Has(m, "args", out var args)) return new(null, "The hub doesn't know that request.", 400);
+            if (Util.Str(m, "target") != me) return new(null, OnlyPhone, 403);
+            var yes = Util.Str(m, "grant");
+            if (!Stands(pc, yes)) return new(null, NotFromPc, 403);
+            if (!FromPcs.Contains(Util.Str(m, "command") ?? "")) return new(null, "A PC can't ask that of the hub.", 403);
+            var files = Util.Has(m, "files", out var list) && list.ValueKind == JsonValueKind.Array ? list.EnumerateArray().Select(f => f.ValueKind == JsonValueKind.String ? f.GetString() : "").ToList() : null;
+            return await Order(new RemoteOrder(Util.Str(m, "id"), me, Util.Str(m, "command"), args, Util.Str(m, "expect"), Util.Bool(m, "anyway"), files, Util.Str(m, "draft"), Sender(pc)), "The hub", savedPrompt, (pc, yes, current));
+        }
+
+        // Its own command with that id, or null: it never got here, and nothing was done. Asked over a new connection, so the old one can't add it
+        // any more: that looks whether it's still current under the same lock.
+        public RemoteCommand Asked(string pc, string id) { lock (adding) return store.Command(id) is CommandRow c && c.Pc == pc ? Show(c) : null; }
+
+        // A task's changes, for a PC that may control the hub. m: as SyncCommands.View takes it.
+        public object ViewFrom(string pc, JsonElement m) => here != null && Stands(pc, Util.Str(m, "control")) ? here.View(profileId, m)
+            : new { type = "view.result", profileId, id = Util.Str(m, "id"), problem = NotFromPc };
+
+        // savedPrompt: what the hub's copy says a task was saved with; its keys are hidden there. from: the PC that asks, null = a phone.
+        public async Task<RemoteOrdered> Order(RemoteOrder o, string name, Func<string, string> savedPrompt, (string Pc, string Yes, Func<bool> Current)? from = null)
         {
             static RemoteOrdered No(string why, int status = 409) => new(null, why, status);
             if (!SkreetStore.IsUid(o.Id)) return No("That command has no id.", 400);
             var target = o.Target;
             bool mine = target == me;
             if (name == null) return No(SyncRules.Say(SyncCode.NoTarget), 404);
-            if (store.Command(o.Id) is CommandRow had) return new(Show(had));   // asked again: the answer got lost
+            // Asked again: the answer got lost. Someone else's isn't shown.
+            if (store.Command(o.Id) is CommandRow had) return had.Pc == from?.Pc ? new(Show(had)) : No("That command's id is taken.", 400);
 
             var files = o.Files ?? Array.Empty<string>();
             var about = Util.Str(o.Args, "chat");
@@ -291,6 +343,12 @@ namespace SkreetOs
                     var link = mine ? null : links.GetValueOrDefault(target);
                     var control = mine ? here == null ? null : "own" : ControlOf(target) == "on" ? link?.Control ?? store.ControlOf(target) : null;
                     if (ControlOf(target) == "update") return No($"SkreetOs on {name} is too old to be used from here. Update it there.");
+                    if (from is { } pc)
+                    {
+                        if (!pc.Current()) return No("The connection was replaced before this could be taken, so nothing was done.");
+                        if (!Stands(pc.Pc, pc.Yes)) return No(NotFromPc, 403);
+                        control = here == null ? null : pc.Yes;   // what's checked again when it starts
+                    }
                     if (control == null) return No(mine ? "This hub isn't ready for that yet." : $"{name} doesn't take commands from your phone. Allow it on that PC: Settings → Connections → SkreetOs hub → Allow control from my phone.");
                     if (!mine && link == null)
                     {
@@ -300,10 +358,10 @@ namespace SkreetOs
                     if (store.OpenCommands(target).Count >= MostOpen) return No($"Too much is waiting for {name} already. Cancel something first.");
                     var kept = JsonSerializer.Serialize(new { args = what.Args(), expect = what.Expect }, JsonSerializerOptions.Web);
                     var at = now();
-                    row = new CommandRow(0, o.Id, target, what.Name, what.About, keyed ? null : kept, keyed, control, CommandState.Waiting, null, at, at + (keyed ? SyncCommand.Now : what.Life ?? SyncCommand.Now), null, o.Device);
+                    row = new CommandRow(0, o.Id, target, what.Name, what.About, keyed ? null : kept, keyed, control, CommandState.Waiting, null, at, at + (keyed ? SyncCommand.Now : what.Life ?? SyncCommand.Now), null, from == null ? o.Device : null, from?.Pc);
                     alive = keyed && live.TryAdd(o.Id, kept);
                     asking[o.Id] = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                    if (!store.AddCommand(row, uploads.Select(u => new CommandFile(u.Id, o.Id, Path.GetFileName(u.Path), u.Path, u.Size, u.Sha256)))) return new(Show(store.Command(o.Id)));
+                    if (!store.AddCommand(row, uploads.Select(u => new CommandFile(u.Id, o.Id, Path.GetFileName(u.Path), u.Path, u.Size, u.Sha256)))) return store.Command(o.Id) is CommandRow twin && twin.Pc == from?.Pc ? new(Show(twin)) : No("That command's id is taken.", 400);
                     (taken, added) = (true, true);
                     // It may have gone away, or changed its mind, since it was looked up.
                     if (!mine && (keyed || what.Life == null) && !links.ContainsKey(target)) End(o.Id, CommandEnd.Refused($"{name} went offline before this got there."), CommandState.Waiting);
@@ -324,7 +382,7 @@ namespace SkreetOs
 
         void Wake(string device) { if (links.TryGetValue(device, out var link)) link.Wake.Release(); }
 
-        public bool Cancel(string id) => End(id, new CommandEnd(CommandState.Cancelled, "You cancelled this."), CommandState.Waiting);
+        public bool Cancel(string id) => store.Command(id) is { Pc: null } && End(id, new CommandEnd(CommandState.Cancelled, "You cancelled this."), CommandState.Waiting);
 
         // ---------------- a task's changes ----------------
         // Straight from the PC to the phone. The answer is never written down, also not when it can't be read.

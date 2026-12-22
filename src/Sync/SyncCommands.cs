@@ -41,6 +41,7 @@ namespace SkreetOs
         public string Id { get; } = id;
         public SyncCommand What { get; internal set; }
         public DateTime SentUtc { get; internal set; }     // on the hub's clock
+        public string From { get; internal set; }          // the PC it was asked on (only on a hub); null = a phone
         internal string Control;
         internal long Until;                               // on this computer's own steady clock
         internal CommandLine Line = line;
@@ -80,6 +81,7 @@ namespace SkreetOs
     {
         public const int MostViews = 4;
         const int Tries = 3, Silent = 12;   // a file that arrives wrong, and one that can't be asked for: about a minute and a half
+        const string PcOff = "The hub doesn't take commands from that PC any more";
         internal const string NotAllowed = "This computer doesn't take commands from your phone. Allow it there first: Settings → Connections → SkreetOs hub → Allow control from my phone.";
 
         readonly SkreetStore store;
@@ -93,9 +95,14 @@ namespace SkreetOs
         volatile bool closing;
 
         public Func<long> Ticks { get; init; } = () => Environment.TickCount64;
+        // On the hub: the name of the PC whose yes this is, null when it doesn't stand any more. A command from a PC carries that yes as its control,
+        // and the phones' carry the hub's own ("own").
+        public Func<string, string> PcOf { get; init; } = _ => null;
         public TimeSpan Again { get; init; } = TimeSpan.FromSeconds(2);
         // How a command ended, also one that ended before. On any thread, after it was saved.
         public event Action<string, CommandEnd> Ended;
+
+        internal const string Own = "own";   // the hub's phones need no other yes for its own things
 
         // control: the yes that counts right now, null = none. host: null = nothing can be carried out here.
         public SyncCommands(SkreetStore store, ICommandHost host, string me, Func<string> control, string uploadFolder = null)
@@ -106,6 +113,11 @@ namespace SkreetOs
             store.CommandsFromBefore();
         }
 
+        bool Allowed(string given) => given != null && host != null && (control() == given || PcOf(given) != null);
+
+        // Why one may not go on whose yes is gone. what: "before this could start".
+        static string Off(PhoneCommand c, string what) => (c.From != null ? PcOff : "Control from the phone was turned off there") + what;
+
         // SkreetOs is closing: what's still queued hasn't been sent, but isn't over either. The hub sends it again after the start.
         // Their files go: they're fetched again then.
         public void Close()
@@ -114,10 +126,11 @@ namespace SkreetOs
             foreach (var c in held.Values) lock (c) if (!c.Started) c.DeleteFiles();
         }
 
-        // The person's yes is gone. What had begun goes on; the rest is over, wherever it waits.
+        // A yes is gone: this computer's, or on the hub the one for a PC. What had begun goes on; the rest that counted on it is over, wherever it waits.
         public void Withdraw()
         {
-            foreach (var c in held.Values) Finish(c, new CommandEnd(CommandState.NotSent, "Control from the phone was turned off there before this could start."), waiting: true);
+            try { foreach (var c in held.Values.Where(c => c.Control != null && !Allowed(c.Control))) Finish(c, new CommandEnd(CommandState.NotSent, Off(c, " before this could start.")), waiting: true); }
+            catch (InvalidOperationException) { }   // the database is busy: each still asks when its turn comes (TryBegin)
             if (host != null) _ = host.On(() => { host.DropEnded(); return 0; });
         }
 
@@ -133,15 +146,19 @@ namespace SkreetOs
             // Whoever ends one saves that before it leaves `held`, so nothing slips between these two.
             CommandEnd before, no = null;
             string yes;
-            try { (before, yes) = (store.CommandResult(id), control()); }
+            bool allowed;
+            try
+            {
+                (before, yes, c.From) = (store.CommandResult(id), control(), PcOf(Util.Str(m, "control")));
+                allowed = Allowed(c.Control = Util.Str(m, "control"));
+            }
             catch { Drop(c); throw; }
             if (before != null) { Drop(c); Ended?.Invoke(id, before); return; }
 
-            c.Control = Util.Str(m, "control");
             c.SentUtc = Util.Date(Util.Str(m, "sent")) ?? DateTime.UtcNow;
             if (Util.Str(m, "target") != me) no = CommandEnd.Refused(SyncRules.Say(SyncCode.NoTarget));
             else if (yes == null) no = CommandEnd.Refused(NotAllowed);
-            else if (c.Control != yes) no = CommandEnd.Refused("Control from the phone was turned off there since this was sent.");
+            else if (!allowed) no = CommandEnd.Refused(c.Control != null && yes == Own ? PcOff + "." : "Control from the phone was turned off there since this was sent.");
             else if (!Util.Has(m, "args", out _)) no = new CommandEnd(CommandState.Expired, "Its time ran out before it could start there.");
             else
             {
@@ -180,14 +197,14 @@ namespace SkreetOs
                 c.Handed = false;   // unless it starts, it won't get to the chat after all, so its files go. Also when the database is busy
                 if (closing) return Not("SkreetOs is closing there.");
                 if (Ticks() >= c.Until) return Not("Its time ran out before it could start there.");
-                var no = store.Db.InTransaction(() => c.Control != control() ? Not("Control from the phone was turned off there before this could start.")
+                var no = store.Db.InTransaction(() => !Allowed(c.Control) ? Not(Off(c, " before this could start."))
                     : store.StartCommand(c.Id) ? null : new CommandEnd(CommandState.Unknown, "This was started before, and it isn't known how that ended."));
                 if (no == null) (c.Started, c.Handed) = (true, handed);
                 return no;
             }
         }
 
-        internal string Halted(PhoneCommand c) => control() != c.Control ? "Control from the phone was turned off before its agent could start" : Ticks() >= c.Until ? "Its time ran out before its agent could start" : null;
+        internal string Halted(PhoneCommand c) => !Allowed(c.Control) ? (c.From != null ? PcOff : "Control from the phone was turned off") + ", so its agent didn't start" : Ticks() >= c.Until ? "Its time ran out before its agent could start" : null;
 
         // The first end counts. Closing: only what really happened is saved, because the rest comes again.
         // waiting: only one that hasn't started, wherever it waits.
@@ -394,15 +411,15 @@ namespace SkreetOs
         {
             var id = Util.Str(m, "id");
             object No(string problem) => new { type = "view.result", profileId, id, problem };
-            bool Allowed() => control() is string yes && Util.Str(m, "control") == yes;
+            bool Yes() => Allowed(Util.Str(m, "control"));
             // Asked again once it's read: that can take a while, and the answer may be no by then.
-            object IfAllowed(object answer) => Allowed() ? answer : No(NotAllowed);
+            object IfAllowed(object answer) => Yes() ? answer : No(NotAllowed);
             string what = Util.Str(m, "view"), file = Util.Str(m, "file");
             if (m.EnumerateObject().Any(p => !ViewFields.Contains(p.Name)) || what is not ("changes" or "diff") || what == "diff" != RemoteDiffs.IsId(file)) return No("This SkreetOs doesn't know that request.");
             if (!viewing.Wait(0)) return No("That computer is busy showing other changes. Try again in a moment.");
             try
             {
-                if (!Allowed()) return No(NotAllowed);
+                if (!Yes()) return No(NotAllowed);
                 var task = store.IdOfUid("tasks", Util.Str(m, "task")) is long t ? store.GetTask(t) : null;
                 if (what == "changes")
                 {

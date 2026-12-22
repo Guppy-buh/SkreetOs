@@ -12,22 +12,16 @@ namespace SkreetOs
     // commands (SyncHubCommands). Reads the copies again when they changed. What a PC is doing right now is only there while it's connected.
     internal sealed class SyncView : IRemoteComputers
     {
-        const int ClosedTasks = 30, MostChats = 60, Page = 60;
+        const int Page = 60;
         static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(500);   // a first copy changes with every message: not read each time
 
         readonly SyncHub hub;
         readonly object gate = new();
-        readonly Dictionary<string, Copy> read = new();
+        readonly Dictionary<string, SyncCopy> read = new();
         RemoteOthers last;
         (long Copies, long Live, string Pcs) lastOf;
         long readAt, readOf = -1;
         bool waiting;
-
-        // What a PC's copy held when it was last read.
-        sealed record Copy(DateTime? Synced, IReadOnlyList<ISyncRecord> Records, IReadOnlyDictionary<Guid, string> Texts)
-        {
-            public Dictionary<Guid, T> All<T>() where T : SyncData => Records.Where(r => r.Body is T).ToDictionary(r => r.Uid, r => (T)r.Body);
-        }
 
         // The hub's own name and what it still lacks, for the top of the page.
         public Func<string> Notice { get; init; } = () => null;
@@ -79,7 +73,7 @@ namespace SkreetOs
                 foreach (var p in pcs)
                 {
                     var owner = SyncId.FromDatabase(p.Row.DeviceId);
-                    read[p.Row.DeviceId] = new Copy(hub.Copies.Summary(owner).Synced, hub.Copies.Records(owner, read.GetValueOrDefault(p.Row.DeviceId)?.Records), hub.Copies.TextVersions(owner));
+                    read[p.Row.DeviceId] = new SyncCopy(hub.Copies.Summary(owner).Synced, hub.Copies.Records(owner, read.GetValueOrDefault(p.Row.DeviceId)?.Records), hub.Copies.TextVersions(owner));
                 }
                 readOf = changes;
                 readAt = Environment.TickCount64;
@@ -89,76 +83,15 @@ namespace SkreetOs
 
         RemoteOthers Build(IReadOnlyList<SyncHub.Seen> pcs, string notice)
         {
-            var computers = new List<RemoteComputer> { new(hub.DeviceId, Environment.MachineName, true, true, null, null, null, false, notice, hub.Commands.ControlOf(hub.DeviceId)) };
-            var tasks = new List<RemoteOtherTask>();
-            var chats = new List<RemoteOtherChat>();
-            var needs = new List<RemoteOtherNeed>();
-            var approvals = new List<RemoteOtherApproval>();
+            var all = new SyncShown(hub.Clock);
+            all.Computers.Add(new(hub.DeviceId, Environment.MachineName, true, true, null, null, null, false, notice, hub.Commands.ControlOf(hub.DeviceId)));
             foreach (var pc in pcs)
             {
-                var owner = pc.Row.DeviceId;
-                var copy = read.GetValueOrDefault(owner) ?? new Copy(null, Array.Empty<ISyncRecord>(), new Dictionary<Guid, string>());
-                var name = copy.All<SyncComputer>().Values.FirstOrDefault()?.Name ?? pc.Row.Name;
-                var ownTasks = copy.All<SyncTask>();
-                var ownChats = copy.All<SyncChat>();
-                var projects = copy.All<SyncProject>();
-                var said = copy.Records.Where(r => r.Body is SyncOrchestratorMessage).ToList();
-                computers.Add(new(owner, name, false, pc.Online, pc.Since, pc.Row.LastSeenUtc, copy.Synced, pc.Online ? pc.Text : copy.Texts.Count > 0, null, hub.Commands.ControlOf(owner),
-                    projects.OrderBy(p => p.Value.Name, StringComparer.CurrentCultureIgnoreCase).Select(p => new RemoteProject(Id(p.Key), p.Value.Name)).ToList(),
-                    (copy.All<SyncComputer>().Values.FirstOrDefault()?.InstalledAgents ?? Array.Empty<SyncInstalledAgent>()).Where(a => Providers.Get(a.Id) != null).Select(a => new RemoteProvider(a.Id, Provider(a.Id))).ToList(),
-                    pc.Live?.Orchestrator.Busy == true, said.Count == 0 ? null : said.Count + "-" + said.Max(r => r.Rev)));
-
-                var live = (pc.Live?.Chats ?? Array.Empty<SyncChatState>()).GroupBy(c => c.ChatUid).ToDictionary(g => g.Key, g => g.Last());
-                var agents = copy.All<SyncAgent>().Values.GroupBy(a => a.TaskUid).ToDictionary(g => g.Key, g => g.OrderBy(a => a.Updated).ToList());
-                var schedules = copy.All<SyncSchedule>().Values.Where(s => s.Enabled).GroupBy(s => s.TaskUid).ToDictionary(g => g.Key, g => g.MinBy(s => s.NextTime));
-                bool Listed(Guid? chat) => chat is Guid c && ownChats.ContainsKey(c);
-
-                RemoteOtherAgent Line(SyncAgent a)
-                {
-                    var (tone, state, doing) = Doing(pc, a.ChatUid, live);
-                    var what = tone is null or "Idle" ? state ?? a.Activity ?? "not open" : state;
-                    return new($"{Provider(a.Provider)} · {what}{(doing != null ? " · " + doing : "")}", tone, Listed(a.ChatUid) ? Id(a.ChatUid.Value) : null);
-                }
-
-                static bool Closed(SyncTask t) => t.Status is "Resolved" or "Cancelled";
-                tasks.AddRange(ownTasks.Where(t => !Closed(t.Value)).OrderByDescending(t => t.Value.Pinned).ThenBy(t => t.Value.OrderKey, StringComparer.Ordinal)
-                    .Concat(ownTasks.Where(t => Closed(t.Value)).OrderByDescending(t => t.Value.Closed ?? t.Value.Updated).Take(ClosedTasks))
-                    .Select(t => new RemoteOtherTask(Id(t.Key), owner, t.Value.Key, t.Value.Title, t.Value.Status, t.Value.Priority, t.Value.Pinned,
-                        projects.GetValueOrDefault(t.Value.ProjectUid)?.Name, t.Value.Branch, schedules.TryGetValue(t.Key, out var s) ? When(s) : null,
-                        agents.TryGetValue(t.Key, out var mine) ? mine.TakeLast(5).Select(Line).ToList() : new List<RemoteOtherAgent>(), Moves(t.Value.Status), t.Value.HasWorktree)));
-
-                var since = hub.Clock - SyncReplica.KeepText;
-                chats.AddRange(ownChats.Where(c => live.ContainsKey(c.Key) || c.Value.LastActive >= since).OrderByDescending(c => live.ContainsKey(c.Key)).ThenByDescending(c => c.Value.LastActive).Take(MostChats).Select(c =>
-                {
-                    var (tone, state, doing) = Doing(pc, c.Key, live);
-                    return new RemoteOtherChat(Id(c.Key), owner, c.Value.Name ?? Provider(c.Value.Provider), Provider(c.Value.Provider), c.Value.Title, tone, state ?? (c.Value.Closed != null ? "Closed" : "Not open"), doing,
-                        c.Value.TaskUid is Guid t && ownTasks.ContainsKey(t) ? Id(t) : null, c.Value.TaskUid is Guid k ? ownTasks.GetValueOrDefault(k)?.Key : null, live.GetValueOrDefault(c.Key)?.Queued ?? 0,
-                        copy.Texts.GetValueOrDefault(c.Key), c.Value.LastActive, live.GetValueOrDefault(c.Key) is { Working: true, TurnId: Guid turn } ? Id(turn) : null, live.ContainsKey(c.Key));
-                }));
-
-                needs.AddRange(copy.Records.Where(r => r.Body is SyncNeed { Resolved: null }).Select(r => (r.Uid, Need: (SyncNeed)r.Body)).OrderBy(n => n.Need.Created).Select(n => new RemoteOtherNeed(
-                    Id(n.Uid), owner, n.Need.TaskUid is Guid t && ownTasks.ContainsKey(t) ? Id(t) : null, n.Need.TaskUid is Guid k ? ownTasks.GetValueOrDefault(k)?.Key : null, n.Need.Agent, n.Need.Reason, n.Need.Text, n.Need.Created)));
-
-                foreach (var a in pc.Live?.Approvals ?? Array.Empty<SyncApproval>())
-                    approvals.Add(new(a.Id, owner, Listed(a.ChatUid) ? Id(a.ChatUid) : null, ownChats.GetValueOrDefault(a.ChatUid) is SyncChat asks ? asks.Name ?? Provider(asks.Provider) : name,
-                        a.Tool, a.Summary, a.Detail, a.Folder, a.Risk, a.RiskReason, a.Expires, a.CanStop));
+                var copy = read.GetValueOrDefault(pc.Row.DeviceId) ?? SyncCopy.Empty;
+                all.Add(new SyncSeen(pc.Row.DeviceId, pc.Row.Name, pc.Online, pc.Since, pc.Row.LastSeenUtc, pc.Live, pc.Online ? pc.Text : copy.Texts.Count > 0, pc.Worked, hub.Commands.ControlOf(pc.Row.DeviceId), Allowed: pc.Row.Allowed != null), copy);
             }
-            return new RemoteOthers(computers, tasks, chats, needs, approvals, hub.Commands.List());
+            return all.Done(hub.Commands.List());
         }
-
-        static List<string> Moves(string status) => Enum.TryParse<TaskState>(status, out var from)
-            ? Enum.GetValues<TaskState>().Where(to => Domain.CanMove(from, to, byUser: true)).Select(to => to.ToString()).ToList() : new();
-
-        // A chat's tone, in words, and its activity. Null: its computer isn't connected, or it isn't open there.
-        static (string Tone, string State, string Doing) Doing(SyncHub.Seen pc, Guid? chat, Dictionary<Guid, SyncChatState> live)
-        {
-            if (chat is not Guid uid) return (null, null, null);
-            if (live.TryGetValue(uid, out var s) && Enum.TryParse<AgentTone>(s.Tone, out var tone) && Enum.IsDefined(tone)) return (tone.ToString(), Tones.Label(tone), string.IsNullOrEmpty(s.Activity) ? null : s.Activity);
-            return pc.Worked.Contains(uid) ? (null, "Was working", null) : (null, null, null);
-        }
-
-        static string Provider(string id) => Providers.Get(id)?.Speaker ?? id;
-        static string When(SyncSchedule s) => "Starts " + s.NextTime.ToLocalTime().ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture) + (s.Repeat is null or "none" ? "" : ", " + s.Repeat);
 
         // The record with that uid, whoever owns it.
         (SyncHub.Seen Pc, T Data)? Find<T>(string uid) where T : SyncData

@@ -46,6 +46,13 @@ namespace SkreetOs
                 new SyncOrchestratorState(now.OrchestratorBusy, now.OrchestratorWatching));
         }
 
+        // What it would show, compared before the filter runs, which is most of the work.
+        public static string KeyOf(LocalNow n) => JsonSerializer.Serialize(new
+        {
+            chats = n.Chats.Select(c => new { c.Uid, c.Tone, c.Activity, c.Working, c.TurnId, c.Queued }),
+            approvals = n.Approvals.Select(a => new { a.Request.Id, a.ChatUid, a.CanStop }), n.OrchestratorBusy, n.OrchestratorWatching
+        });
+
         // As it arrived. The types filter it again.
         public static SyncLive Read(JsonElement m)
         {
@@ -59,7 +66,7 @@ namespace SkreetOs
 
     // A PC's live state and the text of its chats, on their way to the hub (docs/SYNC.md 7.4 and 7.5). Records go through SyncFlow.
     //   live       {owner, chats[], approvals[], orchestrator}     all of it, whenever something changed
-    //   chat.copy  {owner, on}                                     what the person chose. on → chat.have {chats[{chat, load, next}]}: where the hub's
+    //   chat.copy  {owner, on, share}                              what the person chose; share: the profile's other PCs may show them too. on → chat.have {chats[{chat, load, next}]}: where the hub's
     //                                                              copies end. off → the hub deletes what it has → chat.copied {on: false}
     //   chat.text  {owner, chat, load, first, start, more, active, messages[]} → chat.ack {chat, load, next}
     // Without a yes on the card not one message leaves this PC (SkreetStore.ChatText). Only chats in the chats table, so only ones held in SkreetOs.
@@ -110,9 +117,9 @@ namespace SkreetOs
         }
 
         // A message as it is in memory: the texts never change, only the lists around them.
-        sealed record Raw(bool User, string Speaker, string Text, DateTime? Time, string[] Tools)
+        internal sealed record Raw(bool User, string Speaker, string Text, DateTime? Time, string[] Tools)
         {
-            public static Raw Of(ChatMessage m) => new(m.IsUser, m.IsUser ? null : string.IsNullOrEmpty(m.Model) ? m.Speaker : m.Model, TextOf(m), m.Ts,
+            public static Raw Of(ChatMessage m) => new(m.IsUser, m.IsUser ? m.PcName == null ? null : "You, from " + m.PcName : string.IsNullOrEmpty(m.Model) ? m.Speaker : m.Model, TextOf(m), m.Ts,
                 m.Tools.Select(t => t.Name + (string.IsNullOrEmpty(t.Input) ? "" : ": " + t.Input)).ToArray());
 
             // A tool call goes as one line, never what it returned (docs/SYNC.md 4.2).
@@ -160,12 +167,7 @@ namespace SkreetOs
                 string said = null;
                 while (true)
                 {
-                    // Compared before the filter runs, which is most of the work.
-                    var (now, key) = await all.local.Look(n => (n, JsonSerializer.Serialize(new
-                    {
-                        chats = n.Chats.Select(c => new { c.Uid, c.Tone, c.Activity, c.Working, c.TurnId, c.Queued }),
-                        approvals = n.Approvals.Select(a => new { a.Request.Id, a.ChatUid, a.CanStop }), n.OrchestratorBusy, n.OrchestratorWatching
-                    })));
+                    var (now, key) = await all.local.Look(n => (n, SyncLive.KeyOf(n)));
                     if (key != said)
                     {
                         var live = SyncLive.From(now);
@@ -180,15 +182,16 @@ namespace SkreetOs
             // records: done once the hub has had a first round of records, so it knows the chats these messages belong to.
             public async Task Text(Task records, CancellationToken stop)
             {
-                ChatTextAnswer? told = null;
+                (ChatTextAnswer, bool)? told = null;
                 try
                 {
                     while (true)
                     {
                         var answer = all.store.ChatText();
-                        if (answer != told)
+                        bool share = all.store.ChatTextForOthers() == true;
+                        if ((answer, share) != told)
                         {
-                            told = await Tell(answer, stop);
+                            told = (await Tell(answer, share, stop), share);
                             if (answer == ChatTextAnswer.Yes) await records.WaitAsync(stop);
                             continue;   // it may have changed meanwhile
                         }
@@ -201,13 +204,13 @@ namespace SkreetOs
                 finally { all.SetCopying(false); }
             }
 
-            async Task<ChatTextAnswer> Tell(ChatTextAnswer answer, CancellationToken stop)
+            async Task<ChatTextAnswer> Tell(ChatTextAnswer answer, bool share, CancellationToken stop)
             {
                 bool on = answer == ChatTextAnswer.Yes;
                 var here = new TaskCompletionSource<Dictionary<string, (Guid, long)>>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var deleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 lock (gate) { have = here; gone = deleted; }
-                await send(new { type = "chat.copy", profileId, owner, on }, SyncOrder.Live, null);
+                await send(new { type = "chat.copy", profileId, owner, on, share }, SyncOrder.Live, null);
                 if (on)
                 {
                     theirs = await here.Task.WaitAsync(Answer, stop);

@@ -1692,7 +1692,7 @@
                                     <TextBlock Text="SkreetOs hub" FontSize="14" FontWeight="SemiBold"/>
                                 </DockPanel>
                                 <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,10"
-                                           Text="Pair this PC with the always-on SkreetOs of the same profile. The hub gets a read-only copy of your projects, tasks and chat titles. Chat messages only go along if you say so here once you're paired. A Personal PC only pairs with a Personal hub, and a Work PC with a Work hub."/>
+                                           Text="Pair this PC with the always-on SkreetOs of the same profile. The hub gets a read-only copy of your projects, tasks and chat titles. Chat messages only go along if you say so here once you're paired. This PC then also shows the tasks and chats of your other computers of that profile. A Personal PC only pairs with a Personal hub, and a Work PC with a Work hub."/>
                                 <TextBlock x:Name="SyncText" TextWrapping="Wrap" Margin="0,0,0,10" AutomationProperties.LiveSetting="Polite"/>
                                 <StackPanel x:Name="SyncLinkRow">
                                     <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,6"
@@ -1713,7 +1713,12 @@
                                 <StackPanel x:Name="SyncChatRow" Visibility="Collapsed" Margin="0,0,0,12">
                                     <TextBlock x:Name="SyncChatText" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
                                     <Button x:Name="SyncChatOnBtn" Content="Also copy chat messages" Click="SyncChatOn_Click" HorizontalAlignment="Left"/>
-                                    <Button x:Name="SyncChatOffBtn" Content="Stop copying chat messages" Click="SyncChatOff_Click" HorizontalAlignment="Left" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="SyncOthersText" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,8" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                                    <WrapPanel>
+                                        <Button x:Name="SyncOthersOnBtn" Content="Also show them on my other PCs" Click="SyncOthersOn_Click" Margin="0,0,8,8" Visibility="Collapsed"/>
+                                        <Button x:Name="SyncOthersOffBtn" Content="Not on my other PCs" Click="SyncOthersOff_Click" Margin="0,0,8,8" Visibility="Collapsed"/>
+                                        <Button x:Name="SyncChatOffBtn" Content="Stop copying chat messages" Click="SyncChatOff_Click" Margin="0,0,0,8" Visibility="Collapsed"/>
+                                    </WrapPanel>
                                 </StackPanel>
                                 <StackPanel x:Name="SyncControlRow" Visibility="Collapsed" Margin="0,0,0,12">
                                     <TextBlock x:Name="SyncControlText" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>

@@ -1,0 +1,434 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace SkreetOs
+{
+    // The hub and the profile's other PCs as this PC sees them (docs/SYNC.md 19): their records from this PC's copies, and what the hub says of them
+    // while it's connected (SyncPeers). SyncPc owns it, and it never opens a connection of its own. What someone asks of the hub here goes out only while
+    // the hub is connected: nothing waits on this PC. When the answer got lost, the hub is asked what became of that id; the order itself is never sent
+    // again, so nothing runs late or twice. Texts that look like keys are never kept, and messages of chats are only passed to whoever has the chat open.
+    internal sealed class SyncOthers : IOtherComputers
+    {
+        // The connection there is now. Able: the hub's version knows all this. Upload: a file for a chat (or a draft's id) → its id there, or why not.
+        internal sealed record Line(Func<object, SyncOrder, Task> Send, Func<string, string, CancellationToken, Task<(string Id, string Problem)>> Upload, bool Able, CancellationToken End);
+
+        sealed record Peer(string Name, bool Online, DateTime? Since, DateTime? Seen, DateTime? Copied, bool Text, bool Old, IReadOnlySet<Guid> Worked, SyncLive Live);
+
+        // An order that went out and has no answer yet. Lost: whoever asked has been told so, and hears the rest from the list.
+        sealed class Asked(RemoteCommand shown)
+        {
+            public RemoteCommand Shown = shown;
+            public bool Lost;
+            public readonly TaskCompletionSource<RemoteOrdered> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        const int MostLost = 20, MostOrders = 200;
+        static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(500);   // a first copy changes with every message: not read each time
+        static readonly IReadOnlySet<Guid> Nobody = new HashSet<Guid>();
+        static readonly RemoteOthers Nothing = new(Array.Empty<RemoteComputer>(), Array.Empty<RemoteOtherTask>(), Array.Empty<RemoteOtherChat>(), Array.Empty<RemoteOtherNeed>(), Array.Empty<RemoteOtherApproval>(), Array.Empty<RemoteCommand>());
+
+        public TimeSpan AnswerWait { get; init; } = TimeSpan.FromSeconds(30);   // long enough to connect again once or twice
+        static readonly TimeSpan PageWait = TimeSpan.FromSeconds(20), ViewWait = TimeSpan.FromSeconds(50);
+
+        internal const string Offline = "The hub can't be reached right now, so nothing was sent. Try again when it's connected.",
+            OldHub = "SkreetOs on the hub is too old for this. Update it there.",
+            NotThere = "The connection to the hub ended before this got there, so nothing was done. You can send it again.",
+            NoAnswer = "The connection to the hub ended before it answered, so this may have been done. Don't send it again yet: SkreetOs asks the hub what became of it as soon as it's back.";
+
+        readonly object reading = new(), gate = new();   // reading: the copies, which can take a moment. gate: everything else, never for long
+        public event Action Changed;
+        void Say() => Changed?.Invoke();
+
+        // under gate
+        string hub, grant, profileId;
+        Line line;
+        DateTime? since, lastHub;
+        readonly Dictionary<string, Peer> peers = new();
+        HashSet<string> listed;
+        IReadOnlyList<RemoteCommand> orders = Array.Empty<RemoteCommand>();
+        readonly Dictionary<string, Asked> asked = new();
+        readonly Dictionary<string, TaskCompletionSource<JsonElement>> questions = new();
+        long version;   // goes up with all of it
+
+        // under reading
+        SyncReplica copies;
+        volatile IReadOnlyDictionary<string, SyncCopy> read = new Dictionary<string, SyncCopy>();
+        readonly Dictionary<string, (SyncPosition, SyncPosition, int)> readAs = new();
+        long readOf = -1, readAt, builtOf = -1;
+        bool again;
+        RemoteOthers built = Nothing;
+
+        public bool Paired { get { lock (gate) return hub != null; } }
+
+        // ---------------- from SyncPc ----------------
+        public void Open(string hubDevice, string profile, DateTime? synced)
+        {
+            lock (gate)
+            {
+                if (hub == hubDevice && profileId == profile) return;
+                (hub, profileId, lastHub) = (hubDevice, profile, synced);
+                version++;
+            }
+            Say();
+        }
+
+        // The pairing is over: nothing of the others is left here.
+        public void Clear()
+        {
+            lock (reading)
+            {
+                copies = null;
+                read = new Dictionary<string, SyncCopy>();
+                readAs.Clear();
+                (readOf, built) = (-1, Nothing);
+                lock (gate)
+                {
+                    (hub, grant, profileId, line, since, lastHub, listed) = (null, null, null, null, null, null, null);
+                    peers.Clear();
+                    orders = Array.Empty<RemoteCommand>();
+                    foreach (var a in asked.Values) a.Answer.TrySetResult(new(null, "This PC isn't paired with that hub any more.", 409));
+                    asked.Clear();
+                    Hush();
+                    version++;
+                }
+            }
+            Say();
+        }
+
+        // What was copied before, for while the hub can't be reached. The file isn't held on to.
+        public void Load(string file, Profile kind, string profile)
+        {
+            if (!File.Exists(file)) return;
+            lock (reading)
+                try { using var c = SyncReplica.Open(file, kind, profile); ReadAll(c); lock (gate) version++; }
+                catch (Exception ex) when (ex is IOException or SyncRefusedException or InvalidOperationException) { }   // connecting says what's wrong with it
+            Say();
+        }
+
+        // Connected. Whatever still lacks its answer is asked for, and only that.
+        public void Begin(SyncReplica copies, Line line)
+        {
+            List<string> lost;
+            lock (reading)
+            {
+                (this.copies, readOf) = (copies, -1);
+                lock (gate)
+                {
+                    (this.line, since, grant, listed) = (line, DateTime.UtcNow, null, null);
+                    version++;
+                    lost = line.Able ? asked.Where(a => a.Value.Shown.EndedUtc == null).Select(a => a.Key).ToList() : new();
+                }
+            }
+            foreach (var id in lost) _ = Post(line, new { type = "order.ask", profileId, id }, SyncOrder.Command);
+            Say();
+        }
+
+        // Disconnected: the copies are closed after this. What the others were doing right now isn't known any more.
+        public void Ended(Line line)
+        {
+            lock (reading)
+            {
+                lock (gate) if (this.line != line) return;
+                try { ReadAll(copies); } catch (Exception ex) when (ex is IOException or InvalidOperationException or SyncRefusedException) { }
+                copies = null;
+                lock (gate)
+                {
+                    (this.line, since, lastHub) = (null, null, DateTime.UtcNow);
+                    foreach (var (owner, p) in peers.ToList())
+                        peers[owner] = p with { Online = false, Since = null, Seen = p.Online ? DateTime.UtcNow : p.Seen, Live = null, Worked = p.Live == null ? p.Worked : p.Live.Chats.Where(c => c.Working).Select(c => c.ChatUid).ToHashSet() };
+                    Hush();
+                    version++;
+                }
+            }
+            Say();
+        }
+
+        // Under gate. Nobody answers these any more.
+        void Hush()
+        {
+            foreach (var q in questions.Values) q.TrySetCanceled();
+            questions.Clear();
+        }
+
+        // Another record arrived, or a computer isn't on the hub's list any more. from: whose copies there may be.
+        public void Copied(IEnumerable<Guid> from = null)
+        {
+            if (from != null)
+                lock (gate)
+                {
+                    listed = from.Select(SyncId.ToDatabase).ToHashSet();
+                    foreach (var gone in peers.Keys.Where(k => !listed.Contains(k)).ToList()) peers.Remove(gone);
+                    version++;
+                }
+            Say();
+        }
+
+        // One message from the hub. True when it was about the others. me: this PC, which the hub never tells about.
+        public bool Take(JsonElement m, string me)
+        {
+            try
+            {
+                switch (Util.Str(m, "type"))
+                {
+                    case "allowed":
+                        var yes = Util.Bool(m, "on") ? Util.Str(m, "grant") : null;
+                        if (Util.Bool(m, "on") && !SkreetStore.IsUid(yes)) throw new JsonException();
+                        lock (gate) { grant = yes; version++; }
+                        break;
+                    case "peer":
+                        var owner = Util.Str(m, "owner");
+                        if (!SkreetStore.IsUid(owner)) throw new JsonException();
+                        if (owner == me) throw SyncRules.Refusal(SyncCode.NotOwner);
+                        var worked = Util.Has(m, "worked", out var w) && w.ValueKind == JsonValueKind.Array ? w.EnumerateArray().Select(x => SyncId.FromDatabase(x.GetString())).ToHashSet() : Nobody;
+                        var live = Util.Has(m, "live", out var l) && l.ValueKind == JsonValueKind.Object ? SyncLive.Read(l) : null;
+                        var peer = new Peer(Util.OneLine(Util.Str(m, "name") ?? "", 40), Util.Bool(m, "online"), Util.Date(Util.Str(m, "since")), Util.Date(Util.Str(m, "seen")), Util.Date(Util.Str(m, "copied")), Util.Bool(m, "text"), Util.Bool(m, "old"), worked, live);
+                        lock (gate) { if (line == null) return true; peers[owner] = peer; version++; }
+                        break;
+                    case "orders":
+                        if (!Util.Has(m, "list", out var list) || list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > MostOrders) throw new JsonException();
+                        var all = list.Deserialize<List<RemoteCommand>>(JsonSerializerOptions.Web);
+                        if (all.Any(c => c == null || !SkreetStore.IsUid(c.Id))) throw new JsonException();
+                        lock (gate)
+                        {
+                            orders = all;
+                            foreach (var a in asked.Where(a => a.Value.Lost && all.Any(c => c.Id == a.Key)).ToList()) asked.Remove(a.Key);
+                            version++;
+                        }
+                        break;
+                    case "ordered": Answered(m); break;
+                    case "chat.page" or "view.result":
+                        TaskCompletionSource<JsonElement> who;
+                        lock (gate) questions.Remove(Util.Str(m, "id") ?? "", out who);
+                        who?.TrySetResult(m);
+                        return true;
+                    default: return false;
+                }
+            }
+            catch (Exception ex) when (ex is JsonException or FormatException or NotSupportedException or ArgumentException or InvalidOperationException) { throw SyncRules.Refusal(SyncCode.Malformed); }
+            Say();
+            return true;
+        }
+
+        void Answered(JsonElement m)
+        {
+            var id = Util.Str(m, "id") ?? "";
+            var command = Util.Has(m, "command", out var c) && c.ValueKind == JsonValueKind.Object ? c.Deserialize<RemoteCommand>(JsonSerializerOptions.Web) : null;
+            var secret = Util.Has(m, "secret", out var s) && s.ValueKind == JsonValueKind.Object ? new SecretHit(Util.OneLine(Util.Str(s, "why") ?? "", 200), Util.OneLine(Util.Str(s, "masked") ?? "", 100), 0, 0) : null;
+            bool unknown = Util.Bool(m, "unknown");
+            lock (gate)
+            {
+                if (!asked.TryGetValue(id, out var a)) return;
+                var problem = Util.OneLine(Util.Str(m, "problem") ?? "The hub couldn't do that.", 400);
+                // It wasn't done; whoever stopped waiting for it finds that on the list.
+                if (a.Lost && command == null) a.Shown = a.Shown with
+                {
+                    State = nameof(CommandState.NotSent), EndedUtc = DateTime.UtcNow,
+                    Message = unknown ? "This never got to the hub, so nothing was done." : secret != null ? "The text looks like it contains a key or password, so nothing was done." : problem
+                };
+                else asked.Remove(id);
+                if (a.Lost && command != null && orders.All(o => o.Id != id)) orders = orders.Prepend(command).ToList();
+                version++;
+                a.Answer.TrySetResult(command != null ? new(command) : secret != null ? new(null, Secret: secret) : new(null, unknown ? NotThere : problem, 409));
+            }
+        }
+
+        // ---------------- to look at ----------------
+        public RemoteOthers State()
+        {
+            lock (reading)
+            {
+                if (copies is SyncReplica c && c.Changes != readOf)
+                {
+                    if (readOf < 0 || Environment.TickCount64 - readAt >= Settle.TotalMilliseconds)
+                    {
+                        try { ReadAll(c); lock (gate) version++; }
+                        catch (Exception ex) when (ex is IOException or InvalidOperationException) { }   // busy or damaged: what was read before stays, and the next question tries again
+                    }
+                    else if (!again) { again = true; _ = System.Threading.Tasks.Task.Delay(Settle).ContinueWith(_ => { lock (reading) again = false; Say(); }); }   // nothing else may change after this
+                }
+                lock (gate)
+                {
+                    if (hub == null) return Nothing;
+                    if (builtOf == version) return built;
+                    var all = new SyncShown(DateTime.UtcNow);
+                    bool on = line != null, able = line?.Able != false;
+                    var others = read.Keys.Union(peers.Keys).Where(o => o != hub && (listed == null || listed.Contains(o)));
+                    string NameOf(string owner) => read.GetValueOrDefault(owner)?.Records.Select(r => r.Body).OfType<SyncComputer>().FirstOrDefault()?.Name ?? (peers.GetValueOrDefault(owner)?.Name is { Length: > 0 } name ? name : null);
+                    var mine = peers.GetValueOrDefault(hub);
+                    all.Add(new SyncSeen(hub, NameOf(hub) ?? "The hub", on, since, on ? null : lastHub, on ? mine?.Live : null, on && able, mine?.Worked ?? Nobody,
+                        !able ? "update" : grant != null ? "on" : on ? "off" : null, able ? null : "SkreetOs on the hub is older, so what it's doing right now and its chats can't be shown here. Update it there.", Hub: true), read.GetValueOrDefault(hub) ?? SyncCopy.Empty);
+                    foreach (var owner in others.OrderBy(o => NameOf(o), StringComparer.CurrentCultureIgnoreCase).ThenBy(o => o, StringComparer.Ordinal))
+                    {
+                        var p = peers.GetValueOrDefault(owner);
+                        var copy = read.GetValueOrDefault(owner) ?? SyncCopy.Empty;
+                        var notice = !on ? "The hub can't be reached, so SkreetOs can't tell what this PC is doing."
+                            : !able ? "What this PC is doing right now is shown once the hub is updated."
+                            : p?.Old == true ? "SkreetOs on this PC is older, so its chat messages can't be shown here. Update it there." : null;
+                        all.Add(new SyncSeen(owner, NameOf(owner) ?? "Another PC", on && p?.Online == true, p?.Since, p?.Seen, p?.Live, p?.Text == true, p?.Worked ?? Nobody, "phone", notice), copy with { Synced = Older(p?.Copied, copy.Synced, on) });
+                    }
+                    built = all.Done(asked.Values.Where(a => a.Lost).Select(a => a.Shown).Concat(orders).OrderByDescending(o => o.AtUtc).ToList());
+                    builtOf = version;
+                    return built;
+                }
+            }
+        }
+
+        // How new what's shown is. While connected this PC has what the hub has, so it's as new as the hub's copy; after that the older of both.
+        static DateTime? Older(DateTime? hubs, DateTime? own, bool on) => hubs is not DateTime h ? own : on || own is not DateTime o || h < o ? h : o;
+
+        // Under reading. A computer whose records are where they were isn't read again.
+        void ReadAll(SyncReplica c)
+        {
+            if (c == null) return;
+            var at = c.Changes;
+            var next = new Dictionary<string, SyncCopy>();
+            foreach (var o in c.Owners())
+            {
+                var owner = SyncId.ToDatabase(o);
+                var had = read.GetValueOrDefault(owner);
+                var now = (c.Position(o), c.Seen(o), c.Generation);
+                bool same = had != null && readAs.TryGetValue(owner, out var was) && was == now;
+                next[owner] = new SyncCopy(c.SyncedAt(o), same ? had.Records : c.Records(o, had?.Records), SyncCopy.Empty.Texts);
+                readAs[owner] = now;
+            }
+            foreach (var gone in readAs.Keys.Where(k => !next.ContainsKey(k)).ToList()) readAs.Remove(gone);
+            (read, readOf, readAt) = (next, at, Environment.TickCount64);
+        }
+
+        (string Owner, T Data)? Find<T>(string uid) where T : SyncData
+        {
+            if (!SkreetStore.IsUid(uid)) return null;
+            var id = SyncId.FromDatabase(uid);
+            foreach (var (owner, copy) in read)
+                if (copy.Records.FirstOrDefault(r => r.Uid == id && r.Body is T) is ISyncRecord found) return (owner, (T)found.Body);
+            return null;
+        }
+
+        public RemoteOtherTaskDetail Task(string uid)
+        {
+            if (Find<SyncTask>(uid) is not var (owner, t)) return null;
+            return new(uid, t.Prompt, t.Summary, (read.GetValueOrDefault(owner)?.Records.FirstOrDefault(r => r.Uid == t.ProjectUid)?.Body as SyncProject)?.Folder);
+        }
+
+        // ---------------- asking the hub ----------------
+        static async Task Post(Line line, object message, SyncOrder order)
+        {
+            try { await line.Send(message, order); }
+            catch (Exception ex) when (SyncPc.Network(ex) || ex is OperationCanceledException or ObjectDisposedException or InvalidOperationException) { }   // the session ends, and that says the rest
+        }
+
+        // Something to show, asked while the connection lasts. The answer isn't kept.
+        async Task<(JsonElement? Answer, string Problem)> Ask(string id, Func<string, object> message, TimeSpan wait)
+        {
+            Line to;
+            var answer = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (gate)
+            {
+                if ((to = line) == null) return (null, "The hub can't be reached right now, so this can't be shown.");
+                if (!to.Able) return (null, OldHub);
+                questions[id] = answer;
+            }
+            try
+            {
+                await Post(to, message(id), SyncOrder.Live);
+                var m = await answer.Task.WaitAsync(wait);
+                return Util.Str(m, "problem") is string problem ? (null, Util.OneLine(problem, 400)) : (m, null);
+            }
+            catch (TimeoutException) { return (null, "The hub took too long. Try again in a moment."); }
+            catch (OperationCanceledException) { return (null, "The connection to the hub ended, so this can't be shown right now."); }
+            finally { lock (gate) questions.Remove(id); }
+        }
+
+        public async Task<OtherMessages> Messages(string chatUid, long? before = null, string have = null)
+        {
+            static OtherMessages No(string why) => new(null, null, 0, false, null, why);
+            if (Find<SyncChat>(chatUid) is not var (owner, _)) return No("This chat isn't on that computer any more.");
+            var (answer, problem) = await Ask(SkreetStore.NewUid(), id => new { type = "chat.open", profileId, id, owner, chat = chatUid, before, have }, PageWait);
+            if (answer is not JsonElement a) return No(problem);
+            try
+            {
+                string rev = Util.Str(a, "rev"), load = Util.Str(a, "load");
+                if (Util.Bool(a, "same")) return new(rev, load, 0, false, null);
+                if (!Util.Has(a, "messages", out var list) || list.ValueKind != JsonValueKind.Array) return No("The hub's answer couldn't be read.");
+                // The type takes out what looks like a key once more.
+                var messages = list.Deserialize<List<SyncMessage>>(JsonSerializerOptions.Web).Select(m => new RemoteMessage(m.Role == "user" ? "user" : "agent", m.Speaker, m.Text, m.Tools ?? Array.Empty<string>(), m.Time)).ToList();
+                return new(rev, load, Util.Num(a, "first"), Util.Bool(a, "earlier"), messages);
+            }
+            catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException or NullReferenceException) { return No("The hub's answer couldn't be read."); }
+        }
+
+        async Task<(T, string)> View<T>(string uid, string file, string part, Func<T, bool> whole) where T : class
+        {
+            string hubNow, yes;
+            lock (gate) (hubNow, yes) = (hub, grant);
+            if (Find<SyncTask>(uid) is not var (owner, _)) return (null, "That task isn't on that computer any more.");
+            if (owner != hubNow) return (null, SyncHubCommands.OnlyPhone);
+            if (yes == null) { lock (gate) if (line is { Able: true }) return (null, SyncHubCommands.NotFromPc); }
+            var (answer, problem) = await Ask(SkreetStore.NewUid(), id => new { type = "view", profileId, id, view = file == null ? "changes" : "diff", task = uid, file, control = yes }, ViewWait);
+            if (answer is not JsonElement a) return (null, problem);
+            try { return Util.Has(a, part, out var p) && p.Deserialize<T>(JsonSerializerOptions.Web) is T t && whole(t) ? (t, null) : (null, "The hub's answer couldn't be read."); }
+            catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException) { return (null, "The hub's answer couldn't be read."); }
+        }
+
+        public Task<(RemoteChanges Changes, string Problem)> TaskChanges(string uid) => View<RemoteChanges>(uid, null, "changes", c => c.Changes != null);
+        public Task<(RemoteDiff Diff, string Problem)> TaskDiff(string uid, string fileId) => View<RemoteDiff>(uid, fileId ?? "", "diff", d => d is { Lines: not null, File: not null });
+
+        public async Task<RemoteOrdered> Order(OtherOrder o)
+        {
+            static RemoteOrdered No(string why, int status = 409) => new(null, why, status);
+            Line to;
+            string yes;
+            lock (gate)
+            {
+                if (hub == null || o.Target != hub) return No(SyncHubCommands.OnlyPhone, 403);
+                if ((to = line) == null) return No(Offline, 503);
+                if (!to.Able) return No(OldHub);
+                if ((yes = grant) == null) return No(SyncHubCommands.NotFromPc, 403);
+            }
+            // Asked here first, so a key doesn't even leave this PC before the person said so. The hub looks as well.
+            if (!o.Anyway && new[] { "text", "prompt", "title" }.Select(n => o.Args.GetValueOrDefault(n) as string).Where(t => t != null).Select(SecretFilter.Find).FirstOrDefault(h => h != null) is SecretHit hit) return new(null, Secret: hit);
+
+            var files = o.Files ?? Array.Empty<string>();
+            string draft = files.Count > 0 && !o.Args.ContainsKey("chat") ? "new-" + SkreetStore.NewUid() : null;
+            var sent = new List<string>();
+            if (files.Count > RemoteUploads.MaxPerMessage) return No($"At most {RemoteUploads.MaxPerMessage} files can go with one message.");
+            foreach (var f in files)
+            {
+                var (file, why) = (default(string), default(string));
+                try { (file, why) = await to.Upload(draft ?? o.Args["chat"] as string, f, to.End); }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException) { why = $"{Path.GetFileName(f)} can't be read any more."; }
+                catch (Exception ex) when (SyncPc.Network(ex) || ex is OperationCanceledException or ObjectDisposedException) { why = NotThere; }
+                if (file == null) return No(why ?? "A file couldn't be sent.");
+                sent.Add(file);
+            }
+
+            var id = SkreetStore.NewUid();
+            var at = DateTime.UtcNow;
+            // Without its text: this may be on the list for a while.
+            var about = new[] { "chat", "task", "project", "need" }.Select(n => o.Args.GetValueOrDefault(n) as string).FirstOrDefault(v => v != null);
+            var mine = new Asked(new RemoteCommand(id, o.Target, o.Command, about, nameof(CommandState.Unknown), "The connection ended before the hub answered. SkreetOs asks it what became of this when it's back.", null, at, null, at + SyncCommand.Day));
+            lock (gate)
+            {
+                if (line != to) return No(NotThere);
+                asked[id] = mine;
+            }
+            _ = Post(to, new { type = "order", profileId, id, target = o.Target, command = o.Command, grant = yes, args = o.Args, expect = o.Expect, anyway = o.Anyway, files = sent, draft }, SyncOrder.Command);
+            try { return await mine.Answer.Task.WaitAsync(AnswerWait); }
+            catch (TimeoutException) { }
+            lock (gate)
+            {
+                if (mine.Answer.Task.IsCompleted) return mine.Answer.Task.Result;
+                mine.Lost = true;
+                foreach (var old in asked.Where(a => a.Value.Lost).OrderByDescending(a => a.Value.Shown.AtUtc).Skip(MostLost).ToList()) asked.Remove(old.Key);
+                version++;
+            }
+            Say();
+            return No(NoAnswer, 504);
+        }
+    }
+}

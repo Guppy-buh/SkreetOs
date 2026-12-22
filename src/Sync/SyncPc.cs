@@ -80,6 +80,10 @@ namespace SkreetOs
         // Whether the connected hub is new enough for it. True while that isn't known.
         public bool HubTakesCommands { get; private set; } = true;
 
+        // The hub and the profile's other PCs, as they're shown here. Whether the connected hub is new enough to show them. True while that isn't known.
+        public SyncOthers Others { get; init; } = new();
+        public bool HubShowsOthers { get; private set; } = true;
+
         // readCopy, writeCopy: config.json's copy of the binding.
         public SyncPc(SkreetStore store, Func<Profile?> profile, Func<string> device, ITokenVault vault, Func<SyncBinding> readCopy, Action<SyncBinding> writeCopy) =>
             (this.store, this.profile, this.device, this.vault, this.readCopy, this.writeCopy) = (store, profile, device, vault, readCopy, writeCopy);
@@ -186,6 +190,26 @@ namespace SkreetOs
                 return (await response.Content.ReadAsStreamAsync(stop), http);
             }
             catch { http.Dispose(); throw; }
+        }
+
+        // A file for a chat of the hub's own, or for a draft: its id there, or why the hub didn't take it.
+        static async Task<(string Id, string Problem)> Upload(string address, string hubKey, string token, string chat, string path, CancellationToken stop)
+        {
+            using var line = new Line(hubKey);
+            using var http = new HttpClient(line.Handler) { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 64 * 1024 };   // the hub ends one that stands still
+            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (file.Length > RemoteUploads.MaxFile) return (null, $"{Path.GetFileName(path)} is over 2 GB.");
+            var content = new StreamContent(file, 128 * 1024);
+            content.Headers.ContentLength = file.Length;
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"https://{address}/sync/files?chat={Uri.EscapeDataString(chat ?? "")}&name={Uri.EscapeDataString(Path.GetFileName(path))}") { Content = content };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await http.SendAsync(request, stop);
+            try
+            {
+                var answer = await response.Content.ReadFromJsonAsync<JsonElement>(stop);
+                return response.IsSuccessStatusCode && Util.Str(answer, "id") is string id && SkreetStore.IsUid(id) ? (id, null) : (null, Util.OneLine(Util.Str(answer, "problem") ?? "The hub didn't take that file.", 300));
+            }
+            catch (JsonException) { return (null, "The hub didn't take that file."); }
         }
 
         // The hub sends a code; the sentence is this PC's own. A hub that calls this PC the wrong profile is the other one.
@@ -302,14 +326,15 @@ namespace SkreetOs
 
         // The person's answer on the card. It counts for this hub only: Forget drops it with the pairing (ClearBinding). No: whatever the hub has
         // is deleted now, or when it's next connected.
-        public async Task CopyChatText(bool on)
+        // others: whether the profile's other PCs may show them too, which is a question of its own for whoever said yes before there was one.
+        public async Task CopyChatText(bool on, bool others = false)
         {
             await busy.WaitAsync();
             try
             {
                 Self();
                 if (store.Binding() is not { Paired: true, Binding.Confirmed: true }) throw SyncRules.Refusal(SyncCode.Unpaired);
-                if (!store.SetChatText(on ? ChatTextAnswer.Yes : ChatTextAnswer.Deleting)) throw No(SyncCode.NotReady, "SkreetOs's database isn't ready for that yet. SkreetOs tries to bring it up to date each time it starts.");
+                if (!store.SetChatText(on ? ChatTextAnswer.Yes : ChatTextAnswer.Deleting, on && others)) throw No(SyncCode.NotReady, "SkreetOs's database isn't ready for that yet. SkreetOs tries to bring it up to date each time it starts.");
             }
             finally { busy.Release(); }
             Changed?.Invoke();
@@ -341,6 +366,7 @@ namespace SkreetOs
             writeCopy(store.ClearBinding());
             store.StopTracking();
             commands?.Withdraw();
+            Others.Clear();
         }
 
         // The copies of other computers' records. Throws when they're still there.
@@ -390,6 +416,7 @@ namespace SkreetOs
             if (store is not { PairingReady: true } || store.Binding() is not SyncBindingRow row) return;
             if (!row.Paired) { _ = Task.Run(CleanUp); return; }
             if (!row.Binding.Confirmed) { _ = Task.Run(Unpair); return; }
+            Others.Open(row.Binding.HubDeviceId, row.Binding.ProfileId, row.Synced);
             Status = new SyncStatus(SyncState.Connecting, null, null, false, row.Synced);   // an earlier refusal is no answer to this try
             running?.Cancel();
             var stop = running = new CancellationTokenSource();
@@ -422,6 +449,7 @@ namespace SkreetOs
         {
             int wait = 1;
             bool listing = false;
+            if (store.Binding() is { Binding: { Confirmed: true } b } && profile() is Profile p && SyncRules.Kind(b.Kind) == p) Others.Load(SyncReplica.FileFor(store), p, b.ProfileId);
             while (!stop.IsCancellationRequested)
             {
                 try
@@ -481,6 +509,7 @@ namespace SkreetOs
                 bool records = SyncRules.HasRecords(Util.Str(welcome, "protocol"));
                 HubTakesChats = SyncRules.HasChats(Util.Str(welcome, "protocol"));
                 HubTakesCommands = SyncRules.HasCommands(Util.Str(welcome, "protocol"));
+                HubShowsOthers = SyncRules.HasPeers(Util.Str(welcome, "protocol")) && SyncRules.HasPeers(Protocol);
                 Set(SyncState.Connected, records ? null : "The hub has an older version that doesn't take copies yet, so nothing is copied until it's updated.");
                 own.LookUpRepos(stop);
                 if (!records) connected();   // otherwise only once everything is there: trouble with the records mustn't be tried again every second
@@ -503,7 +532,7 @@ namespace SkreetOs
                 {
                     Own = records ? Prepare(id) : null, Every = Every, KeysSeen = store.NoteHighestKeys, AfterOwn = () => Numbers(false),
                     UpToDate = all => { if (all) { copied.TrySetResult(); if (talk == null) connected(); } Reached(all); },
-                    Listed = list => { from = list.Where(o => o != me).ToHashSet(); Remember(kind); copies.KeepOnly(from); },
+                    Listed = list => { from = list.Where(o => o != me).ToHashSet(); Remember(kind); copies.KeepOnly(from); Others.Copied(from); },
                     Writing = (owners, write) => { if (owners.Any(o => !from.Contains(o))) throw SyncRules.Refusal(SyncCode.NotOwner); write(); }
                 };
                 if (records && HubTakesChats && Local != null && store.ChatTextReady)
@@ -548,7 +577,8 @@ namespace SkreetOs
                     while (Heard(await ws.Receive(end), kind) is JsonElement message)
                     {
                         if (Util.Str(message, "profileId") != hub.ProfileId) throw SyncRules.OtherProfileInside();
-                        if (flow.Take(message) || talk?.Take(message) == true || TakeCommand(message, end)) continue;
+                        if (flow.Take(message)) { if (Util.Str(message, "type") is "changes" or "snapshot.end" or "synced") Others.Copied(); continue; }
+                        if (talk?.Take(message) == true || HubShowsOthers && Others.Take(message, id) || TakeCommand(message, end)) continue;
                         if (Util.Str(message, "type") == "problem") throw new SyncTroubleException("The hub couldn't save or read its copy. Its disk may be full.");
                         if (Util.Str(message, "type") == "block") { TakeBlock(message); Prepare(id); }   // the others see the new one in this PC's record
                     }
@@ -559,8 +589,16 @@ namespace SkreetOs
                 if (talk != null) parts.AddRange(new Func<CancellationToken, Task>[] { talk.Live, end => talk.Text(copied.Task, end) });
                 if (HubTakesCommands) parts.AddRange(new Func<CancellationToken, Task>[] { Control, Results });
                 if (commands != null) commands.Ended += Ended;   // before the first one can arrive
+                using var over = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                var others = new SyncOthers.Line((m, order) => ws.Send(m, over.Token, order), (chat, path, s) => Upload(hub.Address, hub.HubKey, token, chat, path, s), HubShowsOthers, over.Token);
+                Others.Begin(copies, others);
                 try { await SyncFlow.Session(stop, parts.ToArray()); }
-                finally { if (commands != null) commands.Ended -= Ended; }
+                finally
+                {
+                    over.Cancel();
+                    Others.Ended(others);
+                    if (commands != null) commands.Ended -= Ended;
+                }
             }
             finally { await ws.Close(); }
         }

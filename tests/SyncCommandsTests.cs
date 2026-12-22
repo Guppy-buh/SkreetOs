@@ -323,8 +323,10 @@ static class SyncCommandsTests
         id = SkreetStore.NewUid();
         Take(id, "chat.send", Say("queued"), Gives("x"), "x");
         await Until(() => desk.Look(() => desk.Chats[chat].Queue.Count == 1), "behind the turn");
+        given = null;
         commands.Withdraw();
         await End(id, CommandState.NotSent, "taken back");
+        given = yes;
         Check(Count(folder) == had, "their files are gone");
         desk.EndTurn(chat);
 

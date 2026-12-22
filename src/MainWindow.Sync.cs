@@ -25,6 +25,7 @@ namespace SkreetOs
             sync.Changed += () => Dispatcher.BeginInvoke(new Action(RenderSync));
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += SyncNetworkChanged;   // also when Windows wakes up
             RenderSync();
+            InitOthers(sync.Others);
         }
 
         // What the hub hears of the open chats (Sync\SyncChats.cs): the same as a phone that's paired with this PC sees (MainWindow.Remote.cs).
@@ -174,7 +175,7 @@ namespace SkreetOs
             if (asking)
                 SyncAskText.Text = $"Pair this PC with your {Profiles.Name(syncOffer.Kind)} hub at {syncOffer.Address}? This copies {Count(syncOffer.Projects, "project")}, {Count(syncOffer.Tasks, "task")} and the titles of {Count(syncOffer.Chats, "chat")} to it, " +
                     "with their agents, schedules, questions for you and the orchestrator chat, and keeps the copies up to date. Text that looks like a key is hidden first. " +
-                    "The hub also hears what this PC's open chats are doing and which permission requests are waiting, for as long as this PC is connected. " +
+                    $"The hub also hears what this PC's open chats are doing and which permission requests are waiting, for as long as this PC is connected. Your phone and your other {Profiles.Name(syncOffer.Kind)} PCs can see all of that; no other PC can control this one. " +
                     "Chat messages aren't copied, and your phone can't control this PC, unless you turn that on here afterwards. Files and sign-ins never are. Once you say yes, this PC only pairs with this hub, unless you replace it.";
             // Also for a PC that isn't paired any more but still belongs to a hub that's gone.
             SyncPairedRow.Visibility = (paired || row is { Bound: true }) && !asking && !syncReplacing ? Visibility.Visible : Visibility.Collapsed;
@@ -193,8 +194,8 @@ namespace SkreetOs
             bool on = sync.ControlAllowed;
             const string what = "start, message and stop agents, answer their permission requests (allow once or deny), create and change tasks, and look at the code that tasks changed";
             SyncControlText.Text = on
-                ? $"Your phone can control this PC: {what}. Agents it starts use the model and permission mode you saved here." + (connected && !sync.HubTakesCommands ? " That works once the hub is updated: it's too old for it now." : "")
-                : $"Your phone can only look at this PC. If you allow control, a phone that's paired with this hub can {what}. Agents it starts use the model and permission mode you saved here; the phone can't change those, or any other setting. " +
+                ? $"Your phone can control this PC: {what}. Your other PCs can't. Agents it starts use the model and permission mode you saved here." + (connected && !sync.HubTakesCommands ? " That works once the hub is updated: it's too old for it now." : "")
+                : $"Your phone and your other PCs can only look at this PC. If you allow control, a phone that's paired with this hub can {what}. Agents it starts use the model and permission mode you saved here; the phone can't change those, or any other setting. " +
                   "What you ask while this PC is off waits on the hub and is done when it's back. You can turn it off again here.";
             SyncControlOnBtn.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             SyncControlOffBtn.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
@@ -217,18 +218,34 @@ namespace SkreetOs
                 ChatTextAnswer.Yes => (connected && !sync.HubTakesChats ? "Chat messages are copied too, as soon as the hub is updated: it's too old for them now."
                     : connected && sync.CopyingChats ? "Copying your chat messages…"
                     : "Chat messages are copied too, so you can read them on your phone.") + " The hub deletes those of a chat you haven't used for 30 days.",
-                ChatTextAnswer.Deleting => "Chat messages aren't copied any more. " + (connected ? "The hub is deleting the ones it has…" : "The hub deletes the ones it has as soon as this PC reaches it."),
-                _ => $"Chat messages aren't copied. If you want to read them on your phone, the hub can keep a copy: {what}. Files and pictures aren't copied. You're only asked once for this hub, and can turn it off again here."
+                ChatTextAnswer.Deleting => "Chat messages aren't copied any more, and your other PCs can't show them. " + (connected ? "The hub is deleting the ones it has…" : "Both count, and the hub deletes the ones it has, as soon as this PC reaches it."),
+                _ => $"Chat messages aren't copied. If you want to read them on your phone and on your other {Profiles.Name(Profiles.Current)} PCs, the hub can keep a copy: {what}. Files and pictures aren't copied. " +
+                     "Another PC gets the messages of a chat only when someone opens that chat there. You're only asked once for this hub, and can turn it off again here, for your other PCs alone as well."
             };
+            // Whoever said yes when the question only named the hub and the phone is asked again; until then it's no.
+            var others = answer == ChatTextAnswer.Yes ? SkreetStore.Shared.ChatTextForOthers() : false;
+            string profile = Profiles.Name(Profiles.Current);
+            SyncOthersText.Text = others switch
+            {
+                true => $"Your other {profile} PCs can show them too, a chat's messages only when someone opens it there." + (connected && !sync.HubShowsOthers ? " That works once the hub is updated: it's too old for it now." : ""),
+                false => $"Your other {profile} PCs can't show them." + (connected ? "" : " If they could until now, that counts as soon as this PC reaches the hub."),
+                null => $"New: your other {profile} PCs can show these messages too, if you say yes. When someone opens a chat of this PC there, the hub passes on its messages: {what}. " +
+                        "Nothing is passed on until you say so, and you can turn it off again here."
+            };
+            SyncOthersText.Visibility = answer == ChatTextAnswer.Yes ? Visibility.Visible : Visibility.Collapsed;
+            SyncOthersOnBtn.Visibility = answer == ChatTextAnswer.Yes && others != true ? Visibility.Visible : Visibility.Collapsed;
+            SyncOthersOffBtn.Visibility = answer == ChatTextAnswer.Yes && others != false ? Visibility.Visible : Visibility.Collapsed;
             SyncChatOnBtn.Visibility = answer == ChatTextAnswer.Yes ? Visibility.Collapsed : Visibility.Visible;
             SyncChatOffBtn.Visibility = answer == ChatTextAnswer.Yes ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        async void SyncChatOn_Click(object sender, RoutedEventArgs e) => await DoSync(() => Task.Run(() => sync.CopyChatText(true)));
+        async void SyncChatOn_Click(object sender, RoutedEventArgs e) => await DoSync(() => Task.Run(() => sync.CopyChatText(true, others: true)));
+        async void SyncOthersOn_Click(object sender, RoutedEventArgs e) => await DoSync(() => Task.Run(() => sync.CopyChatText(true, others: true)));
+        async void SyncOthersOff_Click(object sender, RoutedEventArgs e) => await DoSync(() => Task.Run(() => sync.CopyChatText(true, others: false)));
 
         async void SyncChatOff_Click(object sender, RoutedEventArgs e)
         {
-            if (MessageBox.Show(this, "Stop copying chat messages? The hub deletes the ones it has, so you can't read them on your phone any more. Your chats on this PC stay as they are.", "SkreetOs", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+            if (MessageBox.Show(this, "Stop copying chat messages? The hub deletes the ones it has, so you can't read them on your phone or your other PCs any more. Your chats on this PC stay as they are.", "SkreetOs", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
             await DoSync(() => Task.Run(() => sync.CopyChatText(false)));
         }
 

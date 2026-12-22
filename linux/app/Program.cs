@@ -25,6 +25,9 @@ namespace SkreetOs
               --pair-pc             print a link that pairs one Windows PC of the same profile (docs/LINUX.md)
               --list-pcs            the PCs paired with this hub: their ids, last sync and what's copied
               --remove-pc ID        cut a paired PC off and delete its copies here
+              --allow-pc ID         let a paired PC control this hub: anyone at that PC can then start, message and stop agents
+                                    here, answer their permission requests, change tasks and see changed code
+              --forbid-pc ID        take that back
               --sync-port N         also accept PCs, from this computer only: for trying pairing out
               --no-browser          don't open a browser; the address and code are printed
               --data DIR            keep settings and data in DIR instead of ~/.config/skreetos and ~/.local/share/skreetos
@@ -36,7 +39,7 @@ namespace SkreetOs
         sealed class Arguments
         {
             public string Folder, Listen, Data, Problem, Hub;
-            public string Ask;   // --pair-pc, --list-pcs or --remove-pc: a question for the running copy
+            public string Ask;   // --pair-pc, --list-pcs, --remove-pc, --allow-pc or --forbid-pc: a question for the running copy
             public int? Port, SyncPort;
             public Profile? Profile;
             public bool Update, Worker, Pair, NoBrowser, Check, Help;
@@ -56,7 +59,7 @@ namespace SkreetOs
                     a.Problem = option + " takes a number from 1024 to 65535.";
                     return null;
                 }
-                void Ask(string what) { if (a.Ask == null) a.Ask = what; else a.Problem = "Use one of --pair-pc, --list-pcs and --remove-pc at a time."; }
+                void Ask(string what) { if (a.Ask == null) a.Ask = what; else a.Problem = "Use one of --pair-pc, --list-pcs, --remove-pc, --allow-pc and --forbid-pc at a time."; }
                 switch (args[i])
                 {
                     case "--hub":
@@ -77,8 +80,9 @@ namespace SkreetOs
                     case "--pair": a.Pair = true; break;
                     case "--pair-pc": Ask("pair-pc"); break;
                     case "--list-pcs": Ask("list-pcs"); break;
-                    case "--remove-pc":
-                        if (Value() is string pc) { if (Profiles.IsDeviceId(pc)) Ask("remove-pc " + pc); else a.Problem = "--remove-pc takes an id from --list-pcs."; }
+                    case "--remove-pc" or "--allow-pc" or "--forbid-pc":
+                        var about = args[i];
+                        if (Value() is string pc) { if (Profiles.IsDeviceId(pc)) Ask(about.Substring(2) + " " + pc); else a.Problem = about + " takes an id from --list-pcs."; }
                         break;
                     case "--no-browser": a.NoBrowser = true; break;
                     case "--update-main": a.Update = true; break;
@@ -106,10 +110,10 @@ namespace SkreetOs
             {
                 int hubPort = HubPort(a.Hub, Environment.UserName, Platform.Home);
                 string runtime = "/run/skreetos-" + a.Hub;
-                if (hubPort == 0 || args.Length != (a.Ask?.StartsWith("remove-pc") == true ? 4 : a.Pair || a.Update || a.Worker || a.Ask != null ? 3 : 2) ||
+                if (hubPort == 0 || args.Length != (a.Ask?.Contains(' ') == true ? 4 : a.Pair || a.Update || a.Worker || a.Ask != null ? 3 : 2) ||
                     Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") != runtime || !Directory.Exists(runtime))
                 {
-                    Console.Error.WriteLine("Use --hub personal or work with its matching service account, home and runtime directory, optionally --pair, --pair-pc, --list-pcs, --remove-pc or --update-main.");
+                    Console.Error.WriteLine("Use --hub personal or work with its matching service account, home and runtime directory, optionally --pair, --pair-pc, --list-pcs, --remove-pc, --allow-pc, --forbid-pc or --update-main.");
                     return 2;
                 }
                 Platform.UseFolder(Path.Combine(Platform.Home, ".local/share/skreetos-hub"));
@@ -314,7 +318,8 @@ namespace SkreetOs
                 _ = RunningCopy.Listen(command => loop.Do(() => command switch
                 {
                     "pair" => Pair(), "pair-pc" => PairPc(), "list-pcs" => ListPcs(), "address" => Address(),
-                    _ when command?.StartsWith("remove-pc ") == true => RemovePc(command.Substring(10)), _ => Open()
+                    _ when command?.StartsWith("remove-pc ") == true => RemovePc(command.Substring(10)),
+                    _ when command?.StartsWith("allow-pc ") == true => AllowPc(command.Substring(9), true), _ when command?.StartsWith("forbid-pc ") == true => AllowPc(command.Substring(10), false), _ => Open()
                 }), stop);
                 if (profile != null) return;   // Only issue a pairing code on explicit request.
                 foreach (var p in Providers.All.Where(p => p.Availability() != null)) Console.WriteLine($"{p.Name}: {p.Availability()}");
@@ -364,6 +369,7 @@ namespace SkreetOs
                     hub = new SyncHub(SkreetStore.Shared, Profiles.Current, Profiles.DeviceId, Path.Combine(Platform.DataDir, "sync", "hub-key.p12"), MainUpdates.InstalledRevision ?? "") { Tailscale = tailscale };
                     hub.Commands.Paired = auth.IsPaired;
                     hub.Commands.Serve(host);   // the phone names this computer's own things by uid too
+                    hub.Peers.Local = host;
                     await Task.Run(() => socket is ulong fd ? hub.StartAsync(fd, config.Remote.Port + 10, "tailscale") : hub.StartAsync(new[] { System.Net.IPAddress.Loopback }, syncPort.Value, "local"));
                     sync = hub;
                     host.ShowUids = true;
@@ -390,7 +396,7 @@ namespace SkreetOs
                 var all = SkreetStore.Shared.Computers();
                 return (all.Count == 0 ? "No PCs are paired with this hub." : string.Join('\t', all.Select(c =>
                     $"{c.DeviceId}  {c.Name}  {(!c.Confirmed ? "not confirmed" : sync?.IsConnected(c.DeviceId) == true ? "connected" : c.LastSeenUtc is DateTime seen ? $"last seen {seen:yyyy-MM-dd HH:mm} UTC" : "never connected")}" +
-                    (c.Confirmed && sync != null ? "\t    " + Copied(c.DeviceId) : "")))) + (PhoneNotice is string missing ? "\t" + missing : "");
+                    (c.Allowed != null ? "  may control this hub" : "") + (c.Confirmed && sync != null ? "\t    " + Copied(c.DeviceId) : "")))) + (PhoneNotice is string missing ? "\t" + missing : "");
             }
 
             string Copied(string id)
@@ -405,6 +411,14 @@ namespace SkreetOs
                         (texts > 0 ? $"; the messages of {texts} chats" : "; no chat messages");
                 }
                 catch (IOException ex) { return ex.Message; }
+            }
+
+            // The same yes as on the phone's page.
+            string AllowPc(string id, bool on)
+            {
+                if (sync == null) return syncProblem;
+                try { return sync.Allow(id, on) ?? (on ? "That PC can control this hub now. Take it back with --forbid-pc, or on the hub's page on your phone." : "That PC can't control this hub any more. What it asked for and hasn't started yet is cancelled; an agent that's already working goes on."); }
+                catch (InvalidOperationException) { return "The hub's database was busy. Try again."; }
             }
 
             string RemovePc(string id)

@@ -35,7 +35,8 @@ namespace SkreetOs
 
         readonly AgentServices services;
         // From: the command a message from the phone came with, when that went through the sync list (Sync/SyncCommands.cs). Phone: when it was written there.
-        sealed record Message(string Prompt, List<string> Images, DateTime? Phone, PhoneCommand From);
+        // Pc: it came from that PC instead.
+        sealed record Message(string Prompt, List<string> Images, DateTime? Phone, PhoneCommand From, string Pc);
         Queue<Message> queued = new();
         readonly HashSet<string> grantDirs = new(Platform.PathComparer);   // folders of attached files
         readonly HashSet<string> allowedLive = new(StringComparer.OrdinalIgnoreCase);   // tools you allowed during this turn
@@ -89,14 +90,14 @@ namespace SkreetOs
             : Failed ? AgentTone.Error : refused ? AgentTone.NeedsYou : Unread ? AgentTone.Review : AgentTone.Idle;
 
         // Sends a message, or queues it while a turn runs. Returns why it couldn't, or null.
-        public string Send(string text, IReadOnlyList<string> files = null, DateTime? phone = null, PhoneCommand from = null)
+        public string Send(string text, IReadOnlyList<string> files = null, DateTime? phone = null, PhoneCommand from = null, string pc = null)
         {
             if (stopping) return Name + " is stopping. Try again in a moment.";
             if (!Busy && services.Availability(Tool) is string problem) return problem;
             if (!Directory.Exists(Folder)) return "Its folder doesn't exist any more.";
             var (prompt, images) = Attach((text ?? "").Trim(), files ?? Array.Empty<string>());
             if (prompt == "") return "Write a message first.";
-            var message = new Message(prompt, images, phone, from);
+            var message = new Message(prompt, images, phone, from, from?.From ?? pc);
             if (Busy) queued.Enqueue(message);
             else if (from?.Begin() != false) _ = Work(message);
             return null;
@@ -177,14 +178,14 @@ namespace SkreetOs
 
         async Task<int> Turn(Message message)
         {
-            var (prompt, images, phone, from) = message;
+            var (prompt, images, phone, from, pc) = message;
             var loop = services.Loop;
             refused = false;
             allowedLive.Clear();
             LastPrompt = prompt;
             Chat.Messages.Add(new ChatMessage
             {
-                Role = "user", Ts = DateTime.UtcNow, PhoneUtc = phone, Text = prompt + (images.Count > 0 ? "\n\nAttached files:\n" + string.Join("\n", images.Select(i => "- " + i)) : "")
+                Role = "user", Ts = DateTime.UtcNow, PhoneUtc = phone, PcName = pc, Text = prompt + (images.Count > 0 ? "\n\nAttached files:\n" + string.Join("\n", images.Select(i => "- " + i)) : "")
             });
             var run = tracker = new RunTracker();
             run.Move(RunState.Starting);

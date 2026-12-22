@@ -409,8 +409,11 @@ async Task HubCommands()
     Check(turn.Prompt == "after it", "after the turn");
     queued = Take("chat.send", new { chat, text = "never" });
     await Until(() => Agent().Result.Queued == 1, "it waits for the turn");
+    var given = yes;
+    yes = null;
     commands.Withdraw();
     await Is(queued, CommandState.NotSent, "taken back");
+    yes = given;
     await Until(() => Agent().Result.Queued == 0, "out of the queue");
     turn.End.SetResult(0);
     await Until(() => Agent().Result.TurnId == null, "the turn is over");

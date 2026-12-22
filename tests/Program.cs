@@ -273,7 +273,7 @@ if (args.Contains("--check-plugins"))
 
 // ---------------- Phase 1: domain rules (Domain.cs) ----------------
 Check(Domain.CanMove(TaskState.Backlog, TaskState.InProgress, byUser: false), "Start a task");
-Check(!Domain.CanMove(TaskState.Resolved, TaskState.InProgress, byUser: false), "Agents can't reopen");
+Check(!Domain.CanMove(TaskState.Resolved, TaskState.InProgress, byUser: false), "Automatic moves can't reopen");
 Check(Domain.CanMove(TaskState.Resolved, TaskState.InProgress, byUser: true), "You can reopen");
 Check(!Domain.CanMove(TaskState.Backlog, TaskState.Qa, byUser: true), "No skipping to QA");
 Check(Domain.CanMove(RunState.Running, RunState.WaitingApproval) && !Domain.CanMove(RunState.Completed, RunState.Running), "Run moves");
@@ -313,6 +313,7 @@ for (int i = 0; i < 40; i++) keys.Add(OrderKey.Between(keys[^1], null));
 for (int i = 0; i < 40; i++) keys.Insert(1, OrderKey.Between(keys[0], keys[1]));
 for (int i = 0; i < keys.Count - 1; i++) Check(string.CompareOrdinal(keys[i], keys[i + 1]) < 0 && !keys[i].EndsWith("0"), "Order keys sort " + keys[i] + " < " + keys[i + 1]);
 Check(string.CompareOrdinal(OrderKey.Between(null, keys[0]), keys[0]) < 0, "Key before the first");
+TaskMoveTests.Run();   // the whole task transition table and its messages
 Console.WriteLine("Domain checks passed.");
 
 // ---------------- Phase 1: history database (Store.cs) ----------------
@@ -326,6 +327,7 @@ using (var store = new SkreetStore(Path.Combine(temp.Path, "db", "skreetos.db"))
     Check(a.Key == "AGE-001" && b.Key == "AGE-002", "Task keys " + a.Key + " " + b.Key);
     Check(store.MoveTask(a.Id, TaskState.InProgress, byUser: false) && store.MoveTask(a.Id, TaskState.Resolved, byUser: false), "Task moves");
     Check(!store.MoveTask(a.Id, TaskState.InProgress, byUser: false) && store.MoveTask(a.Id, TaskState.InProgress, byUser: true), "Reopen rules");
+    TaskMoveTests.RunStore(store, store.ProjectFor(Path.Combine(temp.Path, "moves")));
     var orders = store.Db.Query("SELECT order_key FROM tasks ORDER BY id").Select(r => (string)r["order_key"]).ToList();
     Check(string.CompareOrdinal(orders[0], orders[1]) < 0, "New tasks go last");
     var runId = store.StartRun(1, "claude", null);

@@ -66,6 +66,9 @@ try
     if (OperatingSystem.IsWindows()) Skip("Hook copy: file modes and links"); else { Hooks(); Group("Hook copy"); }
     Database();
     Group("Database");
+    TaskMoveTests.Run();
+    TaskMoveTests.RunStore(SkreetStore.Shared, SkreetStore.Shared.ProjectFor(Folder("moves")));
+    Group("Task moves");
     SyncStoreTests.Run(temp);
     Group("Sync store");
     await SyncOwnerTests.Run(temp);

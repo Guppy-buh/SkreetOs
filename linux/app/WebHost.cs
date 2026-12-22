@@ -407,7 +407,7 @@ namespace SkreetOs
         {
             if (TaskById(taskId) is not TaskItem t) return NoTask;
             if (TaskRules.ParseState(to) is not TaskState state) return Couldnt("Unknown column.");
-            return Move(taskId, state, byUser: true) ? Did($"Moved {t.Key} to {TaskRules.StatusName(state)}") : Couldnt($"{t.Key} can't move to {TaskRules.StatusName(state)} from where it is.");
+            return Move(taskId, state, byUser: true) ? Did($"Moved {t.Key} to {TaskRules.StatusName(state)}") : Couldnt(Domain.CantMove(t.Key, t.Status, state, byUser: true));
         });
 
         Task<RemoteResult> IRemoteHost.SendToAgent(string agentId, string text, IReadOnlyList<string> files) => loop.Do(() =>
@@ -485,8 +485,8 @@ namespace SkreetOs
 
         CommandEnd ICommandHost.Move(long task, TaskState to)
         {
-            var key = NeedStore().GetTask(task).Key;
-            return Move(task, to, byUser: true) ? CommandEnd.Done($"Moved {key} to {TaskRules.StatusName(to)}") : CommandEnd.Refused($"{key} can't move to {TaskRules.StatusName(to)} from where it is.");
+            var t = NeedStore().GetTask(task);
+            return Move(task, to, byUser: true) ? CommandEnd.Done($"Moved {t.Key} to {TaskRules.StatusName(to)}") : CommandEnd.Refused(Domain.CantMove(t.Key, t.Status, to, byUser: true));
         }
 
         async Task<CommandEnd> ICommandHost.Launch(PhoneLaunch l, PhoneCommand c)
@@ -580,7 +580,8 @@ namespace SkreetOs
                         return agent.Send(a.Text) is string problem ? "✗ " + problem : $"✓ Sent to {t.Key}'s agent";
                     case OrchestratorActions.MoveTask:
                         if (TaskRules.ParseState(a.Status) is not TaskState to) return "✗ Unknown status " + a.Status;
-                        return Move(t.Id, to, byUser: false) ? $"✓ Moved {t.Key} to {TaskRules.StatusName(to)}" : $"✗ {t.Key} can't move to {TaskRules.StatusName(to)} from {TaskRules.StatusName(t.Status)}";
+                        // The orchestrator acts only on the person's messages, so it may reopen a closed task like they can.
+                        return Move(t.Id, to, byUser: true) ? $"✓ Moved {t.Key} to {TaskRules.StatusName(to)}" : "✗ " + Domain.CantMove(t.Key, t.Status, to, byUser: true);
                     case OrchestratorActions.Schedule:
                         if (!DateTime.TryParse(a.When, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var when)) return "✗ Unreadable time " + a.When;
                         if (when.ToUniversalTime() < DateTime.UtcNow.AddMinutes(-1)) return "✗ That time has passed";

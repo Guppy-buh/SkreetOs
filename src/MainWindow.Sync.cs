@@ -75,7 +75,7 @@ namespace SkreetOs
             public CommandEnd Move(long task, TaskState to)
             {
                 var t = SkreetStore.Shared.GetTask(task);
-                return w.MoveTaskWithCare(task, to, byUser: true) ? CommandEnd.Done($"Moved {t.Key} to {StatusName(to)}") : CommandEnd.Refused($"{t.Key} can't move to {StatusName(to)} from where it is.");
+                return w.MoveTaskWithCare(task, to, byUser: true) ? CommandEnd.Done($"Moved {t.Key} to {StatusName(to)}") : CommandEnd.Refused(Domain.CantMove(t.Key, t.Status, to, byUser: true));
             }
 
             public async Task<CommandEnd> Launch(PhoneLaunch l, PhoneCommand c)

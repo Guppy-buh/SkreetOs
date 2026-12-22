@@ -471,8 +471,9 @@ namespace SkreetOs
 
         void MoveTaskTo(long id, TaskState to)
         {
+            var before = openTasks.Concat(closedTasks).FirstOrDefault(x => x.Id == id);
             bool moved = MoveTaskWithCare(id, to, byUser: true);   // MainWindow.TaskCare.cs
-            if (!moved) AddAlert(null, "info", $"That task can't move to {StatusName(to)} from where it is.");
+            if (!moved) AddAlert(null, "info", before != null ? Domain.CantMove(before.Key, before.Status, to, byUser: true) : $"That task can't move to {StatusName(to)}.");
             RefreshTasks();
         }
 
@@ -485,7 +486,7 @@ namespace SkreetOs
             if (dragged.Status != target.Status && TasksTab.IsSelected)
             {
                 bool moved = MoveTaskWithCare(id, target.Status, byUser: true);
-                if (!moved) { AddAlert(null, "info", $"{dragged.Key} can't move to {StatusName(target.Status)} from where it is."); RefreshTasks(); return; }
+                if (!moved) { AddAlert(null, "info", Domain.CantMove(dragged.Key, dragged.Status, target.Status, byUser: true)); RefreshTasks(); return; }
             }
             if (reorder && !target.IsClosed)
             {

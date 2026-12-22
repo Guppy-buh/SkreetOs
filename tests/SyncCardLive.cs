@@ -84,7 +84,7 @@ static class SyncCardLive
         Set("syncOffer", new SyncOffer(Profile.Personal, "100.64.0.10:8387", 3, 1204, 1));
         typeof(MainWindow).GetMethod("RenderSync", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(w, null);
         Shoot("question");
-        Check(Named<StackPanel>("SyncAsk").IsVisible && !Named<StackPanel>("SyncLinkRow").IsVisible && Named<TextBlock>("SyncAskText").Text is var ask && ask.Contains("1,204 tasks") && ask.Contains("titles of 1 chat ") && ask.Contains("Chat messages aren't copied, and your phone can't control this PC, unless you turn that on") && ask.Contains("permission requests"), "says what is copied before it pairs");
+        Check(Named<StackPanel>("SyncAsk").IsVisible && !Named<StackPanel>("SyncLinkRow").IsVisible && Named<TextBlock>("SyncAskText").Text is var ask && ask.Contains("1,204 tasks") && ask.Contains("titles of 1 chat ") && ask.Contains("Chat messages aren't copied, and your phone can't control this PC, unless you turn that on") && ask.Contains("permission requests") && ask.Contains("your other Personal PCs can see all of that; no other PC can control this one"), "says what is copied, and who sees it, before it pairs");
 
         // Paired, in every state a pairing can be in. The database is the made-up one; nothing connects.
         Set("syncOffer", null);
@@ -125,6 +125,20 @@ static class SyncCardLive
             on.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Shoot("chat-messages-yes");
             Check(personal.ChatText() == ChatTextAnswer.Yes && !on.IsVisible && off.IsVisible && chatText.Text.StartsWith("Chat messages are copied too"), "one click is the yes, and there's a way back");
+            // The other PCs: part of the question now. Whoever said yes before that is asked again, and it's no until then.
+            var othersText = Named<TextBlock>("SyncOthersText");
+            Button othersOn = Named<Button>("SyncOthersOnBtn"), othersOff = Named<Button>("SyncOthersOffBtn");
+            Check(personal.ChatTextForOthers() == true && othersText.Text.StartsWith("Your other Personal PCs can show them too") && !othersOn.IsVisible && othersOff.IsVisible, "that yes was asked for the other PCs too, and they can be left out");
+            personal.Db.Exec("UPDATE sync_binding SET chat_others=NULL");
+            Render();
+            Shoot("chat-messages-asked-again");
+            Check(othersText.Text.StartsWith("New:") && othersText.Text.Contains("Nothing is passed on until you say so") && othersOn.IsVisible && othersOff.IsVisible, "an earlier yes is asked again, and says what it's about");
+            othersOff.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Shoot("chat-messages-phone-only");
+            Check(personal.ChatTextForOthers() == false && personal.ChatText() == ChatTextAnswer.Yes && othersText.Text.StartsWith("Your other Personal PCs can't show them") && othersOn.IsVisible && !othersOff.IsVisible, "a no to them leaves the phone's copy");
+            othersOn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Settle();
+            Check(personal.ChatTextForOthers() == true && !othersOn.IsVisible, "and one click turns it on");
             typeof(SyncPc).GetProperty("HubTakesChats").SetValue(pc, false);
             Render();
             Check(chatText.Text.Contains("as soon as the hub is updated"), "says when the hub is too old");
@@ -141,7 +155,7 @@ static class SyncCardLive
             typeof(SyncPc).GetProperty("HubTakesCommands").SetValue(pc, true);
             Render();
             Shoot("control-no");
-            Check(allow.IsVisible && !forbid.IsVisible && !pc.ControlAllowed && control.Text.StartsWith("Your phone can only look at this PC.") &&
+            Check(allow.IsVisible && !forbid.IsVisible && !pc.ControlAllowed && control.Text.StartsWith("Your phone and your other PCs can only look at this PC.") &&
                   new[] { "start, message and stop agents", "permission requests", "change tasks", "look at the code", "permission mode you saved here", "turn it off again" }.All(control.Text.Contains), "says plainly what a yes allows");
             allow.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Shoot("control-yes");

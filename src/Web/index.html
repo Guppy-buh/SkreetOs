@@ -21,8 +21,11 @@
     <button id="back" class="quiet" aria-label="Back" hidden>‹</button>
     <h1 id="title">SkreetOs</h1>
     <span id="profile" hidden></span>
+    <button id="control" class="quiet" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="control-menu" hidden>Control <span aria-hidden="true">▾</span></button>
     <button id="action" class="quiet" hidden></button>
   </header>
+  <!-- Which PCs may control this hub: the Control button beside Personal/Work opens it. -->
+  <section id="control-menu" role="dialog" aria-label="Control this hub" hidden></section>
   <p id="offline" role="status" hidden>Reconnecting to SkreetOs…</p>
   <main id="main" tabindex="-1"><p class="state busy" role="status">Connecting to SkreetOs…</p></main>
   <form id="composer" hidden>
@@ -33,8 +36,8 @@
     <button id="send" aria-label="Send">↑</button>
   </form>
   <nav id="tabs" hidden>
-    <a href="#tasks">Tasks</a>
     <a href="#agents">Agents</a>
+    <a href="#tasks">Tasks</a>
     <a href="#needs">Needs you <span id="badge" hidden></span></a>
     <a href="#chat">Orchestrator</a>
     <a href="#usage">Usage</a>

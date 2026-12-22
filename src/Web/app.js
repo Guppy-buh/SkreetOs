@@ -344,8 +344,6 @@ const ownHead = () => { const c = state.computers.find(c => c.here); return c &&
 
 // Which PCs may control this hub. Given and taken back only here (or in the hub's terminal), never by a PC.
 const allowedPcs = () => others().filter(c => c.allowed);
-const allowLink = () => others().length > 0 && h('a.card', { href: '#pcs' }, h('h3', null, 'PCs that may control this hub'),
-  h('p.meta', null, allowedPcs().length ? allowedPcs().map(c => c.name).join(', ') : 'None'));
 const allowMeans = 'start, message and stop agents on this hub, answer their permission requests, create and change its tasks, and look at the code they changed';
 function allowPc(c) {
   const no = button('', 'Cancel', () => ask.close()), hubName = computer(ownUid())?.name || 'this hub';
@@ -358,6 +356,36 @@ function allowPc(c) {
   document.body.append(ask);
   ask.showModal();
   no.focus();
+}
+
+// The Control menu beside Personal/Work: each paired PC with Allow… or Take back. draw() fills it while it's open.
+let controlOpen = false;
+const controlNodes = () => [
+  h('h2', null, 'PCs that may control this hub'),
+  h('p.lead', null, `A PC you allow here can ${allowMeans}. Anyone who uses that PC can do that, so allow only PCs you trust. Every PC starts as not allowed, also after it's paired again.`),
+  others().map(c => h('div.card', null,
+    h('div.meta', null, h('span.dot.' + (c.online ? 'Online' : 'Idle'), null, c.online ? 'Online' : 'Offline'), h('span.end', null, c.allowed ? 'May control this hub' : 'Can only look')),
+    h('h3', null, c.name),
+    h('div.row', null, c.allowed ? button('.bad', 'Take back', b => act(b, `v2/computers/${c.uid}/allow`, { on: false })) : button('', 'Allow…', () => allowPc(c))))),
+  allowedPcs().length > 0 && h('p.note', null, 'Taking it back works at once. What that PC asked for and hasn’t started yet is cancelled; an agent that’s already working goes on.')];
+
+// Shown only when a PC is paired with this hub, as the Control section was.
+function drawControl() {
+  const b = $('control'), menu = $('control-menu');
+  b.hidden = !paired || !others().length;
+  if (b.hidden) controlOpen = false;
+  b.setAttribute('aria-expanded', String(controlOpen));
+  menu.hidden = !controlOpen;
+  if (!controlOpen) { menu.replaceChildren(); return; }
+  const all = () => [...menu.querySelectorAll('button')], focused = all().indexOf(document.activeElement);
+  menu.replaceChildren(...controlNodes().flat(Infinity).filter(n => n));
+  if (focused >= 0) (all()[focused] || all().at(-1))?.focus({ preventScroll: true });
+}
+function toggleControl(open = !controlOpen, focus = true) {
+  if (open === controlOpen) return;
+  controlOpen = open;
+  drawControl();
+  if (focus) (open ? $('control-menu').querySelector('button') : $('control'))?.focus();
 }
 
 const usable = uid => computer(uid)?.control === 'on';
@@ -579,7 +607,8 @@ function changeCard(id, c) {
 // ---------------- views ----------------
 // Each returns { title, tab, nodes, parts (the state that redraws it), back?, action?, composer?, attach?, follow? }.
 let started = null;     // the agent just started from here: the next live update brings it
-const newAgent = () => h('a.start', { href: '#new/agent' }, '+ New agent');
+let newFrom = 'tasks';  // the list New task was opened from: its form goes back there
+const newTask = () => h('a.start', { href: '#new', onclick: () => { newFrom = view.tab; } }, '+ New task');
 let triedCode = null;   // the pairing code this page has already sent by itself
 const views = {
   tasks() {
@@ -588,9 +617,8 @@ const views = {
     const notice = state.computers.find(c => c.here)?.notice;
     return {
       title: 'Tasks', tab: 'tasks', parts: ['tasks', 'computers', 'otherTasks', 'commands'],
-      action: { label: 'New task', run: () => location.hash = 'new' },
       nodes: [
-        newAgent(),
+        newTask(),
         h('div.filters', { role: 'group', 'aria-label': 'Show' }, Object.keys(groups).map(g =>
           h('button', { type: 'button', 'aria-pressed': String(filter === g), onclick: () => { filter = g; draw(); } },
             (columns[g] || g) + ' ' + all.filter(groups[g]).length))),
@@ -601,24 +629,7 @@ const views = {
         others().map(c => {
           const theirs = state.otherTasks.filter(t => t.owner === c.uid && groups[filter](t));
           return [computerHead(c), asked(x => x.owner === c.uid && x.command === 'task.create').map(commandCard), theirs.map(copiedTaskCard), !theirs.length && h('p.none', null, c.copiedUtc ? filter === 'Open' ? 'No open tasks.' : 'Nothing here.' : 'Nothing copied yet.')];
-        }),
-        others().length > 0 && h('p.section', null, 'Control'),
-        allowLink()
-      ]
-    };
-  },
-
-  pcs() {
-    return {
-      title: 'Control this hub', tab: 'tasks', back: 'tasks', parts: ['computers'],
-      nodes: [
-        h('p.lead', null, `A PC you allow here can ${allowMeans}. Anyone who uses that PC can do that, so allow only PCs you trust. Every PC starts as not allowed, also after it's paired again.`),
-        others().map(c => h('div.card', null,
-          h('div.meta', null, h('span.dot.' + (c.online ? 'Online' : 'Idle'), null, c.online ? 'Online' : 'Offline'), h('span.end', null, c.allowed ? 'May control this hub' : 'Can only look')),
-          h('h2', null, c.name),
-          h('div.row', null, c.allowed ? button('.bad', 'Take back', b => act(b, `v2/computers/${c.uid}/allow`, { on: false })) : button('', 'Allow…', () => allowPc(c))))),
-        allowedPcs().length > 0 && h('p.note', null, 'Taking it back works at once. What that PC asked for and hasn’t started yet is cancelled; an agent that’s already working goes on.'),
-        !others().length && (loaded ? h('p.empty', null, 'No PC is paired with this hub.') : spinner())
+        })
       ]
     };
   },
@@ -792,7 +803,7 @@ const views = {
     const files = h('div.files', { role: 'group', 'aria-label': 'Attached files', hidden: true });
     known.setAttribute('list', 'folders');   // the property is read-only
     return {
-      title: agent ? 'New agent' : 'New task', tab: agent ? 'agents' : 'tasks', back: agent ? 'agents' : 'tasks', parts: [],
+      title: agent ? 'New agent' : 'New task', tab: agent ? 'agents' : newFrom, back: agent ? 'agents' : newFrom, parts: [],
       attach: { to: d.draft, at: stored + d.draft, key: 'new', box: files },
       nodes: [h('form', { onsubmit: async e => {
         e.preventDefault();
@@ -853,7 +864,7 @@ const views = {
     const sorted = list => [...list].sort((a, b) => (rank[a.tone] ?? 4) - (rank[b.tone] ?? 4)), list = sorted(state.agents);
     return {
       title: 'Agents', tab: 'agents', parts: ['agents', 'computers', 'otherChats', 'commands'],
-      nodes: [newAgent(), ownHead(), list.map(a => h('a.card', { href: '#agent/' + a.id },
+      nodes: [newTask(), ownHead(), list.map(a => h('a.card', { href: '#agent/' + a.id },
         h('div.meta', null, h('span.dot.' + a.tone, null, a.state), a.taskKey && h('span.mono', null, a.taskKey), h('span.end', null, a.tool)),
         h('h2', null, a.name), h('p', null, a.title), a.activity && h('p.meta', null, a.activity))),
         !list.length && (loaded ? h('p.empty', null, 'No agents are open.') : spinner()),
@@ -972,7 +983,7 @@ const views = {
           try {
             const r = await api('pair', { code: input.value, name: name.value });
             if (r.token) await signIn.keep(r.token);
-            history.replaceState(null, '', '#tasks'); start();
+            history.replaceState(null, '', '#agents'); start();
           }
           catch (x) { problem.textContent = x.message; busy(b, false); }
         } },
@@ -991,7 +1002,7 @@ function draw() {
   let [name, ...rest] = location.hash.slice(1).split('/');
   if (name.startsWith('pair=')) [name, rest] = ['pair', [name.slice(5)]];
   if (!paired) { if (name !== 'pair') [name, rest] = ['pair', []]; }
-  else if (name === 'pair' || !Object.hasOwn(views, name)) name = 'tasks';
+  else if (name === 'pair' || !Object.hasOwn(views, name)) name = 'agents';   // the page it opens on
   const arg = rest.join('/'), key = name + '/' + arg, same = view.key === key;
   if (!same) { detail = diff = copyDetail = null; readNow = null; if (changes) changes.stale = true; if (usage) usage.stale = true; }   // read again each time they're opened
   const next = views[name](arg);
@@ -1026,6 +1037,7 @@ function draw() {
   if (Math.abs(main.scrollTop - to) > 1) main.scrollTop = to;
   if (!same && paired) main.focus({ preventScroll: true });
   sections.place();   // above the composer, if it came
+  drawControl();
   tick();
 }
 
@@ -1077,7 +1089,7 @@ function connect(all) {
     if (/needs|approvals|commands/i.test(part)) badge();
     const first = part === 'options' && !loaded;   // options come last in the first batch: everything is here now
     if (first) loaded = true;
-    if (first || view.parts.includes(part)) soon();
+    if (first || view.parts.includes(part) || controlOpen && part === 'computers') soon();
   }, () => { if (s === source) reconnect(); });
 }
 
@@ -1282,7 +1294,11 @@ document.addEventListener('paste', e => { if (view.attach && e.clipboardData?.fi
 
 $('back').onclick = () => location.hash = view.back;
 $('action').onclick = () => view.action.run();
-addEventListener('hashchange', draw);
+$('control').onclick = () => toggleControl();
+// It closes on Escape, on a tap outside it, and when the page changes. Not while Allow… asks over it.
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && controlOpen && !document.querySelector('dialog[open]')) { e.preventDefault(); toggleControl(false); } });
+document.addEventListener('pointerdown', e => { if (controlOpen && !e.target.closest('#control, #control-menu, dialog')) toggleControl(false, false); });
+addEventListener('hashchange', () => { toggleControl(false, false); draw(); });
 
 // The iPhone's keyboard covers the page instead of shrinking it: fit the app to what's left.
 visualViewport?.addEventListener('resize', () => {

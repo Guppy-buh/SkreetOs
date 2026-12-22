@@ -37,7 +37,7 @@ a, button { -webkit-tap-highlight-color: transparent; }   /* they have their own
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 main:focus { outline: none; }
 
-/* Back, title, profile, action. The title gives way, so the action is always at the right edge. */
+/* Back, title, profile, Control, action. The title gives way, so the action is always at the right edge. */
 #top { display: flex; align-items: center; gap: var(--sp-1); min-height: 52px; padding: var(--sp-1) var(--sp-3); }
 #title { flex: 1; min-width: 0; padding-left: var(--sp-1); font-size: var(--fs-xl); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #back, #profile, #action { flex: none; white-space: nowrap; }
@@ -45,6 +45,14 @@ main:focus { outline: none; }
 #action { margin-left: auto; }
 #profile { font-size: var(--fs-sm); font-weight: 600; padding: 2px 9px; border: 1px solid currentColor; border-radius: var(--radius-sm); color: var(--accent-text); }
 #profile.work { color: var(--warn); }
+/* Control, beside Personal/Work: a menu that drops from the top bar, the width of the page on a phone. */
+#app { position: relative; }
+#control { flex: none; white-space: nowrap; font-size: var(--fs-sm); font-weight: 600; }
+#control[aria-expanded="true"] { background: var(--raised); }
+#control-menu { position: absolute; z-index: 22; top: calc(env(safe-area-inset-top) + 52px); right: var(--sp-3); width: min(400px, calc(100% - 2 * var(--sp-3)));
+  max-height: calc(100% - env(safe-area-inset-top) - 52px - var(--sp-4)); overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4);
+  background: var(--page); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: 0 12px 32px rgb(0 0 0 / .35); }
+#control-menu > h2 { font-size: var(--fs-lg); margin-bottom: var(--sp-2); }
 #offline { display: flex; align-items: center; justify-content: center; gap: var(--sp-2); background: var(--raised); color: var(--warn); font-size: 14px; padding: 6px var(--sp-3); }
 main { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 20px; }
 

@@ -774,6 +774,11 @@ static class SyncPeersTests
             Check(Now(4) is { State: "Unknown", EndedUtc: null } && keeps.State().Commands.Count(c => c is { State: "Unknown", EndedUtc: null }) == 26, "still asked for, and so are the others");
             keeps.Take(Say(new { type = "ordered", id = ids[4], command = Is(ids[4], "Done") with { EndedUtc = DateTime.UtcNow } }), me);
             Check(Now(4).State == "Done", "and heard");
+            // The list says how it ended, and the connection breaks before its own answer.
+            var told = keeps.Order(new OtherOrder(hub, "chat.send", Args(new { chat, text = "told by the list" })));
+            var toldId = Id();
+            List(Is(toldId, "Refused") with { EndedUtc = DateTime.UtcNow, Message = "by the list" });
+            Check(told.Result is { Lost: null, Command: { State: "Refused", Message: "by the list" } } && keeps.State().Commands.Single(c => c.Id == toldId).State == "Refused", "that's the answer");
             // Many more that went well don't push out the one that didn't, nor a task that's filed but has no agent.
             var half = keeps.Order(new OtherOrder(hub, "task.create", Args(new { prompt = "half" })));
             ids.Add(Id());

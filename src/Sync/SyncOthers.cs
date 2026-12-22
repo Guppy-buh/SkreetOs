@@ -218,6 +218,9 @@ namespace SkreetOs
                             orders = all;
                             foreach (var c in all)
                                 if (ours.ContainsKey(c.Id) || asked.TryGetValue(c.Id, out var a) && a.Lost) { asked.Remove(c.Id); ours[c.Id] = (c, true); }
+                            // Ended before its own answer came: that's the answer. Else "no answer" would hide it when the connection breaks now.
+                            foreach (var c in all.Where(c => !(c.State is "Waiting" or "Delivered")))
+                                if (asked.Remove(c.Id, out var a)) { ours[c.Id] = (c, true); a.Answer.TrySetResult(new(c)); }
                             // The hub lists everything that's on its way, so this one ended without this PC hearing how. It knows that for longer than it lists it.
                             var here = all.Select(c => c.Id).ToHashSet();
                             foreach (var (id, was) in ours.Where(x => x.Value.Listed && (x.Value.Command.State is "Waiting" or "Delivered") && !here.Contains(x.Key)).ToList())

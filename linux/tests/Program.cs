@@ -381,11 +381,11 @@ async Task HubCommands()
     Check(turn.Prompt.Contains("Do it") && turn.Permission == (App.Config.Tasks.For("claude").Permission ?? Providers.Get("claude").DefaultPermission), "with this computer's own permission mode: " + turn.Permission);
     var chat = (await Agent()).ChatUid;
 
-    // Filed, and then the disk is full: it's told as filed, or you'd ask again and have it twice.
+    // The disk is full halfway: nothing is filed, so what you wrote comes back and asking again doesn't make a second one.
     store.Db.Exec("CREATE TRIGGER full BEFORE UPDATE OF prompt ON tasks BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
-    var half = await Is(Take("task.create", new { project, prompt = "Too much", title = "Half filed", launch = true }), CommandState.Done, "filed without its agent");
+    var half = await Is(Take("task.create", new { project, prompt = "Too much", title = "Half filed", launch = true }), CommandState.Refused, "nothing filed");
     store.Db.Exec("DROP TRIGGER full");
-    Check(half.Message.Contains(SyncCommand.NoAgent) && store.ListTasks(false).Count(t => t.Title == "Half filed") == 1 && turns.Count == 0, "and it says so: " + half.Message);
+    Check(half.Message.Contains("full") && store.ListTasks(false).All(t => t.Title != "Half filed") && turns.Count == 0, "and it says why: " + half.Message);
 
     // Behind a turn that's stopped, and behind one that fails.
     var queued = Take("chat.send", new { chat, text = "queued" });

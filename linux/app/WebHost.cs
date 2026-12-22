@@ -98,8 +98,9 @@ namespace SkreetOs
             else
             {
                 var title = r.Title ?? Util.OneLine(r.Prompt, 70);
-                (id, job.TaskKey) = store.CreateTask(store.ProjectFor(r.Folder), title, r.Priority ?? "medium");
-                job.TaskId = id;   // from here on it's there, whatever goes wrong next: never told as if nothing was filed
+                // With what to do, or not at all: a task without it would start its agent on the title alone.
+                (id, var key) = store.Db.InTransaction(() => { var made = store.CreateTask(store.ProjectFor(r.Folder), title, r.Priority ?? "medium"); store.SetPrompt(made.Item1, r.Prompt); return made; });
+                (job.TaskId, job.TaskKey) = (id, key);   // from here on it's there, whatever goes wrong next: never told as if nothing was filed
                 if (services.Helpers && (r.Title == null || r.Priority == null)) _ = services.Track(NameTask(id, r.Prompt, r.Title == null ? title : null, r.Priority != null));
             }
             job.TaskId = id;

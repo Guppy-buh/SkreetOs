@@ -614,8 +614,9 @@ namespace SkreetOs
                     var project = store.ProjectFor(r.Folder);
                     // Until a helper model names it, the task is titled after its prompt.
                     var placeholder = r.Title ?? Util.OneLine(r.Prompt, 70);
-                    (id, job.TaskKey) = store.CreateTask(project, placeholder, r.Priority ?? "medium");   // from here on it's there, whatever goes wrong next
-                    job.TaskId = id;
+                    // With what to do, or not at all. From here on it's there, whatever goes wrong next.
+                    (id, var key) = store.Db.InTransaction(() => { var made = store.CreateTask(project, placeholder, r.Priority ?? "medium"); store.SetPrompt(made.Item1, r.Prompt); return made; });
+                    (job.TaskId, job.TaskKey) = (id, key);
                     if (r.Title == null || r.Priority == null) NameTaskLater(id, r.Prompt, r.Title == null ? placeholder : null, keepPriority: r.Priority != null);
                 }
                 store.SetPrompt(id, r.Prompt);   // the task keeps the latest prompt you gave it

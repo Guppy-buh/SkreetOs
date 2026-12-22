@@ -1633,57 +1633,6 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- The phone web app (MainWindow.Remote.cs) -->
-                        <Border x:Name="RemoteCard" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,10,0,0">
-                            <StackPanel>
-                                <TextBlock Text="iPhone access" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,10"
-                                           Text="Use your tasks, agents and the orchestrator from a phone on your own Tailscale network. A paired phone can do what you can do here, including running agents and approving commands, so pair only your own. Nothing is put on the public internet."/>
-                                <CheckBox x:Name="RemoteCheck" Content="Let paired phones connect to SkreetOs" Click="Remote_Click"/>
-                                <StackPanel x:Name="RemoteOn" Margin="0,10,0,0">
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                        <TextBlock Text="Reachable from" Width="100" VerticalAlignment="Center"/>
-                                        <ComboBox x:Name="RemoteListenBox" MinWidth="300" SelectionChanged="RemoteListen_Changed" AutomationProperties.Name="Reachable from">
-                                            <ComboBoxItem Tag="tailscale" Content="My Tailscale network (recommended)"/>
-                                            <ComboBoxItem Tag="local" Content="This PC only (for tailscale serve)"/>
-                                            <ComboBoxItem Tag="all" Content="Tailscale and my local network (Wi-Fi)"/>
-                                        </ComboBox>
-                                        <TextBlock Text="Port" VerticalAlignment="Center" Margin="16,0,8,0"/>
-                                        <TextBox x:Name="RemotePortBox" Width="70" LostFocus="RemotePort_LostFocus" AutomationProperties.Name="Port"/>
-                                    </StackPanel>
-                                    <TextBlock x:Name="RemoteStatus" TextWrapping="Wrap" Margin="0,0,0,6"/>
-                                    <StackPanel x:Name="RemoteUrlRow" Orientation="Horizontal" Margin="0,0,0,10">
-                                        <TextBox x:Name="RemoteUrl" IsReadOnly="True" MinWidth="400" FontFamily="Cascadia Mono, Consolas" AutomationProperties.Name="Address to open on the phone"/>
-                                        <Button Content="Copy" Click="RemoteCopyUrl_Click" Margin="8,0,0,0"/>
-                                    </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                        <Button x:Name="RemotePairBtn" Content="Pair a phone" Click="RemotePair_Click" Margin="0,0,8,0"/>
-                                        <Button Content="Check again" Click="RemoteRefresh_Click" ToolTip="Look for Tailscale and its addresses again"/>
-                                    </StackPanel>
-                                    <Border x:Name="RemotePairPanel" Visibility="Collapsed" Background="{StaticResource Sunken}" CornerRadius="8" Padding="14" Margin="0,0,0,10" HorizontalAlignment="Left">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Border x:Name="RemoteQr" Background="White" CornerRadius="6" Padding="14" VerticalAlignment="Top"/>
-                                            <StackPanel Margin="16,0,0,0" MaxWidth="330">
-                                                <TextBlock TextWrapping="Wrap" Text="Scan this with the iPhone's camera, or open the address above and type the code. For the Home Screen app: add it to the Home Screen first, then type the code in the app."/>
-                                                <TextBox x:Name="RemoteCode" IsReadOnly="True" FontSize="24" FontFamily="Cascadia Mono, Consolas" BorderThickness="0" Background="Transparent" Margin="0,10,0,4" AutomationProperties.Name="Pairing code"/>
-                                                <TextBlock x:Name="RemoteExpiry" Foreground="{StaticResource Muted}" Margin="0,0,0,10"/>
-                                                <Button Content="Cancel" Click="RemotePairCancel_Click" HorizontalAlignment="Left"/>
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Border>
-                                    <StackPanel x:Name="RemoteServeHelp" Margin="0,0,0,10">
-                                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,6"
-                                                   Text="For HTTPS (an installed app that opens offline needs it), run this once in a terminal, then click Check again:"/>
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBox x:Name="RemoteServeBox" IsReadOnly="True" MinWidth="260" FontFamily="Cascadia Mono, Consolas" AutomationProperties.Name="Command for HTTPS"/>
-                                            <Button Content="Copy" Click="RemoteCopyServe_Click" Margin="8,0,0,0"/>
-                                        </StackPanel>
-                                    </StackPanel>
-                                </StackPanel>
-                                <StackPanel x:Name="RemoteDevices" Margin="0,6,0,0"/>
-                            </StackPanel>
-                        </Border>
-
                         <!-- Pairing with the always-on hub (MainWindow.Sync.cs) -->
                         <Border x:Name="SyncCard" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,10,0,0">
                             <StackPanel>

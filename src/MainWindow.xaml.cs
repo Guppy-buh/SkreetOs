@@ -39,7 +39,6 @@ namespace SkreetOs
             InitAlertSettings();
             InitProviders();   // MainWindow.Providers.cs: sign-in status
             InitVoiceSettings();   // MainWindow.Voice.cs
-            InitRemoteSettings();   // MainWindow.Remote.cs: the phone web app
             InitSync();   // MainWindow.Sync.cs: pairing with the hub
             InitBackupSettings();   // MainWindow.Backup.cs
             AgentSearch.TextChanged += (s, e) => AgentSearchHint.Visibility = AgentSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;

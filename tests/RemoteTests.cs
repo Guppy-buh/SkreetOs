@@ -29,7 +29,7 @@ internal static class RemoteTests
     static void Settings()
     {
         var fresh = new AppConfig().Remote;
-        Check(!fresh.Enabled && fresh.Listen == "tailscale" && fresh.Port == 8377 && fresh.Devices.Count == 0, "iPhone access is off by default");
+        Check(!fresh.Enabled && fresh.Listen == "tailscale" && fresh.Port == 8377 && fresh.Devices.Count == 0, "Phone access is off by default");
         Check(RemoteNetwork.Port(80) == 8377 && RemoteNetwork.Port(70000) == 8377 && RemoteNetwork.Port(9000) == 9000, "Bad ports fall back");
         Check(RemoteNetwork.Mode("internet") == "tailscale" && RemoteNetwork.Mode(null) == "tailscale" && RemoteNetwork.Mode("all") == "all", "Unknown modes fall back");
     }

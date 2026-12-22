@@ -248,7 +248,7 @@ namespace SkreetOs
             AskOrchestrator(text);
         }
 
-        // Also used by the phone web app (MainWindow.Remote.cs).
+        // Also used by the phone through the hub (MainWindow.Sync.cs).
         async void AskOrchestrator(string text)
         {
             try

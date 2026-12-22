@@ -115,7 +115,7 @@ namespace SkreetOs
         IReadOnlyList<RemoteComputerUsage> AllUsage() => Array.Empty<RemoteComputerUsage>();   // each PC's, in the order of State's computers
     }
 
-    // MainWindow implements it (MainWindow.Remote.cs), and so does the Linux app (linux/app/WebHost.cs); tests use a fake. Called from server threads: the host marshals.
+    // The Linux app implements it (linux/app/WebHost.cs); tests use a fake. Called from server threads: the host marshals.
     public interface IRemoteHost
     {
         Task<RemoteState> State();

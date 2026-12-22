@@ -28,7 +28,7 @@ namespace SkreetOs
             InitOthers(sync.Others);
         }
 
-        // What the hub hears of the open chats (Sync\SyncChats.cs): the same as a phone that's paired with this PC sees (MainWindow.Remote.cs).
+        // What the hub hears of the open chats (Sync\SyncChats.cs), and passes on to the phone.
         sealed class OpenChats(MainWindow w) : ILocalChats
         {
             readonly SyncChats.Transcripts transcripts = new(() => App.Config);

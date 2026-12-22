@@ -15,7 +15,7 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace SkreetOs
 {
-    // The phone web app's server (Settings → Connections → iPhone access; off by default). Kestrel inside SkreetOs:
+    // The phone web app's server, run by SkreetOs for Linux and the hub (linux/app/Program.cs). Kestrel inside SkreetOs:
     // the page from src\Web, a small JSON API over IRemoteHost, and /api/events, a server-sent event stream.
     // Every request passes, in order:
     //   · the caller's address (never a public one), no Tailscale Funnel, and a Host name this PC goes by

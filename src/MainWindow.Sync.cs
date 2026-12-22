@@ -81,6 +81,7 @@ namespace SkreetOs
             public async Task<CommandEnd> Launch(PhoneLaunch l, PhoneCommand c)
             {
                 if (l.Task != null && w.panes.Any(p => p.TaskId == l.Task.Id && p.Busy)) return CommandEnd.Refused($"{l.Task.Key}'s agent is still working.");
+                if (l.Task != null && w.launches.Starting(l.Task.Id)) return CommandEnd.Refused($"An agent is already being started on {l.Task.Key}.");
                 var provider = l.Provider ?? ProviderOrDefault(null);
                 if (!SkreetOs.Providers.IsChat(provider)) return CommandEnd.Refused("SkreetOs there doesn't know that agent.");
                 if (ChatRunner.Availability(provider) is string problem) return CommandEnd.Refused(problem);

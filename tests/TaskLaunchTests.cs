@@ -22,6 +22,7 @@ static class TaskLaunchTests
     public static void Run(string temp)
     {
         Queue();
+        Starting();
         FailureAndRetry();
         Drafts(temp);
     }
@@ -66,6 +67,26 @@ static class TaskLaunchTests
         Check(filed == 3 && Wait(() => !q.Busy), "Each filed once; queue idle");
         Check(!q.Dismiss(999) && q.Dismiss(a.Id) && q.Jobs.Count == 2, "Dismiss a done row");
         Check(q.Prune(TimeSpan.Zero, DateTime.UtcNow.AddSeconds(1)) && q.Jobs.Count == 0, "Done rows are pruned");
+    }
+
+    // An agent that's on its way counts for its task, from being asked for until it's there or didn't start.
+    static void Starting()
+    {
+        var gate = new TaskCompletionSource();
+        bool fail = false;
+        var q = new TaskLaunchQueue(new LaunchSteps
+        {
+            File = j => { j.TaskId = j.Request.TaskId ?? 50; return Task.CompletedTask; }, NeedsWorktree = j => j.Request.Worktree, MakeWorktree = _ => gate.Task,
+            Launch = _ => fail ? throw new InvalidOperationException("no") : Task.CompletedTask
+        });
+        var slow = q.Enqueue(new NewTaskRequest { TaskId = 1, Prompt = "a", Launch = true, Worktree = true });
+        var next = q.Enqueue(new NewTaskRequest { TaskId = 2, Prompt = "b", Launch = true });
+        var only = q.Enqueue(new NewTaskRequest { TaskId = 3, Prompt = "c", Launch = false });
+        Check(q.Starting(1) && q.Starting(2) && !q.Starting(3) && !q.Starting(4), "Waiting ones count, and one that starts no agent doesn't");
+        Check(Wait(() => slow.State == LaunchState.MakingWorktree) && q.Starting(1), "Also while its worktree is made");
+        fail = true;
+        gate.SetResult();
+        Check(only.Completion.Wait(5000) && slow.State == LaunchState.Failed && next.State == LaunchState.Failed && !q.Starting(1) && !q.Starting(2), "One that didn't start can be asked for again");
     }
 
     // A failed worktree leaves the job Failed with its message; Retry resumes there without filing the task again.

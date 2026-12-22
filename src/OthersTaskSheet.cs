@@ -288,7 +288,7 @@ namespace SkreetOs
         }
 
         // Also its folder, start and the rest: a draft you changed for this PC is another one.
-        bool Unchanged(NewTaskDraft d) => (unsaved ?? Drafts.Get(null)) is NewTaskDraft had && JsonSerializer.Serialize(had) == JsonSerializer.Serialize(d);
+        bool Unchanged(NewTaskDraft d) => opened == JsonSerializer.Serialize(d);
 
         void KeepDraft(NewTaskDraft d)
         {

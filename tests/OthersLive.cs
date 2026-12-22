@@ -631,7 +631,14 @@ static class OthersLive
                 New(1);
                 prompt.Text = text;
                 sheet.Close();
-                if (open) { New(0); sheet.Close(); New(0); }
+                if (open)
+                {
+                    New(0); sheet.Close();
+                    var old = sheet.Drafts.Get(null);   // from yesterday: the sheet moves its day on by itself, which isn't you changing it
+                    old.Day = DateTime.Today.AddDays(-1);
+                    sheet.Drafts.Put(old);
+                    New(0);
+                }
                 else { Call(w, "OpenNewTask", ((List<TaskItem>)Field(w, "openTasks")).First(), null); Wait(0.2); sheet.Close(); }
                 Check(sheet.Drafts.Get(null)?.Prompt == text, "kept until it's known: " + text);
                 if (open) Until(() => In<TextBlock>("Problem").Text == OthersText.FiledAlready, "that the hub has what came back here");

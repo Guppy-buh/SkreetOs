@@ -490,6 +490,7 @@ namespace SkreetOs
         async Task<CommandEnd> ICommandHost.Launch(PhoneLaunch l, PhoneCommand c)
         {
             if (l.Task != null && agents.Any(a => a.TaskId == l.Task.Id && a.Busy)) return CommandEnd.Refused($"{l.Task.Key}'s agent is still working.");
+            if (l.Task != null && launches.Starting(l.Task.Id)) return CommandEnd.Refused($"An agent is already being started on {l.Task.Key}.");
             var provider = l.Provider ?? ProviderOr(null);
             if (!Providers.IsChat(provider)) return CommandEnd.Refused("SkreetOs there doesn't know that agent.");
             if (services.Availability(provider) is string problem) return CommandEnd.Refused(problem);

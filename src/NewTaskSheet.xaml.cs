@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -29,6 +30,7 @@ namespace SkreetOs
         NewTaskDraftStore drafts;
         public NewTaskDraftStore Drafts => drafts ??= new NewTaskDraftStore(App.Snapshot ? null : NewTaskDraftStore.DefaultPath);
         long? draftJobId;        // the failed launch job the open sheet was restored from, if any
+        string opened;           // everything as it opened, to tell whether you changed any of it
         string prefilled;        // the prompt the sheet opened with when no draft was restored
 
         public bool IsOpen => Visibility == Visibility.Visible;
@@ -86,6 +88,8 @@ namespace SkreetOs
             prefilled = draft == null ? PromptBox.Text : null;
             if (draft != null) ApplyDraft(draft);
             ShowProblem(null);
+            opened = JsonSerializer.Serialize(CaptureDraft());
+            if (task == null && (restore != null || prompt != null)) kept = null;   // it didn't open with the draft
             OpenWhere();   // always This PC to begin with
             UpdateRoute();
             UpdateLaunch();

@@ -130,6 +130,8 @@ namespace SkreetOs
                 lock (gate)
                 {
                     (this.line, since, grant, listed, heard) = (line, DateTime.UtcNow, null, null, false);
+                    // What the hub took before this connection is on its next list, unless it has ended.
+                    foreach (var id in ours.Keys.ToList()) ours[id] = (ours[id].Command, true);
                     version++;
                     lost = line.Able ? asked.Where(a => a.Value.Shown.EndedUtc == null).Select(a => a.Key).ToList() : new();
                 }
@@ -232,10 +234,10 @@ namespace SkreetOs
 
         static RemoteCommand Unheard(RemoteCommand c) => c with { State = nameof(CommandState.Unknown), EndedUtc = DateTime.UtcNow, Message = "This PC didn't hear in time what became of it. Look on the hub before you ask for it again." };
 
-        // Under gate. The oldest that have ended go first.
+        // Under gate. Only what was done: one that wasn't may be the way back to what you wrote.
         void Trim()
         {
-            foreach (var id in ours.Where(x => x.Value.Command.EndedUtc != null).OrderByDescending(x => x.Value.Command.AtUtc).Skip(MostOurs).Select(x => x.Key).ToList()) ours.Remove(id);
+            foreach (var id in ours.Where(x => x.Value.Command.State == nameof(CommandState.Done)).OrderByDescending(x => x.Value.Command.AtUtc).Skip(MostOurs).Select(x => x.Key).ToList()) ours.Remove(id);
         }
 
         void Answered(JsonElement m)

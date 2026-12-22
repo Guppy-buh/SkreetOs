@@ -484,6 +484,21 @@ async Task HubCommands()
         Check(begun.Messages?.First() is { Role: "user" } start && start.Who == name, "whose task it is");
         turn.End.SetResult(0);
         await Until(() => others.State().Chats.All(c => c.Tone != "Working"), "the turn is over");
+
+        // Asked for from a second place while the first agent is still in the queue: one agent on the task, not two.
+        var afar = store.GetTask(store.ListTasks(false).Single(t => t.Title == "Afar").Id);
+        var queue = (TaskLaunchQueue)typeof(WebHost).GetField("launches", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(host);
+        var (first, second) = await loop.Do(() =>
+        {
+            var job = queue.Enqueue(new NewTaskRequest { TaskId = afar.Id, Prompt = "First", Folder = afar.ProjectFolder, Launch = true, Provider = "claude" });
+            return (job, ((ICommandHost)host).Launch(new PhoneLaunch(afar, afar.ProjectFolder, "Second", null, null, "claude", false, Array.Empty<string>()), null));
+        });
+        Check((await second) is { State: CommandState.Refused } no && no.Message.Contains("already being started"), "the second is refused: " + await second);
+        Check(await first.Completion, "the first starts: " + first.Error);
+        turn = Next();
+        Check(turn.Prompt.Contains("First") && turns.Count == 0, "and only that one");
+        turn.End.SetResult(0);
+        await Until(() => others.State().Chats.All(c => c.Tone != "Working"), "the turn is over");
     }
     finally { await hub.StopAsync(); }
     stop.Cancel();

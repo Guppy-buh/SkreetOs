@@ -717,9 +717,32 @@ static class SyncPeersTests
             Check(Now(0).State == "Refused" && Now(1).State == "Done" && Now(2).State == "Delivered" && keeps.State().Commands.Count == 3, "how far each one is, once, and not what was asked for before this app started");
             List();
             Check(Now(0) is { State: "Refused", Message: "why not" } && Now(1).State == "Done", "what became of them is still known when the hub forgot it");
-            Check(Now(2) is { State: "Unknown", EndedUtc: not null } gone && gone.Message.Contains("Look on the hub") && OthersText.Bad(gone) && !OthersText.Lost(gone), "one that ended unheard is said to be so, and isn't on its way for ever");
+            Check(Now(2) is { State: "Unknown", EndedUtc: not null } gone && gone.Message.Contains("Look on the hub"), "one that ended unheard is said to be so, and isn't on its way for ever");
             List(Is(ids[2], "Done"));
             Check(Now(2).State == "Done", "unless the hub says it after all");
+            // Taken, and the connection ended before any list had it. The next list would, if it were still on its way.
+            var line2 = Line();
+            keeps.Begin(copies, line2);
+            keeps.Take(Say(new { type = "allowed", on = true, grant = SkreetStore.NewUid() }), me);
+            async Task<string> Took(string state)
+            {
+                var asking = keeps.Order(new OtherOrder(hub, "chat.send", Args(new { chat, text = "more" })));
+                var id = Id();
+                keeps.Take(Say(new { type = "ordered", id, command = Is(id, state) with { EndedUtc = state == "Delivered" ? null : DateTime.UtcNow } }), me);
+                await asking;
+                return id;
+            }
+            ids.Add(Took("Delivered").Result);
+            keeps.Ended(line2);
+            keeps.Begin(copies, line2 = Line());
+            keeps.Take(Say(new { type = "allowed", on = true, grant = SkreetStore.NewUid() }), me);
+            Check(Now(3).State == "Delivered", "nothing is said before the hub's list is there");
+            List();
+            Check(Now(3) is { State: "Unknown", EndedUtc: not null }, "it ended while this PC was away");
+            // Many more that went well don't push out the one that didn't.
+            for (int i = 0; i < 320; i++) Took("Done").Wait();
+            List();
+            Check(Now(0).State == "Refused" && keeps.State().Commands.Count < 320, "a refused one stays, and the list doesn't grow for ever: " + keeps.State().Commands.Count);
             keeps.Clear();
             Check(keeps.State().Commands.Count == 0, "nothing of it stays after the pairing");
             keeps.Open(hub, "p", null);

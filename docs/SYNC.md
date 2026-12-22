@@ -1008,7 +1008,7 @@ Nothing moves by itself. A new task runs on this PC unless you pick the hub in *
   orchestrator, or reaching another PC through the hub.
 - **The hub decides.** Only the phone's page and the hub's terminal can give the yes; no message from a PC can. Each yes has an id of its own
   (`sync_computers.allowed`), every order carries it, and the hub checks it when the order arrives and again right before it's carried out.
-- **Taking it back** works at once. What that PC asked for and hasn't started ends as cancelled or *Not sent*, and its waiting files are
+- **Taking it back** works at once, also for an answer that's still waiting to be sent. What that PC asked for and hasn't started ends as cancelled or *Not sent*, and its waiting files are
   deleted. An agent that already works goes on. Removing the PC, or pairing it again, forgets the yes.
 - **An order that names any other computer than the hub** is refused, whatever yes it carries.
 
@@ -1031,7 +1031,7 @@ The protocol is 1.4, and the database version 10. A 1.3 PC or hub keeps syncing 
 | `peer {owner, name, online, since, seen, copied, text, old, worked[], live}` | Hub to PC: one other computer, or the hub, as it is now. `text`: its messages may be asked for |
 | `chat.copy {owner, on, share}` | PC to hub: `share` is new, and says whether its messages may go to other PCs |
 | `chat.open {id, owner, chat, before, have}` and `chat.page` | PC to hub, when someone looks at a chat. `have`: what's already there, so nothing is sent twice |
-| `order {id, target, command, grant, args, expect, anyway, files[], draft}` and `ordered` | PC to hub: one command for the hub's own things, and whether it was taken |
+| `order {id, target, command, grant, args, expect, anyway, files[], draft}` and `ordered` | PC to hub: one command for the hub's own things, and whether it was taken. `unsure`: the hub had a problem of its own, so the PC asks again what became of it |
 | `order.ask {id}` | PC to hub: what became of that id. Without its text |
 | `orders {list[]}` | Hub to PC: what that PC asked for and what became of it, without texts |
 | `view {id, view, task, file, control}` and `view.result` | As from the hub to a PC in step 5, now also from an allowed PC for the hub's tasks |
@@ -1042,7 +1042,8 @@ The protocol is 1.4, and the database version 10. A 1.3 PC or hub keeps syncing 
 - **While the hub can't be reached** nothing can be sent to it, and the app says so. There's no waiting list on the PC.
 - **A lost answer:** the PC keeps the id and asks for its result when the hub is back. It never sends the order again by itself, and the hub
   runs an id once.
-- **Text that looks like a key** asks **Edit** or **Send anyway** before it leaves the PC, and the hub looks again. Such text is never on a list, in a file or in a log.
+- **Text that looks like a key** asks **Edit** or **Send anyway** before it leaves the PC, and the hub looks again. The command is never on a list, in a file or in a log with that text. What it's for keeps it, though: a chat its
+  message, and a new task its prompt, because an agent starts from it. That's the same as from the phone, or typed on the hub itself.
 
 ### Where this document left something open, or step 6 does less than it says
 

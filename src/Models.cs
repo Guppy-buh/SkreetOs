@@ -29,6 +29,7 @@ namespace SkreetOs
 
         public DateTime? PhoneUtc { get; set; }   // you wrote it on your phone, then
         public string PcName { get; set; }        // not on the phone but on this PC, at PhoneUtc (only on a hub)
+        public DateTime? WrittenUtc => PcName != null ? PhoneUtc ?? Ts : Ts;   // it may have waited behind a turn
 
         public bool IsUser => Role == "user";
         public bool HasText => !string.IsNullOrWhiteSpace(Text);

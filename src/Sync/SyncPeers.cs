@@ -62,14 +62,14 @@ namespace SkreetOs
 
         // ---------------- as it is now ----------------
         // One PC's session. Ends only by failing or being stopped.
-        public async Task Tell(string device, Func<object, SyncOrder, Task> send, CancellationToken stop)
+        // send: false when the last argument said no when the message's turn came, and then it wasn't sent.
+        public async Task Tell(string device, Func<object, SyncOrder, Func<bool>, Task<bool>> send, CancellationToken stop)
         {
             var said = new Dictionary<string, object>();
-            async Task Say(string what, object key, Func<object> message)
+            async Task Say(string what, object key, Func<object> message, Func<bool> still = null)
             {
                 if (said.TryGetValue(what, out var had) && had.Equals(key)) return;
-                await send(message(), SyncOrder.Live);
-                said[what] = key;
+                if (await send(message(), SyncOrder.Live, still)) said[what] = key;   // else with the next look
             }
             while (true)
             {
@@ -77,7 +77,8 @@ namespace SkreetOs
                 var yes = store.AllowedOf(device);
                 await Say("allowed", yes ?? "", () => new { type = "allowed", profileId = hub.ProfileId, on = yes != null, grant = yes });
                 var (key, live) = await Own(stop);
-                await Say(hub.DeviceId, (key, yes != null), () => Peer(hub.DeviceId, Environment.MachineName, true, null, null, null, true, false, null, yes != null ? live : Brief(live)));
+                await Say(hub.DeviceId, (key, yes != null), () => Peer(hub.DeviceId, Environment.MachineName, true, null, null, null, true, false, null, yes != null ? live : Brief(live)),
+                    yes == null ? null : () => store.AllowedOf(device) == yes);   // all of a permission request only goes to a PC that may answer it
                 var others = hub.Now().Where(p => p.Row.DeviceId != device).ToList();
                 foreach (var p in others)
                 {
@@ -103,6 +104,9 @@ namespace SkreetOs
 
         // ---------------- a chat someone opened ----------------
         const string NoChat = "The hub has no messages of this chat.";
+
+        // Whether what Open answered may still go out: that PC may have said no while the answer waited for its turn.
+        public bool MayShow(JsonElement m) => Util.Str(m, "owner") is var owner && (owner == hub.DeviceId || store.Computers().Any(c => c.Confirmed && c.DeviceId == owner && c.SharesText));
 
         // Never throws for anything that's wrong with the question.
         public async Task<object> Open(string device, JsonElement m, CancellationToken stop)

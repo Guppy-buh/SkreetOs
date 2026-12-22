@@ -95,7 +95,13 @@ namespace SkreetOs
         internal List<CommandFile> CommandFiles(string command = null) => Db.Query("SELECT * FROM sync_command_files WHERE ? IS NULL OR command_id=?", command, command)
             .Select(r => new CommandFile((string)r["id"], (string)r["command_id"], (string)r["name"], (string)r["path"], (long)r["size"], (string)r["sha256"])).ToList();
         internal void ForgetCommandFile(string id) => Db.Exec("DELETE FROM sync_command_files WHERE id=?", id);
-        internal void ForgetCommands(string target) => Db.Exec("DELETE FROM sync_commands WHERE target=?", target);
+        // That PC was removed or paired anew: what was asked of it goes. What it asked itself isn't its own any more, but keeps its id, so that never runs twice.
+        internal void ForgetCommands(string device) => Db.InTransaction(() =>
+        {
+            Db.Exec("DELETE FROM sync_commands WHERE target=?", device);
+            Db.Exec("UPDATE sync_commands SET pc=pc || ' before' WHERE pc=?", device);
+            return 0;
+        });
 
         internal string ControlOf(string deviceId) => ControlReady ? Db.Scalar("SELECT control FROM sync_computers WHERE device_id=?", deviceId) as string : null;
         internal void SetControlOf(string deviceId, string control) => Db.Exec("UPDATE sync_computers SET control=? WHERE device_id=?", control, deviceId);

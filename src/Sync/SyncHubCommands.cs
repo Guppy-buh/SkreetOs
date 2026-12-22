@@ -310,6 +310,8 @@ namespace SkreetOs
         public object ViewFrom(string pc, JsonElement m) => here != null && Stands(pc, Util.Str(m, "control")) ? here.View(profileId, m)
             : new { type = "view.result", profileId, id = Util.Str(m, "id"), problem = NotFromPc };
 
+        public bool MayView(string pc, JsonElement m) => Stands(pc, Util.Str(m, "control"));
+
         // savedPrompt: what the hub's copy says a task was saved with; its keys are hidden there. from: the PC that asks, null = a phone.
         public async Task<RemoteOrdered> Order(RemoteOrder o, string name, Func<string, string> savedPrompt, (string Pc, string Yes, Func<bool> Current)? from = null)
         {
@@ -376,6 +378,7 @@ namespace SkreetOs
             finally
             {
                 if (!taken) Files.Return(uploads);
+                if (from is { } who && !Stands(who.Pc, who.Yes)) Files.Forget(Sender(who.Pc));   // they weren't there to be deleted when the yes was taken back
                 if (alive && !added) live.TryRemove(o.Id, out _);
             }
         }

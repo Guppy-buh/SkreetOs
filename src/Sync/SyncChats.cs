@@ -119,7 +119,7 @@ namespace SkreetOs
         // A message as it is in memory: the texts never change, only the lists around them.
         internal sealed record Raw(bool User, string Speaker, string Text, DateTime? Time, string[] Tools)
         {
-            public static Raw Of(ChatMessage m) => new(m.IsUser, m.IsUser ? m.PcName == null ? null : "You, from " + m.PcName : string.IsNullOrEmpty(m.Model) ? m.Speaker : m.Model, TextOf(m), m.Ts,
+            public static Raw Of(ChatMessage m) => new(m.IsUser, m.IsUser ? m.PcName == null ? null : "You, from " + m.PcName : string.IsNullOrEmpty(m.Model) ? m.Speaker : m.Model, TextOf(m), m.WrittenUtc,
                 m.Tools.Select(t => t.Name + (string.IsNullOrEmpty(t.Input) ? "" : ": " + t.Input)).ToArray());
 
             // A tool call goes as one line, never what it returned (docs/SYNC.md 4.2).
@@ -160,6 +160,7 @@ namespace SkreetOs
             readonly Dictionary<string, DateTime> tried = new();                      // closed chats that were looked up, and when they had last been used
             Dictionary<string, ChatToCopy> known = new();
             DateTime knownAt = DateTime.MinValue;
+            bool shared;                                                              // what the hub was told about the profile's other PCs
 
             // ---------------- live state ----------------
             public async Task Live(CancellationToken stop)
@@ -191,8 +192,12 @@ namespace SkreetOs
                         bool share = all.store.ChatTextForOthers() == true;
                         if ((answer, share) != told)
                         {
+                            shared = share;
                             told = (await Tell(answer, share, stop), share);
-                            if (answer == ChatTextAnswer.Yes) await records.WaitAsync(stop);
+                            // Another answer doesn't wait for the records either.
+                            while (answer == ChatTextAnswer.Yes && !records.IsCompleted && Same()) await Task.WhenAny(records, Task.Delay(all.EveryText, stop));
+                            if (answer == ChatTextAnswer.Yes && records.IsCompleted) await records;
+                            stop.ThrowIfCancellationRequested();
                             continue;   // it may have changed meanwhile
                         }
                         if (answer == ChatTextAnswer.Yes) await Round(stop);
@@ -203,6 +208,9 @@ namespace SkreetOs
                 }
                 finally { all.SetCopying(false); }
             }
+
+            // Still a yes, and the same one. If not, what's being copied stops, so the hub hears of it first.
+            bool Same() => all.store.ChatText() == ChatTextAnswer.Yes && all.store.ChatTextForOthers() == true == shared;
 
             async Task<ChatTextAnswer> Tell(ChatTextAnswer answer, bool share, CancellationToken stop)
             {
@@ -285,7 +293,7 @@ namespace SkreetOs
                 return null;
             }
 
-            // True: there's more of this chat. Null: the person turned it off meanwhile.
+            // True: there's more of this chat. Null: the person gave another answer meanwhile.
             async Task<bool?> Send(Part p, CancellationToken stop)
             {
                 if (p.Whole) all.SetCopying(true);
@@ -347,12 +355,12 @@ namespace SkreetOs
                 return true;
             }
 
-            // False: the person turned it off, also when that was while the message waited for its turn.
+            // False: the person gave another answer, also when that was while the message waited for its turn.
             async Task<bool> Acknowledged(string chat, Guid load, long next, object message, CancellationToken stop)
             {
                 var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 lock (gate) waiting = (chat, load, next, done);
-                if (!await send(message, SyncOrder.Text, () => all.store.ChatText() == ChatTextAnswer.Yes)) return false;
+                if (!await send(message, SyncOrder.Text, Same)) return false;
                 await done.Task.WaitAsync(Answer, stop);   // TimeoutException: the connection starts again
                 return true;
             }

@@ -48,8 +48,9 @@ namespace SkreetOs
             public volatile bool Text;   // the PC said that messages may be kept
             public SyncHubCommands.Link Link;
             public bool Peers;           // its version knows the profile's other computers
-            // Answers to what it asked, made beside the receiving. One of each kind of work at a time doesn't hold up the others.
-            public readonly Channel<object> Answers = Channel.CreateUnbounded<object>();
+            // Answers to what it asked, made beside the receiving. Each keeps its place in Room until it went out, so a PC that doesn't read
+            // its answers isn't listened to either, and never more than MostAsked of them wait here. Still: asked when its turn comes; No goes out instead.
+            public readonly Channel<(object Say, Func<bool> Still, object No)> Answers = Channel.CreateUnbounded<(object, Func<bool>, object)>();
             public readonly SemaphoreSlim Room = new(MostAsked, MostAsked);
         }
         const int MostAsked = 16, MostUploads = 4;
@@ -259,8 +260,8 @@ namespace SkreetOs
             bool known = store.RemoveComputer(device);
             End(device);
             worked.TryRemove(device, out _);
-            Commands.Forget(device);
             Commands.Withdraw(device);
+            Commands.Forget(device);
             lock (keeping) copies.Remove(IdOf(device));
             Track(false);
             SayChanged(live: true);
@@ -391,8 +392,8 @@ namespace SkreetOs
             var name = Util.OneLine(Util.Str(body, "name"), 40);
             var block = Blocks(pc.DeviceId, () => store.AddComputer(pc.DeviceId, string.IsNullOrEmpty(name) ? "PC" : name, Hash(token), Util.Num(body, "highest"), now(), Numbers(body, "blocks")));
             End(pc.DeviceId);   // its earlier token is gone
-            Commands.Forget(pc.DeviceId);   // a yes from before doesn't count for this pairing, neither the PC's nor the one for the PC
-            Commands.Withdraw(pc.DeviceId);
+            Commands.Withdraw(pc.DeviceId);   // a yes from before doesn't count for this pairing, neither the one for the PC nor the PC's
+            Commands.Forget(pc.DeviceId);
             await c.Response.WriteAsJsonAsync(new
             {
                 protocol = Protocol, kind = Profiles.Name(kind), profileId = ProfileId, hubDeviceId = deviceId, token, blockStart = block.Start, blockEnd = block.End
@@ -506,8 +507,15 @@ namespace SkreetOs
                 }, stop => Commands.Deliver(pc.DeviceId, session.Link, stop) };
                 if (session.Peers) parts.AddRange(new Func<CancellationToken, Task>[]
                 {
-                    stop => Peers.Tell(pc.DeviceId, (m, order) => ws.Send(m, end.Token, order), stop),
-                    async stop => { await foreach (var a in session.Answers.Reader.ReadAllAsync(stop)) await ws.Send(a, end.Token, SyncOrder.Command); }
+                    stop => Peers.Tell(pc.DeviceId, (m, order, still) => ws.Send(m, end.Token, order, still), stop),
+                    async stop =>
+                    {
+                        await foreach (var (say, still, no) in session.Answers.Reader.ReadAllAsync(stop))
+                        {
+                            if (!await ws.Send(say, end.Token, SyncOrder.Command, still)) await ws.Send(no, end.Token, SyncOrder.Command);
+                            session.Room.Release();
+                        }
+                    }
                 });
                 await SyncFlow.Session(end.Token, parts.ToArray());
             }
@@ -628,36 +636,40 @@ namespace SkreetOs
 
         // What a PC asks of the hub or wants to see (SyncPeers, SyncHubCommands). Answered beside the receiving: some of it takes seconds. True when it
         // was one of these. Whose question it is comes from the session, never from the message.
-        bool Asked(string device, Session session, JsonElement m, CancellationToken stop)
+        async Task<bool> Asked(string device, Session session, JsonElement m, CancellationToken stop)
         {
             string type = Util.Str(m, "type"), id = Util.Str(m, "id");
             if (type is not ("order" or "order.ask" or "chat.open" or "view")) return false;
             if (!SkreetStore.IsUid(id)) throw SyncRules.Refusal(SyncCode.Malformed);
-            object Ordered(RemoteOrdered r) => new
+            object Ordered(RemoteOrdered r, bool unsure = false) => new
             {
-                type = "ordered", profileId = ProfileId, id, command = r.Command, problem = r.Problem, status = r.Status, secret = r.Secret is SecretHit hit ? new { why = hit.Why, masked = hit.Masked } : null
+                type = "ordered", profileId = ProfileId, id, unsure, command = r.Command, problem = r.Problem, status = r.Status, secret = r.Secret is SecretHit hit ? new { why = hit.Why, masked = hit.Masked } : null
             };
             object No(string why) => type switch
             {
                 "chat.open" => new { type = "chat.page", profileId = ProfileId, id, problem = why }, "view" => new { type = "view.result", profileId = ProfileId, id, problem = why },
-                _ => Ordered(new RemoteOrdered(null, why, 503))
+                _ => Ordered(new RemoteOrdered(null, why, 503), unsure: true)   // it may have been done
             };
-            if (!session.Room.Wait(0)) { session.Answers.Writer.TryWrite(No("The hub is still busy with what this PC asked before. Try again in a moment.")); return true; }
+            // What's in it may only go out while that's still allowed.
+            Func<bool> still = type switch { "chat.open" => () => Peers.MayShow(m), "view" => () => Commands.MayView(device, m), _ => null };
+            object no = type switch { "chat.open" => No("That PC doesn't show its chat messages on your other PCs any more."), "view" => No(SyncHubCommands.NotFromPc), _ => null };
+            await session.Room.WaitAsync(stop);
             _ = Task.Run(async () =>
             {
+                object say = null;
                 try
                 {
-                    session.Answers.Writer.TryWrite(type switch
+                    say = type switch
                     {
                         "chat.open" => await Peers.Open(device, m, stop),
                         "view" => Commands.ViewFrom(device, m),
                         "order.ask" => Commands.Asked(device, id) is RemoteCommand had ? Ordered(new(had)) : new { type = "ordered", profileId = ProfileId, id, unknown = true },
                         _ => Ordered(await Commands.OrderFrom(device, m, SavedPrompt, () => Current(device, session) && Paired(device)))
-                    });
+                    };
                 }
                 catch (OperationCanceledException) { }
-                catch (Exception) { session.Answers.Writer.TryWrite(No("The hub had a problem just then. Look at what it says about this before you try again.")); }
-                finally { session.Room.Release(); }
+                catch (Exception) { say = No("The hub had a problem just then. Look at what it says about this before you try again."); }
+                if (say == null) session.Room.Release(); else session.Answers.Writer.TryWrite((say, still, no));
             });
             return true;
         }
@@ -675,7 +687,7 @@ namespace SkreetOs
                 return;
             }
             if (TakeChats(flow, device, session, message)) return;
-            if (session.Peers && Asked(device, session, message, stop)) return;
+            if (session.Peers && await Asked(device, session, message, stop)) return;
             if (Commands.Take(device, session.Link, message, run => Write(device, session, new[] { IdOf(device) }, run))) return;
             switch (Util.Str(message, "type"))
             {

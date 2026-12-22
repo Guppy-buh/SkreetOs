@@ -347,7 +347,7 @@ namespace SkreetOs
             if (!a.Busy) a.Unread = false;   // you're looking at it
             return (IReadOnlyList<RemoteMessage>)a.Chat.Messages.TakeLast(ShownMessages).Select(m => new RemoteMessage(
                 m.IsUser ? "user" : "agent", m.IsUser ? m.PcName == null ? null : "You, from " + m.PcName : string.IsNullOrEmpty(m.Model) ? m.Speaker : m.Model, Util.Clip(m.Text, RemoteServer.MaxText),
-                m.Tools.Select(t => Util.OneLine(t.Name + (string.IsNullOrEmpty(t.Input) ? "" : ": " + t.Input), 300)).ToList(), m.Ts?.ToUniversalTime())).ToList();
+                m.Tools.Select(t => Util.OneLine(t.Name + (string.IsNullOrEmpty(t.Input) ? "" : ": " + t.Input), 300)).ToList(), m.WrittenUtc?.ToUniversalTime())).ToList();
         });
 
         Task<RemoteResult> IRemoteHost.CreateTask(RemoteNewTask r) => loop.Do(async () =>

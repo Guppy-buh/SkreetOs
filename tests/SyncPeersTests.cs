@@ -31,7 +31,7 @@ static class SyncPeersTests
         LostAnswers();
         var all = new List<(string Name, Func<Task> Run)>
         {
-            ("seen", Seen), ("messages", Messages), ("an earlier yes", EarlierYes), ("the hub's own chats", HubsChats), ("no yes", NoYes), ("raw orders", RawOrders), ("each command", Everything), ("taken back", TakenBack),
+            ("seen", Seen), ("messages", Messages), ("an earlier yes", EarlierYes), ("a no while copying", NoWhileCopying), ("answers that wait", Waiting), ("the hub's own chats", HubsChats), ("no yes", NoYes), ("raw orders", RawOrders), ("each command", Everything), ("taken back", TakenBack),
             ("removed", Removed), ("once", Once), ("the hub goes away", HubAway), ("keys", Keys), ("files", Files), ("changes", Changes), ("approvals", Approvals), ("other versions", OtherVersions), ("both profiles", BothProfiles), ("a lot", ALot)
         };
         if (host != null) all.Add(("the page", () => Page(host)));
@@ -252,6 +252,62 @@ static class SyncPeersTests
         await Until(() => Read().Result.Messages == null, "off for everyone");
     }
 
+    // A no to the other PCs while a lot is still being copied: it doesn't wait for that.
+    static async Task NoWhileCopying()
+    {
+        await using var s = await Setup.Start();
+        for (int c = 0; c < 60; c++) s.Wb.Add(s.B.Store, "Long " + c, Enumerable.Range(0, 400).Select(i => "Some words " + i).ToArray());
+        await s.B.Sync.CopyChatText(true, others: true);
+        int Copied() => s.Hub.Sync.Copies.Texts(SyncId.FromDatabase(s.B.Device)).Count;
+        await Until(() => Copied() > 1 && s.Hub.Store.Computers().Single(c => c.DeviceId == s.B.Device).SharesText, "some of it");
+        await s.B.Sync.CopyChatText(true, others: false);
+        await Until(() => !s.Hub.Store.Computers().Single(c => c.DeviceId == s.B.Device).SharesText, "the hub hears the no");
+        Check(Copied() < 55, "before the rest was copied: " + Copied());
+        await Until(() => Copied() >= 60, "and the copying for the phone goes on");
+    }
+
+    // What waits to be sent when the yes ends isn't sent any more, and a PC that asks without reading the answers isn't listened to for long.
+    static async Task Waiting()
+    {
+        await using var s = await Setup.Start(yes: true);
+        await s.B.Sync.CopyChatText(true, others: true);
+        await Until(() => s.Hub.Sync.Copies.Texts(SyncId.FromDatabase(s.B.Device)).Count > 0, "copied");
+        var peers = s.Hub.Sync.Peers;
+        JsonElement About(string owner) => JsonSerializer.SerializeToElement(new { owner });
+        Check(peers.MayShow(About(s.B.Device)) && peers.MayShow(About(s.Hub.Device)) && !peers.MayShow(About(SkreetStore.NewUid())), "may be shown");
+        s.Mine.Ask("ask", s.HubChat, ApprovalRisk.High);
+        // Tell, with a line that's full: the yes ends while the message waits.
+        var went = new List<string>();
+        using (var stop = new CancellationTokenSource())
+        {
+            bool first = true;
+            var telling = peers.Tell(s.A.Device, (m, _, still) =>
+            {
+                var text = JsonSerializer.Serialize(m, JsonSerializerOptions.Web);
+                if (first && text.Contains("\"detail\":\"ls\"")) { first = false; s.Hub.Sync.Allow(s.A.Device, false); }
+                bool ok = still?.Invoke() != false;
+                if (ok) lock (went) went.Add(text);
+                return Task.FromResult(ok);
+            }, stop.Token);
+            await Until(() => { lock (went) return !first && went.Any(t => t.Contains("Run a made-up test")); }, "what it's about");
+            stop.Cancel();
+            try { await telling; } catch (OperationCanceledException) { }
+        }
+        Check(went.All(t => !t.Contains("\"detail\":\"ls\"")), "all of a permission request doesn't go to a PC whose yes just ended");
+        await s.Allow();
+        var yes = s.Hub.Store.AllowedOf(s.A.Device);
+        using var raw = await Raw.Open(s.Hub, s.A);
+        const int many = 3000;
+        async Task Flood() { for (int i = 0; i < many; i++) await raw.Send(new { type = "chat.open", profileId = s.Hub.Sync.ProfileId, id = SkreetStore.NewUid(), owner = s.B.Device, chat = s.ChatB }); }
+        var flood = Flood();
+        int answered = 0;
+        for (; answered < many; answered++) Check(Util.Str(await raw.Next("chat.page"), "problem") == null, "each is answered, none with an excuse");
+        await flood;
+        await s.B.Sync.CopyChatText(true, others: false);
+        await Until(() => !peers.MayShow(About(s.B.Device)), "not any more");
+        Check(!s.Hub.Sync.Commands.MayView(s.A.Device, JsonSerializer.SerializeToElement(new { control = SkreetStore.NewUid() })) && s.Hub.Sync.Commands.MayView(s.A.Device, JsonSerializer.SerializeToElement(new { control = yes })), "changes too");
+    }
+
     // A PC that said yes when the question only named the hub and the phone.
     static async Task EarlierYes()
     {
@@ -446,9 +502,19 @@ static class SyncPeersTests
         await s.A.Join(s.Hub);
         await Until(() => s.Of(s.Hub.Device) is { Online: true, Control: "off" }, "paired again: off");
         await s.Allow();
+        s.Busy();
+        var before = await s.Do(CommandState.Delivered, "chat.send", new { chat = s.HubChat, text = "words of before" });
         await s.A.Sync.Unpair();
         await s.A.Join(s.Hub);
         await Until(() => s.Of(s.Hub.Device) is { Online: true, Control: "off" }, "the same when the PC left by itself");
+        Check(s.Hub.Store.Command(before.Id) is { Open: false, Args: null } && s.State().Commands.Count == 0, "what it asked in an earlier pairing is over, and isn't on its list: " + s.Hub.Store.Command(before.Id));
+        using (var raw = await Raw.Open(s.Hub, s.A))
+        {
+            await raw.Send(new { type = "order.ask", profileId = s.Hub.Sync.ProfileId, id = before.Id });
+            Check(Util.Bool(await raw.Next("ordered", before.Id), "unknown"), "nor can it be asked for");
+        }
+        s.A.Sync.Start();
+        await Until(() => s.Of(s.Hub.Device) is { Online: true }, "connected again");
         Check((await s.Order("chat.send", new { chat = s.HubChat, text = "x" })).Problem == SyncHubCommands.NotFromPc, "it has to be allowed again");
         Check(s.Hub.Sync.Allow(SkreetStore.NewUid(), true) != null, "nobody else can be allowed");
         // A PC that leaves the hub's list goes from the others' screens.
@@ -543,6 +609,19 @@ static class SyncPeersTests
             o.Ended(fifth);
             Connect(Line());
             Check(Types().Count(t => t == "order.ask") == 1 && Types().All(t => t != "order"), "and isn't asked for again, nor sent");
+            // The hub had a problem of its own: that's no answer, whether someone still waits for it or not.
+            sent.Clear();
+            var sixth = Line();
+            Connect(sixth);
+            a = Order("sixth");
+            id = Id();
+            o.Take(Say(new { type = "ordered", id, unsure = true, problem = "busy", status = 503 }), me);
+            Check(a.Result.Problem == SyncOthers.NoAnswer && Types().Count(t => t == "order.ask") == 1, "it doesn't say that nothing was done, and asks once more");
+            o.Take(Say(new { type = "ordered", id, unsure = true, problem = "busy", status = 503 }), me);
+            Check(o.State().Commands.Single(c => c.Id == id) is { State: "Unknown", EndedUtc: null } && Types().Count(t => t == "order.ask") == 1, "still not known, and not asked in circles");
+            o.Ended(sixth);
+            Connect(Line());
+            Check(Types().Count(t => t == "order.ask") == 2 && Types().Count(t => t == "order") == 1, "asked again with the next connection, never sent again");
             // The hub may not speak of this PC, or send nonsense.
             foreach (var bad in new object[] { new { type = "peer", owner = me, online = true }, new { type = "peer", owner = "x" }, new { type = "allowed", on = true, grant = "x" }, new { type = "orders", list = 5 }, new { type = "orders", list = new object[] { null } }, new { type = "peer", owner = hub, live = new { chats = 5 } } })
             {
@@ -620,6 +699,17 @@ static class SyncPeersTests
         using var http = Client(s.A.Vault.Token);
         string Post(string chat) => $"https://127.0.0.1:{s.Hub.Sync.Port}/sync/files?chat={chat}&name=a.txt";
         using (var up = await http.PostAsync(Post(s.HubChat), new ByteArrayContent(new byte[5]))) Check(up.IsSuccessStatusCode && Count(s.Hub.Files) == 1, "it waits there");
+        // Another PC can't use it, and it goes when the yes ends while its order is being looked at.
+        string mine;
+        using (var up = await http.PostAsync(Post(s.HubChat), new ByteArrayContent(new byte[5]))) mine = Util.Str(JsonDocument.Parse(await up.Content.ReadAsStringAsync()).RootElement, "id");
+        s.Hub.Sync.Allow(s.B.Device, true);
+        Task<RemoteOrdered> Straight(string pc, Func<bool> current) => s.Hub.Sync.Commands.OrderFrom(pc, JsonSerializer.SerializeToElement(new { type = "order", profileId = s.Hub.Sync.ProfileId, id = SkreetStore.NewUid(), target = s.Hub.Device, command = "chat.send",
+            grant = s.Hub.Store.AllowedOf(pc), args = new { chat = s.HubChat, text = "stolen" }, files = new[] { mine } }), _ => null, current);
+        Check((await Straight(s.B.Device, () => true)).Problem?.Contains("isn't on the hub any more") == true, "a file of another PC");
+        Check((await Straight(s.A.Device, () => { s.Hub.Sync.Allow(s.A.Device, false); return true; })).Problem == SyncHubCommands.NotFromPc && Count(s.Hub.Files) == 0 && !s.Did.Contains("send stolen"), "taken back just then: nothing is sent, and the file is gone: " + Count(s.Hub.Files));
+        await Until(() => s.Of(s.Hub.Device)?.Control == "off", "A hears it");
+        await s.Allow();
+        using (var up = await http.PostAsync(Post(s.HubChat), new ByteArrayContent(new byte[5]))) Check(up.IsSuccessStatusCode && Count(s.Hub.Files) == 1, "with a new yes");
         await s.Allow(false);
         Check(Count(s.Hub.Files) == 0, "gone with the yes");
         using (var up = await http.PostAsync(Post(s.HubChat), new ByteArrayContent(new byte[5]))) Check(up.StatusCode == HttpStatusCode.Forbidden, "and no more");
@@ -703,7 +793,7 @@ static class SyncPeersTests
         using var raw = await Raw.Open(s.Hub, s.A, "1.3");
         await raw.Send(new { type = "order", profileId = s.Hub.Sync.ProfileId, id = SkreetStore.NewUid(), target = s.Hub.Device, command = "chat.send", grant = s.Hub.Store.AllowedOf(s.A.Device), args = new { chat = s.HubChat, text = "x" } });
         await Task.Delay(300);
-        Check(s.Did.Count == 0, "isn't heard");
+        Check(s.Did.Count == 0 && s.Hub.Store.OpenCommands().Count == 0 && s.Hub.Store.RecentCommands(DateTime.MinValue, 100, s.A.Device).Count == 0, "isn't heard");
     }
 
     // ---------------- Personal and Work ----------------

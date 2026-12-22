@@ -455,6 +455,15 @@ async Task HubCommands()
         var own = await ((IRemoteHost)host).AgentMessages((await Agent()).Id);
         Check(own.Last(m => m.Role == "user").Who == name && own.First(m => m.Text == "now").Who == null, "on this computer's own page too, and only that one");
 
+        // Written while a turn ran: it shows when it was written, not when its turn came.
+        var after = await Order("chat.send", new() { ["chat"] = chat, ["text"] = "written before" });
+        await Until(() => Agent().Result.Queued == 1, "it waits for the turn");
+        await Task.Delay(1500);
+        var ended = DateTime.UtcNow;
+        turn.End.SetResult(0);
+        turn = Next();
+        Check(turn.Prompt == "written before" && (await others.Messages(chat)).Messages.Last(m => m.Role == "user").AtUtc < ended.AddSeconds(-1), "with the time it was written");
+
         // Waiting behind the turn when the yes is taken back: it never goes out, and the turn goes on.
         var behind = await Order("chat.send", new() { ["chat"] = chat, ["text"] = "too late" });
         await Until(() => Agent().Result.Queued == 1, "it waits for the turn");

@@ -223,6 +223,8 @@ namespace SkreetOs
             lock (gate)
             {
                 if (!asked.TryGetValue(id, out var a)) return;
+                // The hub had a problem of its own. That doesn't say what became of it, so it stays on the list and is asked for again.
+                if (Util.Bool(m, "unsure") && command == null) { a.Answer.TrySetResult(null); return; }
                 var problem = Util.OneLine(Util.Str(m, "problem") ?? "The hub couldn't do that.", 400);
                 // It wasn't done; whoever stopped waiting for it finds that on the list.
                 if (a.Lost && command == null) a.Shown = a.Shown with
@@ -304,7 +306,9 @@ namespace SkreetOs
         {
             if (!SkreetStore.IsUid(uid)) return null;
             var id = SyncId.FromDatabase(uid);
-            foreach (var (owner, copy) in read)
+            string first;
+            lock (gate) first = hub;
+            foreach (var (owner, copy) in read.OrderByDescending(o => o.Key == first))   // what's the hub's own is never taken for another's
                 if (copy.Records.FirstOrDefault(r => r.Uid == id && r.Body is T) is ISyncRecord found) return (owner, (T)found.Body);
             return null;
         }
@@ -418,15 +422,19 @@ namespace SkreetOs
                 asked[id] = mine;
             }
             _ = Post(to, new { type = "order", profileId, id, target = o.Target, command = o.Command, grant = yes, args = o.Args, expect = o.Expect, anyway = o.Anyway, files = sent, draft }, SyncOrder.Command);
-            try { return await mine.Answer.Task.WaitAsync(AnswerWait); }
+            try { if (await mine.Answer.Task.WaitAsync(AnswerWait) is RemoteOrdered answer) return answer; }
             catch (TimeoutException) { }
+            Line now;
             lock (gate)
             {
-                if (mine.Answer.Task.IsCompleted) return mine.Answer.Task.Result;
+                if (mine.Answer.Task.IsCompleted && mine.Answer.Task.Result is RemoteOrdered answer) return answer;
+                now = line;
                 mine.Lost = true;
                 foreach (var old in asked.Where(a => a.Value.Lost).OrderByDescending(a => a.Value.Shown.AtUtc).Skip(MostLost).ToList()) asked.Remove(old.Key);
                 version++;
             }
+            // Once more over the connection there is; after that with the next one.
+            if (now is { Able: true }) _ = Post(now, new { type = "order.ask", profileId, id }, SyncOrder.Command);
             Say();
             return No(NoAnswer, 504);
         }

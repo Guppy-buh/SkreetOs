@@ -447,14 +447,25 @@ async Task HubCommands()
         var others = pc.Sync.Others;
         await Until(() => others.State().Chats.Any(c => c.Uid == chat && c.Open), "the PC to see this computer's open chat");
         Task<RemoteOrdered> Order(string command, Dictionary<string, object> args) => others.Order(new OtherOrder(me, command, args));
+        // A yes given again is a new yes, and the hub rightly refuses an order made under the old one. "on" alone doesn't tell them apart,
+        // so wait until the PC holds the yes the hub has now.
+        var held = typeof(SyncOthers).GetField("grant", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Task HearsYes() => Until(() => store.AllowedOf(pc.Device) is string now && (string)held.GetValue(others) == now && others.State().Computers.Single().Control == "on", "the PC to hear the yes the hub has now");
+        // The hub's answer first, so a refusal says why instead of ending as "No turn started".
+        async Task<RemoteOrdered> Taken(Task<RemoteOrdered> asked)
+        {
+            var answer = await asked;
+            Check(answer.Command != null, "The hub took it: " + (answer.Problem ?? answer.Secret?.ToString() ?? "no answer"));
+            return answer;
+        }
         Check((await Order("chat.send", new() { ["chat"] = chat, ["text"] = "no" })).Problem == SyncHubCommands.NotFromPc && turns.Count == 0, "Not without the yes");
         Check(hub.Allow(pc.Device, true) == null, "The yes");
-        await Until(() => others.State().Computers.Single().Control == "on", "the PC to hear it");
+        await HearsYes();
 
         string name = "You, from " + Environment.MachineName;
-        var asked = Order("chat.send", new() { ["chat"] = chat, ["text"] = "from the PC" });
+        await Taken(Order("chat.send", new() { ["chat"] = chat, ["text"] = "from the PC" }));
         turn = Next();
-        Check((await asked).Command != null && turn.Prompt == "from the PC", "sent as it was written: " + turn.Prompt);
+        Check(turn.Prompt == "from the PC", "sent as it was written: " + turn.Prompt);
         await Until(() => others.State().Chats.Single(c => c.Uid == chat) is { Tone: "Working", TurnId: not null }, "the PC to see it working");
         var seen = await others.Messages(chat);
         Check(seen.Messages?.Last(m => m.Role == "user") is { Text: "from the PC", AtUtc: not null } mark && mark.Who == name, "marked with the PC and the time: " + seen.Messages?.LastOrDefault(m => m.Role == "user"));
@@ -462,7 +473,7 @@ async Task HubCommands()
         Check(own.Last(m => m.Role == "user").Who == name && own.First(m => m.Text == "now").Who == null, "on this computer's own page too, and only that one");
 
         // Written while a turn ran: it shows when it was written, not when its turn came.
-        var after = await Order("chat.send", new() { ["chat"] = chat, ["text"] = "written before" });
+        await Taken(Order("chat.send", new() { ["chat"] = chat, ["text"] = "written before" }));
         await Until(() => Agent().Result.Queued == 1, "it waits for the turn");
         await Task.Delay(1500);
         var ended = DateTime.UtcNow;
@@ -471,7 +482,7 @@ async Task HubCommands()
         Check(turn.Prompt == "written before" && (await others.Messages(chat)).Messages.Last(m => m.Role == "user").AtUtc < ended.AddSeconds(-1), "with the time it was written");
 
         // Waiting behind the turn when the yes is taken back: it never goes out, and the turn goes on.
-        var behind = await Order("chat.send", new() { ["chat"] = chat, ["text"] = "too late" });
+        var behind = await Taken(Order("chat.send", new() { ["chat"] = chat, ["text"] = "too late" }));
         await Until(() => Agent().Result.Queued == 1, "it waits for the turn");
         hub.Allow(pc.Device, false);
         await Until(() => store.Command(behind.Command.Id) is { Open: false } && Agent().Result.Queued == 0, "out of the queue");
@@ -480,11 +491,11 @@ async Task HubCommands()
         await Until(() => Agent().Result.TurnId == null, "the turn is over");
         Check(turns.Count == 0, "Nothing else went out");
 
-        hub.Allow(pc.Device, true);
-        await Until(() => others.State().Computers.Single().Control == "on", "the PC to hear it");
-        asked = Order("task.create", new() { ["project"] = project, ["prompt"] = "Built from afar", ["title"] = "Afar", ["launch"] = true });
+        Check(hub.Allow(pc.Device, true) == null, "The yes again");
+        await HearsYes();
+        await Taken(Order("task.create", new() { ["project"] = project, ["prompt"] = "Built from afar", ["title"] = "Afar", ["launch"] = true }));
         turn = Next();
-        Check((await asked).Command != null && turn.Prompt.Contains("Built from afar") && turn.Permission == (App.Config.Tasks.For("claude").Permission ?? Providers.Get("claude").DefaultPermission), "A new agent, with this computer's own permission mode: " + turn.Permission);
+        Check(turn.Prompt.Contains("Built from afar") && turn.Permission == (App.Config.Tasks.For("claude").Permission ?? Providers.Get("claude").DefaultPermission), "A new agent, with this computer's own permission mode: " + turn.Permission);
         await Until(() => others.State().Chats.Any(c => c.Uid != chat && c.Tone == "Working"), "the PC to see it");
         var begun = await others.Messages(others.State().Chats.Single(c => c.Uid != chat && c.Tone == "Working").Uid);
         Check(begun.Messages?.First() is { Role: "user" } start && start.Who == name, "whose task it is");

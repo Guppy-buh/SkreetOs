@@ -27,6 +27,8 @@ namespace SkreetOs
         string LostAs(string what) => lostOrders.FirstOrDefault(l => l.Value.What == what && !Settled(l.Key, l.Value.AtUtc)).Key;
         bool Unknown(string what) => LostAs(what) != null;
         bool Settled(string id, DateTime at) => Now?.Command(id) is RemoteCommand c ? !OthersText.Lost(c) : DateTime.UtcNow - at > GiveUp;
+        // It isn't known yet what became of something: the hub's list is followed also while nothing of it is on screen.
+        internal bool Waits => lostOrders.Count > 0 || sent.Keys.Any(id => Now?.Command(id) is RemoteCommand c && OthersText.OnItsWay(c));
         // Nothing of the kind is on its way, and none got lost.
         bool Free(string command, string item) => !asking.Contains(command + "|" + item) && !Unknown(What(command, item));
 

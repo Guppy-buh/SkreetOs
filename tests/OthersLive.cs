@@ -421,6 +421,20 @@ static class OthersLive
             Until(() => input.Text == "", "that it was sent after all");
             Check(On<TextBlock>("ChatSaid").Text == "Sent", "once it's known that the hub had it, it leaves the box");
 
+            // It's settled also while you're elsewhere: the hub's list forgets it after a day.
+            input.Text = "Draw Vesta too";
+            Click(On<Button>("SendBtn"));
+            Until(() => On<TextBlock>("ChatSaid").Text.StartsWith("Not known yet"), "lost while you leave");
+            var tabs = Named<TabControl>("Tabs");
+            var others = tabs.SelectedItem;
+            tabs.SelectedIndex = 0;
+            Wait(1);
+            Check(!(bool)w.GetType().GetProperty("OthersShow", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(w) && input.Text == "Draw Vesta too", "nothing of the other computers is on screen");
+            fake.Turn_(fake.Commands[^1].Id, "Done", "Sent");
+            Until(() => input.Text == "", "that it was sent, with the page away");
+            tabs.SelectedItem = others;
+            Wait(0.5);
+
             input.Text = "Draw Nix too";
             Click(On<Button>("SendBtn"));
             Until(() => On<TextBlock>("ChatSaid").Text.StartsWith("Not known yet"), "lost again");
@@ -600,8 +614,37 @@ static class OthersLive
             sheet.Close();
             Check(sheet.Drafts.Get(null)?.Prompt == "Paint the Hildas", "kept while nobody knows");
             Until(() => sheet.Drafts.Get(null) == null, "the draft gone once the hub has it");
+            // The same, with the sheet of a task of this PC in between, and once more while the draft is open again for this PC.
+            foreach (bool open in new[] { false, true })
+            {
+                var text = open ? "Paint the Greeks" : "Paint the Centaurs";
+                New(1);
+                prompt.Text = text;
+                Click(In<Button>("SubmitBtn"));
+                sheet.Close();
+                New(1);
+                prompt.Text = text;
+                sheet.Close();
+                if (open) { New(0); sheet.Close(); New(0); }
+                else { Call(w, "OpenNewTask", ((List<TaskItem>)Field(w, "openTasks")).First(), null); Wait(0.2); sheet.Close(); }
+                Check(sheet.Drafts.Get(null)?.Prompt == text, "kept until it's known: " + text);
+                if (open) Until(() => In<TextBlock>("Problem").Text == OthersText.FiledAlready, "that the hub has what came back here");
+                else Until(() => sheet.Drafts.Get(null) == null, "that draft gone too");
+                prompt.Text = "";
+                sheet.Close();
+            }
             fake.OrderTakes = TimeSpan.Zero;
+
+            // A title that only looks like a key without its extra spaces isn't written down either.
             New(1);
+            prompt.Text = "Paint the gate";
+            In<TextBox>("TitleBox").Text = "password        = Tr0ub4dor3xyz";
+            Check(SecretFilter.Find(In<TextBox>("TitleBox").Text) == null, "as typed it doesn't look like one");
+            sheet.Close();
+            Check(sheet.Drafts.Get(null) == null, "but the way it would be sent it does, so it stays out of the drafts file");
+            New(1);
+            Check(In<TextBox>("TitleBox").Text.StartsWith("password"), "it's still there until the app closes");
+            In<TextBox>("TitleBox").Text = "";
             prompt.Text = "Paint something else";
 
             // A title is never cut before it's looked at.

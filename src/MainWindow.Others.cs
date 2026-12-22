@@ -24,7 +24,7 @@ namespace SkreetOs
         void InitOthers(IOtherComputers from)
         {
             others = from;
-            othersFeed = new OthersFeed(from, Dispatcher, () => OthersShow);
+            othersFeed = new OthersFeed(from, Dispatcher, () => OthersShow || OthersView.Waits || TaskSheet.Waits);
             TaskSheet.Others = othersFeed;   // before the page, which asks it what can be sent again
             TaskSheet.Known = () => OthersView.Redraw();
             OthersView.Attach(othersFeed);

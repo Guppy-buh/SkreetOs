@@ -27,6 +27,7 @@ namespace SkreetOs
         readonly HashSet<string> keys = new();                          // what looked like a key in a text for the hub. In memory only
         readonly Dictionary<string, HubTask> hubSent = new();           // by order: taken by the hub, but it may still say no
         readonly Dictionary<string, (HubTask Task, DateTime AtUtc)> hubLost = new();   // by order: the answer got lost, so it may be filed
+        internal bool Waits => hubLost.Count > 0;   // as OthersPage.Waits
         internal Action Known;      // what became of one of these is known now, also when the hub's list didn't change
         readonly List<HubTask> hubGoing = new();   // sent, and no answer yet: also when the sheet was closed meanwhile
         NewTaskDraft unsaved;       // a draft with a key in it
@@ -236,8 +237,10 @@ namespace SkreetOs
         // The hub has it, and the sheet was closed and filled in again meanwhile: the same isn't left there to be filed once more.
         void Filed(HubTask t)
         {
-            if (!IsOpen && kept == t) { kept = null; unsaved = null; Drafts.Remove(null); }   // its draft too, but only the very same one
-            if (!IsOpen || !OnHub || hubSending) return;
+            bool draft = kept == t;
+            if (draft && (!IsOpen || forTask != null)) { kept = null; unsaved = null; Drafts.Remove(null); }   // its draft too, but only the very same one
+            if (!IsOpen || forTask != null || hubSending) return;
+            if (!OnHub) { if (draft && Same(t)) ShowProblem(OthersText.FiledAlready); return; }   // the draft came back, for this PC by now
             var now = Filled();
             if (now.Prompt != t.Prompt || now.Project != t.Project) return;
             if (now != t) { ShowProblem(OthersText.FiledAlready); return; }
@@ -245,6 +248,8 @@ namespace SkreetOs
             Drafts.Remove(null);
             Close(keepDraft: false);
         }
+
+        bool Same(HubTask t) => Filled() is var now && now.Prompt == t.Prompt && now.Title == t.Title;
 
         // The list may have said it before the answer was given up on.
         void Lately() { FindLost(); Known?.Invoke(); }
@@ -271,9 +276,9 @@ namespace SkreetOs
         }
 
         // A text that looks like it holds a key and was meant for the hub isn't written down, also when This PC is picked by now. Nor is one that was
-        // flagged, wherever it would go next.
+        // flagged, wherever it would go next. A title is looked at as it's sent, too: without the extra spaces it can look like one all at once.
         bool MayKeep(NewTaskDraft d) =>
-            !new[] { d.Prompt, d.Title }.Any(x => !string.IsNullOrEmpty(x) && (forHub && SecretFilter.Find(x) != null || keys.Any(k => k != "" && x.Contains(k, StringComparison.Ordinal))));
+            !new[] { d.Prompt, d.Title, Util.OneLine(d.Title ?? "", int.MaxValue) }.Any(x => !string.IsNullOrEmpty(x) && (forHub && SecretFilter.Find(x) != null || keys.Any(k => k != "" && x.Contains(k, StringComparison.Ordinal))));
 
         // Filed on this PC after all, for a task that's there already: its title isn't used, and nobody was asked about a key in it.
         NewTaskDraft ForHere(NewTaskDraft d, bool titled)
@@ -284,9 +289,9 @@ namespace SkreetOs
 
         void KeepDraft(NewTaskDraft d)
         {
-            kept = OnHub && !hubSending ? Filled() : null;
+            if (d.ForTaskId != null) { Drafts.Put(d); return; }   // the draft of a new task stays what it was
+            kept = hubSending ? null : OnHub ? Filled() : kept != null && Same(kept) ? kept : null;   // only looked at: still the one that was for the hub
             if (hubSending) { unsaved = null; Drafts.Remove(null); return; }   // on its way: if it isn't taken, the page has it (NotTaken)
-            if (d.ForTaskId != null) { Drafts.Put(d); return; }
             if (MayKeep(d)) { unsaved = null; Drafts.Put(d); return; }
             unsaved = d.Copy();
             Drafts.Remove(null);

@@ -322,6 +322,13 @@ namespace SkreetOs
             return await Task.Run(() => RemoteDiffs.Diff(task, fileId));
         }
 
+        // What the last scan found; asking doesn't start one.
+        async Task<RemoteUsage> IRemoteHost.Usage()
+        {
+            var scan = await OnUi(() => last);
+            return await Task.Run(() => new UsageReport(scan, DateTime.Now).ForPhone());
+        }
+
         Task<IReadOnlyList<RemoteMessage>> IRemoteHost.AgentMessages(string agentId) => OnUi(() =>
             (IReadOnlyList<RemoteMessage>)RemotePane(agentId)?.Chat.Messages.TakeLast(RemoteMessages).Select(m => new RemoteMessage(
                 m.IsUser ? "user" : "agent", m.IsUser ? null : string.IsNullOrEmpty(m.Model) ? m.Speaker : m.Model, Util.Clip(m.Text, RemoteServer.MaxText),

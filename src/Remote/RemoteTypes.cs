@@ -34,6 +34,19 @@ namespace SkreetOs
     public sealed record RemoteOptions(IReadOnlyList<string> Folders, string Folder, IReadOnlyList<RemoteProvider> Providers, string Provider,
                                        bool AnyFolder = false);   // AnyFolder: a folder may be typed in (the Linux app, whose only window this is)
 
+    // GET /api/usage: what Settings → Usage shows (UsageReport.cs). Not part of the state: the page asks for it when it shows it.
+    // Reason: why there's nothing (Available is false), for the person. Tool: an id, like "claude". Date: this computer's own.
+    public sealed record RemoteUsage(bool Available, string Reason, DateTime? Updated, IReadOnlyList<RemotePlanUsage> Plan, IReadOnlyList<RemoteTokenUsage> Tokens,
+                                     IReadOnlyList<RemoteDayUsage> Daily, IReadOnlyList<RemoteModelUsage> Models)
+    {
+        public static RemoteUsage None(string reason) =>
+            new(false, reason, null, Array.Empty<RemotePlanUsage>(), Array.Empty<RemoteTokenUsage>(), Array.Empty<RemoteDayUsage>(), Array.Empty<RemoteModelUsage>());
+    }
+    public sealed record RemotePlanUsage(string Tool, string Name, double UsedPercent, DateTime? ResetsAt);   // Name: the window, like "5 hours"
+    public sealed record RemoteTokenUsage(string Tool, string Period, long Tokens);
+    public sealed record RemoteDayUsage(DateOnly Date, long Tokens);
+    public sealed record RemoteModelUsage(string Model, long Tokens);
+
     public sealed record RemoteState(IReadOnlyList<RemoteTask> Tasks, IReadOnlyList<RemoteAgent> Agents, IReadOnlyList<RemoteNeed> Needs,
                                      IReadOnlyList<RemoteApproval> Approvals, RemoteOrchestrator Orchestrator, RemoteOptions Options);
 
@@ -104,6 +117,7 @@ namespace SkreetOs
         Task<RemoteChanges> TaskChanges(long taskId);                         // null = no such task, or no worktree
         Task<RemoteDiff> TaskDiff(long taskId, string fileId);                // null = not one of that task's changed files
         Task<IReadOnlyList<RemoteMessage>> AgentMessages(string agentId);     // null = no such agent
+        Task<RemoteUsage> Usage() => Task.FromResult(RemoteUsage.None("Usage is not available on this computer"));   // a host that measures none
         Task<RemoteResult> CreateTask(RemoteNewTask task);
         Task<RemoteResult> CreateProject(string name);                        // a new, empty project folder
         Task<RemoteResult> MoveTask(long taskId, string to);

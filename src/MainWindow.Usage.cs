@@ -7,7 +7,7 @@ using System.Windows.Media;
 
 namespace SkreetOs
 {
-    // Settings → Usage: plan limits (Claude, Codex), tokens by tool and period, tokens per day, top models.
+    // Settings → Usage: plan limits (Claude, Codex), tokens by tool and period, tokens per day, top models. The numbers come from UsageReport.cs.
     public partial class MainWindow
     {
         void UsageSettings_Click(object sender, RoutedEventArgs e)
@@ -21,6 +21,8 @@ namespace SkreetOs
             var plans = new[] { "claude", "codex" }.SelectMany(t => PlanUsage.Current(t).Select(w => t + w.Label + w.Fraction.ToString("0.000") + w.Reset.Ticks));
             if (!Changed("usage", MinuteBucket + string.Join(";", plans) + SessionsSig(last.Sessions)) && !force) return;
 
+            var now = DateTime.Now;
+            var usage = new UsageReport(last, now);
             var fg = (Brush)FindResource("Text");
             var muted = (Brush)FindResource("Muted");
             var accent = (Brush)FindResource("Accent");
@@ -72,10 +74,9 @@ namespace SkreetOs
 
             // ---- plan limits ----
             var limits = Card("Plan limits", "Your subscription's usage windows, shared by every chat on every device. Claude is checked every 5 minutes; Codex updates whenever a Codex chat runs.");
-            foreach (var (tool, name) in new[] { ("claude", "Claude"), ("codex", "Codex (ChatGPT)") })
+            foreach (var (_, name, windows) in usage.Plan)
             {
                 limits.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, Foreground = fg, Margin = new Thickness(0, 6, 0, 2) });
-                var windows = PlanUsage.Current(tool).OrderBy(w => w.Label.StartsWith("Weekly") ? 1 : 0).ThenBy(w => w.Label).ToArray();
                 if (windows.Length == 0)
                     limits.Children.Add(new TextBlock { Text = "No usage reported yet.", Foreground = muted, FontSize = 12 });
                 foreach (var w in windows)
@@ -85,20 +86,10 @@ namespace SkreetOs
             }
 
             // ---- tokens by tool and period ----
-            var now = DateTime.Now;
-            var sessions = last.Sessions.Where(s => s.Tokens > 0).ToList();
-            DateTime Local(SessionInfo s) => s.Updated.Kind == DateTimeKind.Local ? s.Updated : s.Updated.ToLocalTime();
             var tokens = Card("Tokens", "Tokens of the sessions last active in each period, from the history files each connected tool saves on this PC.");
-            var periods = new (string Label, Func<SessionInfo, bool> In)[]
-            {
-                ("Today", s => Local(s).Date == now.Date),
-                ("7 days", s => Local(s) >= now.Date.AddDays(-6)),
-                ("30 days", s => Local(s) >= now.Date.AddDays(-29)),
-                ("All time", s => true)
-            };
             var table = new Grid { Margin = new Thickness(0, 2, 0, 0) };
             table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
-            foreach (var _ in periods) table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            foreach (var _ in UsageReport.Periods) table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             void Cell(string text, int row, int col, bool head = false, string tip = null)
             {
                 while (table.RowDefinitions.Count <= row) table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -112,29 +103,22 @@ namespace SkreetOs
                 table.Children.Add(t);
             }
             Cell("TOOL", 0, 0, head: true);
-            for (int c = 0; c < periods.Length; c++) Cell(periods[c].Label.ToUpperInvariant(), 0, c + 1, head: true);
-            var tools = sessions.GroupBy(s => s.Source).OrderByDescending(g => g.Sum(s => s.Tokens)).ToList();
+            for (int c = 0; c < UsageReport.Periods.Length; c++) Cell(UsageReport.Periods[c].ToUpperInvariant(), 0, c + 1, head: true);
+            static string Exactly(UsageReport.Count n) => $"{n.Tokens:N0} tokens · {n.Sessions} sessions";
             int r = 1;
-            foreach (var g in tools)
+            foreach (var t in usage.Tools)
             {
-                Cell(g.First().SourceName ?? g.Key, r, 0);
-                for (int c = 0; c < periods.Length; c++)
-                {
-                    var list = g.Where(periods[c].In).ToList();
-                    Cell(list.Count == 0 ? "—" : Util.Tokens(list.Sum(s => s.Tokens)), r, c + 1, tip: $"{list.Sum(s => s.Tokens):N0} tokens · {list.Count} sessions");
-                }
+                Cell(t.Name, r, 0);
+                for (int c = 0; c < t.Periods.Length; c++)
+                    Cell(t.Periods[c].Sessions == 0 ? "—" : Util.Tokens(t.Periods[c].Tokens), r, c + 1, tip: Exactly(t.Periods[c]));
                 r++;
             }
-            if (tools.Count > 1)
+            if (usage.Tools.Length > 1)
             {
                 Cell("Total", r, 0);
-                for (int c = 0; c < periods.Length; c++)
-                {
-                    var list = sessions.Where(periods[c].In).ToList();
-                    Cell(Util.Tokens(list.Sum(s => s.Tokens)), r, c + 1, tip: $"{list.Sum(s => s.Tokens):N0} tokens · {list.Count} sessions");
-                }
+                for (int c = 0; c < usage.Total.Length; c++) Cell(Util.Tokens(usage.Total[c].Tokens), r, c + 1, tip: Exactly(usage.Total[c]));
             }
-            if (tools.Count == 0) tokens.Children.Add(new TextBlock { Text = "No token counts recorded yet.", Foreground = muted, FontSize = 12 });
+            if (usage.Tools.Length == 0) tokens.Children.Add(new TextBlock { Text = "No token counts recorded yet.", Foreground = muted, FontSize = 12 });
             else tokens.Children.Add(table);
             var spent = panes.Sum(p => p.Chat.CostUsd);
             if (spent > 0)
@@ -142,8 +126,8 @@ namespace SkreetOs
 
             // ---- tokens per day, last 14 days ----
             var daily = Card("Daily tokens", "Last 14 days. Hover a bar for the exact count.");
-            var days = Enumerable.Range(0, 14).Select(i => now.Date.AddDays(i - 13)).ToList();
-            var perDay = days.Select(d => sessions.Where(s => Local(s).Date == d).Sum(s => s.Tokens)).ToList();
+            var days = usage.Daily.Select(d => d.Date).ToList();
+            var perDay = usage.Daily.Select(d => d.Tokens).ToList();
             var max = Math.Max(1, perDay.Max());
             var chart = new Grid { Height = 140, Margin = new Thickness(0, 4, 0, 0) };
             for (int i = 0; i < days.Count; i++)
@@ -172,14 +156,10 @@ namespace SkreetOs
 
             // ---- top models, last 30 days ----
             var models = Card("Top models", "Last 30 days, by tokens.");
-            var recent = sessions.Where(s => Local(s) >= now.Date.AddDays(-29) && !string.IsNullOrWhiteSpace(s.Model)).ToList();
-            var total = Math.Max(1, recent.Sum(s => s.Tokens));
-            var top = recent.GroupBy(s => s.Model).Select(g => (Model: g.Key, Tokens: g.Sum(s => s.Tokens), Count: g.Count(), Tool: g.First().SourceName))
-                            .OrderByDescending(x => x.Tokens).Take(8).ToList();
-            if (top.Count == 0) models.Children.Add(new TextBlock { Text = "No models recorded in the last 30 days.", Foreground = muted, FontSize = 12 });
-            foreach (var m in top)
-                models.Children.Add(Bar(m.Model, (double)m.Tokens / total, Util.Tokens(m.Tokens), null, accent,
-                    $"{m.Model} ({m.Tool})\n{m.Tokens:N0} tokens · {m.Count} sessions · {(double)m.Tokens / total:P0} of the last 30 days"));
+            if (usage.Models.Length == 0) models.Children.Add(new TextBlock { Text = "No models recorded in the last 30 days.", Foreground = muted, FontSize = 12 });
+            foreach (var m in usage.Models)
+                models.Children.Add(Bar(m.Model, m.Share, Util.Tokens(m.Tokens), null, accent,
+                    $"{m.Model} ({m.ToolName})\n{m.Tokens:N0} tokens · {m.Sessions} sessions · {m.Share:P0} of the last 30 days"));
         }
 
         static string Until(DateTime utc)

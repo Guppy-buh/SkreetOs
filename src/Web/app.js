@@ -15,6 +15,7 @@ let chat = null, detail = null;   // the open agent's messages, the open task's 
 let copy = null, copyDetail = null, planning = null;   // the same of another computer, and its orchestrator's messages
 let hub = false;                  // the page of a hub: signs in with a header
 let changes = null, diff = null;  // a task's changed files, one file's diff
+const sections = mobileNav($('tabs'), $('fab'), $('fab-backdrop'), composer);   // a phone's way between the sections, instead of the bar
 
 // ---------------- small helpers ----------------
 // h('a.card', { href }, child, …): builds an element. Strings become text nodes.
@@ -928,8 +929,9 @@ function draw() {
   $('back').hidden = !next.back;
   $('action').hidden = !next.action;
   if (next.action) $('action').textContent = next.action.label;
-  $('tabs').hidden = !paired;
+  $('tabs').hidden = $('fab').hidden = !paired;
   for (const a of $('tabs').children) a.hash === '#' + next.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  sections.current('#' + next.tab);
 
   composer.hidden = !next.composer;
   if (next.composer) {
@@ -942,6 +944,7 @@ function draw() {
   const to = stick ? main.scrollHeight - main.clientHeight : same ? top : 0;
   if (Math.abs(main.scrollTop - to) > 1) main.scrollTop = to;
   if (!same && paired) main.focus({ preventScroll: true });
+  sections.place();   // above the composer, if it came
   tick();
 }
 
@@ -957,6 +960,7 @@ const waiting = () => state.needs.length + state.approvals.length + state.otherN
 function badge() {
   const n = waiting(), b = $('badge');
   b.hidden = !n; b.textContent = n;
+  sections.badge(n);
   if (navigator.setAppBadge) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
 

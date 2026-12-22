@@ -302,8 +302,8 @@ namespace SkreetOs
             return await Order(new RemoteOrder(Util.Str(m, "id"), me, Util.Str(m, "command"), args, Util.Str(m, "expect"), Util.Bool(m, "anyway"), files, Util.Str(m, "draft"), Sender(pc)), "The hub", savedPrompt, (pc, yes, current));
         }
 
-        // Its own command with that id, or null: it never got here, and nothing was done. Asked over a new connection, so the old one can't add it
-        // any more: that looks whether it's still current under the same lock.
+        // Its own command with that id, or null: it never got here, and nothing was done. An older connection can't add it any more: that looks
+        // whether it's still current under the same lock. The same connection may still be at it (SyncHub.Session.Doing).
         public RemoteCommand Asked(string pc, string id) { lock (adding) return store.Command(id) is CommandRow c && c.Pc == pc ? Show(c) : null; }
 
         // A task's changes, for a PC that may control the hub. m: as SyncCommands.View takes it.

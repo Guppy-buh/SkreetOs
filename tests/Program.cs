@@ -424,6 +424,7 @@ await PairingChecks(temp.Path);
 SyncTests.Run();
 await ProfileTests.Run(temp.Path, () => new RemoteTests.FakeHost()); Console.WriteLine("Profile checks passed.");
 SecretTests.Run(); Console.WriteLine("Secret warning checks passed.");
+OthersTests.Run();
 ContextTests.Run(temp.Path); Console.WriteLine("Context engine checks passed.");
 TaskLaunchTests.Run(temp.Path); Console.WriteLine("New task launch queue checks passed.");
 

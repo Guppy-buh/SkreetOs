@@ -26,9 +26,11 @@ namespace SkreetOs
         int hubTurn;                // goes up when the sheet opens, so a late answer doesn't close another one
         readonly HashSet<string> keys = new();                          // what looked like a key in a text for the hub. In memory only
         readonly Dictionary<string, HubTask> hubSent = new();           // by order: taken by the hub, but it may still say no
-        readonly Dictionary<string, HubTask> hubLost = new();   // by order: the answer got lost, so it may be filed
+        readonly Dictionary<string, (HubTask Task, DateTime AtUtc)> hubLost = new();   // by order: the answer got lost, so it may be filed
         internal Action Known;      // what became of one of these is known now, also when the hub's list didn't change
         NewTaskDraft unsaved;       // a draft with a key in it
+        bool forHub;                // the hub was picked since the sheet opened, or its text was for the hub before
+        HubTask kept;               // what the draft was, when it was for the hub
 
         bool OnHub => hub != null;
         RemoteComputer Hub => others is { Paired: true } ? others.Now?.Hub?.Computer : null;
@@ -38,6 +40,7 @@ namespace SkreetOs
             hubTurn++;
             hub = null;
             hubSending = false;
+            forHub = forTask == null && unsaved != null && unsaved.Prompt == PromptBox.Text;
             others?.Look();
             FillWhere();
         }
@@ -45,9 +48,9 @@ namespace SkreetOs
         // The hub came, went, or allows something else now.
         void HubChanged()
         {
-            if (!others.Paired) { hubSent.Clear(); hubLost.Clear(); keys.Clear(); unsaved = null; }
+            if (!others.Paired) { hubSent.Clear(); hubLost.Clear(); keys.Clear(); unsaved = null; kept = null; }
             FindLost();
-            foreach (var id in hubSent.Keys.Where(id => others.Now?.Command(id) is { State: "Done" or "Cancelled" }).ToList()) hubSent.Remove(id);
+            foreach (var id in hubSent.Keys.Where(id => others.Now?.Command(id) is { State: "Done" }).ToList()) hubSent.Remove(id);
             if (IsOpen) FillWhere();
         }
 
@@ -55,15 +58,16 @@ namespace SkreetOs
         // nobody should file it twice.
         void FindLost()
         {
-            foreach (var (id, task) in hubLost.ToList())
+            foreach (var (id, (task, at)) in hubLost.ToList())
             {
-                if (others.Now?.Command(id) is not RemoteCommand c || OthersText.Lost(c)) continue;
+                if (others.Now?.Command(id) is not RemoteCommand c) { if (DateTime.UtcNow - at > OthersPage.GiveUp) hubLost.Remove(id); continue; }
+                if (OthersText.Lost(c)) continue;
                 hubLost.Remove(id);
                 bool shown = IsOpen && OnHub && !hubSending && Filled() == task;
                 if (!OthersText.Taken(c)) { hubSent[id] = task; if (shown) ShowProblem(OthersText.Said(c, Hub?.Name ?? "the hub")); continue; }
                 if (OthersText.OnItsWay(c)) hubSent[id] = task;
                 if (shown) { unsaved = null; Drafts.Remove(null); Close(keepDraft: false); }
-                else if (!IsOpen && (unsaved ?? Drafts.Get(null))?.Prompt == task.Prompt) { unsaved = null; Drafts.Remove(null); }
+                else if (!IsOpen && kept == task) { kept = null; unsaved = null; Drafts.Remove(null); }   // only the very same one
             }
         }
 
@@ -121,6 +125,7 @@ namespace SkreetOs
         {
             if (hub == uid || hubSending) return;
             hub = uid;
+            forHub |= uid != null;
             ShowProblem(null);
             FillWhere();
             UpdateRoute();
@@ -163,6 +168,10 @@ namespace SkreetOs
             if (!OthersText.Usable(c)) { ShowProblem(OthersText.Problem(c)); return; }
             if (t.Project == null) { ShowProblem($"{c.Name} has no projects yet. Start one there first."); return; }
 
+            FindLost();
+            if (!IsOpen) return;   // it was filed after all
+            if (hubLost.Values.Any(l => l.Task.Prompt == t.Prompt && l.Task.Project == t.Project)) { ShowProblem(OthersText.AskedAlready); return; }
+
             var args = new Dictionary<string, object> { ["project"] = t.Project, ["prompt"] = t.Prompt, ["launch"] = t.Launch };
             if (t.Title != "") args["title"] = t.Title;
             if (t.Priority != null) args["priority"] = t.Priority;
@@ -196,7 +205,7 @@ namespace SkreetOs
             if (problem == null)
             {
                 lost = r is { Command: null, Lost: not null };   // the connection ended before the hub answered: it may be filed already
-                if (lost && others.Paired) hubLost[r.Lost] = t;
+                if (lost && others.Paired) hubLost[r.Lost] = (t, DateTime.UtcNow);
                 if (r?.Command is not RemoteCommand done) problem = r?.Problem ?? r?.Secret?.Message ?? "That didn't work. Try again.";
                 else if (OthersText.Bad(done)) problem = OthersText.Said(done, c.Name);
                 else if (OthersText.OnItsWay(done)) hubSent[done.Id] = t;
@@ -242,12 +251,14 @@ namespace SkreetOs
             if (found.Count == 0) keys.Add(t.Prompt);   // the hub sees something this PC doesn't: then none of it is written down
         }
 
-        // For the hub, a text that looks like it holds a key isn't written down. Nor is one that was flagged, wherever it would go next.
+        // A text that looks like it holds a key and was meant for the hub isn't written down, also when This PC is picked by now. Nor is one that was
+        // flagged, wherever it would go next.
         bool MayKeep(NewTaskDraft d) =>
-            !new[] { d.Prompt, d.Title }.Any(x => !string.IsNullOrEmpty(x) && (OnHub && SecretFilter.Find(x) != null || keys.Any(k => k != "" && x.Contains(k, StringComparison.Ordinal))));
+            !new[] { d.Prompt, d.Title }.Any(x => !string.IsNullOrEmpty(x) && (forHub && SecretFilter.Find(x) != null || keys.Any(k => k != "" && x.Contains(k, StringComparison.Ordinal))));
 
         void KeepDraft(NewTaskDraft d)
         {
+            kept = OnHub && !hubSending ? Filled() : null;
             if (hubSending) { unsaved = null; Drafts.Remove(null); return; }   // on its way: if it isn't taken, the page has it (NotTaken)
             if (d.ForTaskId != null) { Drafts.Put(d); return; }
             if (MayKeep(d)) { unsaved = null; Drafts.Put(d); return; }

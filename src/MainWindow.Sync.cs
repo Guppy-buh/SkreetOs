@@ -218,7 +218,8 @@ namespace SkreetOs
                 ChatTextAnswer.Yes => (connected && !sync.HubTakesChats ? "Chat messages are copied too, as soon as the hub is updated: it's too old for them now."
                     : connected && sync.CopyingChats ? "Copying your chat messages…"
                     : "Chat messages are copied too, so you can read them on your phone.") + " The hub deletes those of a chat you haven't used for 30 days.",
-                ChatTextAnswer.Deleting => "Chat messages aren't copied any more, and your other PCs can't show them. " + (connected ? "The hub is deleting the ones it has…" : "Both count, and the hub deletes the ones it has, as soon as this PC reaches it."),
+                ChatTextAnswer.Deleting => "Chat messages aren't copied any more, and your other PCs can't show them. " + (connected ? "The hub is deleting the ones it has…" : "Both count, and the hub deletes the ones it has, as soon as this PC reaches it.") +
+                    $" If you copy them again, the hub gets {what}, and your other {Profiles.Name(Profiles.Current)} PCs can show them too: a chat's messages only when someone opens it there. You can turn that off for them alone.",
                 _ => $"Chat messages aren't copied. If you want to read them on your phone and on your other {Profiles.Name(Profiles.Current)} PCs, the hub can keep a copy: {what}. Files and pictures aren't copied. " +
                      "Another PC gets the messages of a chat only when someone opens that chat there. You're only asked once for this hub, and can turn it off again here, for your other PCs alone as well."
             };

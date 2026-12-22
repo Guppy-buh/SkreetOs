@@ -195,7 +195,11 @@ namespace SkreetOs
                             shared = share;
                             told = (await Tell(answer, share, stop), share);
                             // Another answer doesn't wait for the records either.
-                            while (answer == ChatTextAnswer.Yes && !records.IsCompleted && Same()) await Task.WhenAny(records, Task.Delay(all.EveryText, stop));
+                            while (answer == ChatTextAnswer.Yes && !records.IsCompleted && Same())
+                            {
+                                await Task.WhenAny(records, Task.Delay(all.EveryText, stop));
+                                stop.ThrowIfCancellationRequested();   // WhenAny doesn't throw, and a session that ends would wait for this for ever
+                            }
                             if (answer == ChatTextAnswer.Yes && records.IsCompleted) await records;
                             stop.ThrowIfCancellationRequested();
                             continue;   // it may have changed meanwhile

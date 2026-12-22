@@ -31,7 +31,7 @@ static class SyncPeersTests
         LostAnswers();
         var all = new List<(string Name, Func<Task> Run)>
         {
-            ("seen", Seen), ("messages", Messages), ("an earlier yes", EarlierYes), ("a no while copying", NoWhileCopying), ("answers that wait", Waiting), ("the hub's own chats", HubsChats), ("no yes", NoYes), ("raw orders", RawOrders), ("each command", Everything), ("taken back", TakenBack),
+            ("seen", Seen), ("messages", Messages), ("an earlier yes", EarlierYes), ("a no while copying", NoWhileCopying), ("cut off in the first round", CutOff), ("a question about an order that's on its way", StillAtIt), ("a full line that ends", FullLine), ("answers that wait", Waiting), ("the hub's own chats", HubsChats), ("no yes", NoYes), ("raw orders", RawOrders), ("each command", Everything), ("taken back", TakenBack),
             ("removed", Removed), ("once", Once), ("the hub goes away", HubAway), ("keys", Keys), ("files", Files), ("changes", Changes), ("approvals", Approvals), ("other versions", OtherVersions), ("both profiles", BothProfiles), ("a lot", ALot)
         };
         if (host != null) all.Add(("the page", () => Page(host)));
@@ -267,6 +267,77 @@ static class SyncPeersTests
     }
 
     // What waits to be sent when the yes ends isn't sent any more, and a PC that asks without reading the answers isn't listened to for long.
+    static async Task CutOff()
+    {
+        await using var s = await Setup.Start();
+        await s.B.Sync.CopyChatText(true, others: true);
+        SyncChats.Session session = null;
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var profile = s.Hub.Sync.ProfileId;
+        session = new SyncChats(s.B.Store, s.Wb) { EveryText = TimeSpan.FromMilliseconds(20) }.Begin(profile, SyncId.FromDatabase(s.B.Device), (m, _, _) => { asked.TrySetResult(); return Task.FromResult(true); });
+        using var cut = new CancellationTokenSource();
+        var text = Task.Run(() => session.Text(new TaskCompletionSource().Task, cut.Token));   // the records never get that far
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(session.Take(JsonSerializer.SerializeToElement(new { type = "chat.have", profileId = profile, chats = Array.Empty<object>() })), "the hub's answer");
+        await Task.Delay(200);
+        Check(!text.IsCompleted, "it waits for the records");
+        cut.Cancel();
+        Check(await Task.WhenAny(text, Task.Delay(5000)) == text, "and ends with the connection");
+    }
+
+    // Holds a lock of the hub's from another thread, so what needs it takes its time.
+    sealed class Held : IDisposable
+    {
+        readonly ManualResetEventSlim done = new();
+        readonly Thread by;
+        public Held(object what)
+        {
+            using var has = new ManualResetEventSlim();
+            by = new Thread(() => { lock (what) { has.Set(); done.Wait(); } }) { IsBackground = true };
+            by.Start();
+            has.Wait();
+        }
+        public void Dispose() { done.Set(); by.Join(); }
+    }
+    static object Inside(object of, string field) => of.GetType().GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(of);
+
+    static async Task StillAtIt()
+    {
+        await using var s = await Setup.Start(yes: true);
+        var yes = s.Hub.Store.AllowedOf(s.A.Device);
+        using var raw = await Raw.Open(s.Hub, s.A);
+        var id = SkreetStore.NewUid();
+        using (new Held(Inside(s.Hub.Sync.Commands.Files, "unsent")))
+        {
+            await raw.Send(new { type = "order", profileId = s.Hub.Sync.ProfileId, id, target = s.Hub.Device, command = "chat.send", grant = yes, args = new { chat = s.HubChat, text = "slow" }, files = new[] { SkreetStore.NewUid() } });
+            await raw.Send(new { type = "order.ask", profileId = s.Hub.Sync.ProfileId, id });
+            var said = await raw.Next("ordered", id);
+            Check(!Util.Bool(said, "unknown") && Util.Bool(said, "unsure"), "nobody says that it never got there: " + said);
+        }
+        Check(Util.Str(await raw.Next("ordered", id), "problem")?.Contains("isn't on the hub any more") == true, "its own answer still comes");
+        await raw.Send(new { type = "order.ask", profileId = s.Hub.Sync.ProfileId, id });
+        Check(Util.Bool(await raw.Next("ordered", id), "unknown"), "after that it's sure");
+    }
+
+    // More questions than there's room for, and then something else ends the session: it doesn't wait for room that nobody makes any more.
+    static async Task FullLine()
+    {
+        await using var s = await Setup.Start(yes: true);
+        var yes = s.Hub.Store.AllowedOf(s.A.Device);
+        using var raw = await Raw.Open(s.Hub, s.A);
+        bool There() => s.Hub.Sync.Now().Single(c => c.Row.DeviceId == s.A.Device).Online;
+        await Until(There, "connected");
+        using (new Held(Inside(s.Hub.Sync.Commands.Files, "unsent")))
+        {
+            for (int i = 0; i < 20; i++)
+                await raw.Send(new { type = "order", profileId = s.Hub.Sync.ProfileId, id = SkreetStore.NewUid(), target = s.Hub.Device, command = "chat.send", grant = yes, args = new { chat = s.HubChat, text = "x" }, files = new[] { SkreetStore.NewUid() } });
+            await Task.Delay(500);
+            s.Hub.Store.Db.Exec("ALTER TABLE sync_commands RENAME TO away");
+            try { await Until(() => !There(), "the session ends"); }
+            finally { s.Hub.Store.Db.Exec("ALTER TABLE away RENAME TO sync_commands"); }
+        }
+    }
+
     static async Task Waiting()
     {
         await using var s = await Setup.Start(yes: true);
@@ -564,6 +635,7 @@ static class SyncPeersTests
             void Connect(SyncOthers.Line l) { o.Begin(copies, l); o.Take(Say(new { type = "allowed", on = true, grant = SkreetStore.NewUid() }), me); }
             o.Open(hub, "p", null);
 
+            using (new Held(Inside(o, "gate"))) Check(Task.Run(() => o.Paired).Wait(2000) && o.Paired, "whether it's paired is known at once, also while everything is put together");
             Check(Order("early").Result.Problem == SyncOthers.Offline && sent.Count == 0, "offline: nothing is sent, and nothing waits");
             var first = Line();
             Connect(first);

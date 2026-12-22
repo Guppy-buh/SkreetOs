@@ -52,6 +52,8 @@ namespace SkreetOs
             // its answers isn't listened to either, and never more than MostAsked of them wait here. Still: asked when its turn comes; No goes out instead.
             public readonly Channel<(object Say, Func<bool> Still, object No)> Answers = Channel.CreateUnbounded<(object, Func<bool>, object)>();
             public readonly SemaphoreSlim Room = new(MostAsked, MostAsked);
+            // Orders that arrived and aren't written down or refused yet: nobody may be told that these never got here.
+            public readonly ConcurrentDictionary<string, bool> Doing = new();
         }
         const int MostAsked = 16, MostUploads = 4;
         int uploading;
@@ -499,7 +501,7 @@ namespace SkreetOs
                 var flow = Flow(pc.DeviceId, session, (m, order) => ws.Send(m, end.Token, order));
                 var parts = new List<Func<CancellationToken, Task>> { async stop =>
                 {
-                    while (await ws.Receive(stop) is JsonElement message) await Take(ws, flow, pc.DeviceId, session, message, end.Token);
+                    while (await ws.Receive(stop) is JsonElement message) await Take(ws, flow, pc.DeviceId, session, message, end.Token, stop);
                 }, async stop =>
                 {
                     try { await flow.Run(stop); }
@@ -636,7 +638,8 @@ namespace SkreetOs
 
         // What a PC asks of the hub or wants to see (SyncPeers, SyncHubCommands). Answered beside the receiving: some of it takes seconds. True when it
         // was one of these. Whose question it is comes from the session, never from the message.
-        async Task<bool> Asked(string device, Session session, JsonElement m, CancellationToken stop)
+        // receiving: ends with any part of the session. Whoever makes room may be gone by then.
+        async Task<bool> Asked(string device, Session session, JsonElement m, CancellationToken stop, CancellationToken receiving)
         {
             string type = Util.Str(m, "type"), id = Util.Str(m, "id");
             if (type is not ("order" or "order.ask" or "chat.open" or "view")) return false;
@@ -653,7 +656,9 @@ namespace SkreetOs
             // What's in it may only go out while that's still allowed.
             Func<bool> still = type switch { "chat.open" => () => Peers.MayShow(m), "view" => () => Commands.MayView(device, m), _ => null };
             object no = type switch { "chat.open" => No("That PC doesn't show its chat messages on your other PCs any more."), "view" => No(SyncHubCommands.NotFromPc), _ => null };
-            await session.Room.WaitAsync(stop);
+            await session.Room.WaitAsync(receiving);
+            bool order = type == "order", doing = session.Doing.ContainsKey(id);   // looked up in the order they came in
+            if (order) session.Doing[id] = true;
             _ = Task.Run(async () =>
             {
                 object say = null;
@@ -663,12 +668,13 @@ namespace SkreetOs
                     {
                         "chat.open" => await Peers.Open(device, m, stop),
                         "view" => Commands.ViewFrom(device, m),
-                        "order.ask" => Commands.Asked(device, id) is RemoteCommand had ? Ordered(new(had)) : new { type = "ordered", profileId = ProfileId, id, unknown = true },
+                        "order.ask" => Commands.Asked(device, id) is RemoteCommand had ? Ordered(new(had)) : doing ? No("The hub is still on it.") : new { type = "ordered", profileId = ProfileId, id, unknown = true },
                         _ => Ordered(await Commands.OrderFrom(device, m, SavedPrompt, () => Current(device, session) && Paired(device)))
                     };
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception) { say = No("The hub had a problem just then. Look at what it says about this before you try again."); }
+                if (order && !doing) session.Doing.TryRemove(id, out _);
                 if (say == null) session.Room.Release(); else session.Answers.Writer.TryWrite((say, still, no));
             });
             return true;
@@ -678,7 +684,7 @@ namespace SkreetOs
         string SavedPrompt(string task) => store.IdOfUid("tasks", task) is long id ? store.GetTask(id)?.Prompt : null;
 
         // Every message is checked, whatever it is; the first wrong one ends the session. A type this version doesn't know is ignored.
-        async Task Take(SyncSocket ws, SyncFlow flow, string device, Session session, JsonElement message, CancellationToken stop)
+        async Task Take(SyncSocket ws, SyncFlow flow, string device, Session session, JsonElement message, CancellationToken stop, CancellationToken receiving)
         {
             CheckProfile(message);
             if (flow.Take(message))
@@ -687,7 +693,7 @@ namespace SkreetOs
                 return;
             }
             if (TakeChats(flow, device, session, message)) return;
-            if (session.Peers && await Asked(device, session, message, stop)) return;
+            if (session.Peers && await Asked(device, session, message, stop, receiving)) return;
             if (Commands.Take(device, session.Link, message, run => Write(device, session, new[] { IdOf(device) }, run))) return;
             switch (Util.Str(message, "type"))
             {

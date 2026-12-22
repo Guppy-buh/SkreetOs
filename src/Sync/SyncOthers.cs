@@ -63,7 +63,8 @@ namespace SkreetOs
         bool again;
         RemoteOthers built = Nothing;
 
-        public bool Paired { get { lock (gate) return hub != null; } }
+        volatile bool paired;   // of its own: the window asks this, and must never wait for the rest
+        public bool Paired => paired;
 
         // ---------------- from SyncPc ----------------
         public void Open(string hubDevice, string profile, DateTime? synced)
@@ -72,6 +73,7 @@ namespace SkreetOs
             {
                 if (hub == hubDevice && profileId == profile) return;
                 (hub, profileId, lastHub) = (hubDevice, profile, synced);
+                paired = hubDevice != null;
                 version++;
             }
             Say();
@@ -89,6 +91,7 @@ namespace SkreetOs
                 lock (gate)
                 {
                     (hub, grant, profileId, line, since, lastHub, listed) = (null, null, null, null, null, null, null);
+                    paired = false;
                     peers.Clear();
                     orders = Array.Empty<RemoteCommand>();
                     foreach (var a in asked.Values) a.Answer.TrySetResult(new(null, "This PC isn't paired with that hub any more.", 409));

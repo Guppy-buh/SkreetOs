@@ -147,7 +147,7 @@ static class SyncCardLive
             typeof(SyncPc).GetProperty("Status").SetValue(pc, new SyncStatus(SyncState.Offline, "The hub can't be reached right now.", Synced: at));
             Render();
             Shoot("chat-messages-deleting");
-            Check(on.IsVisible && !off.IsVisible && chatText.Text.Contains("as soon as this PC reaches it"), "says that the hub still has to delete them");
+            Check(on.IsVisible && !off.IsVisible && chatText.Text.Contains("as soon as this PC reaches it") && chatText.Text.Contains("your other Personal PCs can show them too"), "says that the hub still has to delete them, and what another yes means");
             // Control from the phone: its own question, no until the click, and says what a yes allows.
             var control = Named<TextBlock>("SyncControlText");
             Button allow = Named<Button>("SyncControlOnBtn"), forbid = Named<Button>("SyncControlOffBtn");

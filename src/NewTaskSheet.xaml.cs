@@ -112,6 +112,7 @@ namespace SkreetOs
                 if (prefilled != null && d.Prompt == prefilled && string.IsNullOrWhiteSpace(d.Title)) d.Prompt = "";
                 KeepDraft(d);   // OthersTaskSheet.cs
             }
+            else if (forTask == null) unsaved = null;   // done with it
             BeginAnimation(OpacityProperty, null);
             Visibility = Visibility.Collapsed;
             var target = previousFocus;

@@ -54,6 +54,9 @@ internal sealed class ChatScroll
         messages.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnScroll));
     }
 
+    // Nobody reads further up: the end stays in view.
+    internal bool Following => readingOffset == null;
+
     void OnScroll(object sender, ScrollChangedEventArgs e)
     {
         // Markdown controls have their own nested scroll viewers.

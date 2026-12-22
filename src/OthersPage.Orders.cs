@@ -14,8 +14,21 @@ namespace SkreetOs
     public partial class OthersPage
     {
         // What the last order for an item led to. Id: the hub has it, and its list goes on saying what becomes of it.
-        // Took: its answer got lost, and this is what to do once it turns out that it was taken.
-        sealed class Answer { public string Text, Id, Target; public bool Bad; public Action<RemoteCommand> Took; public RemoteCommand Last; }
+        sealed class Answer { public string Text, Id, Target; public bool Bad; public RemoteCommand Last; }
+
+        // Orders whose answer got lost, by id, until the hub says what became of them. The same can't be asked again meanwhile, or it might be done
+        // twice. Took: what to do once it turns out that it was taken.
+        sealed record LostOrder(string What, DateTime AtUtc, Action<RemoteCommand> Took);
+        readonly Dictionary<string, LostOrder> lostOrders = new();
+        internal static readonly TimeSpan GiveUp = TimeSpan.FromMinutes(2);   // it isn't on the list at all: then nobody will ever say
+
+        // What an order would do. For a message also its words: another one may go out.
+        static string What(string command, string item, string text = null, IEnumerable<string> files = null) => command + "|" + item + (command == "chat.send" ? "\n" + text + "\n" + string.Join("\n", files ?? Array.Empty<string>()) : "");
+        string LostAs(string what) => lostOrders.FirstOrDefault(l => l.Value.What == what && !Settled(l.Key, l.Value.AtUtc)).Key;
+        bool Unknown(string what) => LostAs(what) != null;
+        bool Settled(string id, DateTime at) => Now?.Command(id) is RemoteCommand c ? !OthersText.Lost(c) : DateTime.UtcNow - at > GiveUp;
+        // Nothing of the kind is on its way, and none got lost.
+        bool Free(string command, string item) => !asking.Contains(command + "|" + item) && !Unknown(What(command, item));
 
         readonly HashSet<string> asking = new();                 // on their way right now: "command|item"
         readonly Dictionary<string, Answer> answers = new();     // by item (a task, chat, question or request)
@@ -32,6 +45,8 @@ namespace SkreetOs
             life++;
             asking.Clear();
             answers.Clear();
+            lostOrders.Clear();
+            launched.Clear();
             hidden.Clear();
             never.Clear();
             answered.Clear();
@@ -44,7 +59,10 @@ namespace SkreetOs
         // True when the hub took it. box: where the text came from, which gets the keyboard back when it looks like a key.
         async Task<bool> Ask(string key, string item, OtherOrder order, Button from, TextBox box = null, Action<RemoteCommand> took = null)
         {
-            if (feed == null || !asking.Add(key)) return false;   // a double click asks once
+            if (feed == null || asking.Contains(key)) return false;   // a double click asks once
+            var what = What(order.Command, item, order.Args.GetValueOrDefault("text") as string, order.Files);
+            if (LostAs(what) is string before) { answers[item] = new Answer { Text = OthersText.AskedAlready, Id = before, Target = order.Target }; RenderDetail(); return false; }   // its line goes on saying what becomes of it
+            asking.Add(key);
             int mine = life;
             bool had = from?.IsKeyboardFocused == true;
             Say(item, "Sending…");
@@ -68,7 +86,8 @@ namespace SkreetOs
                 if (r is { Command: null, Lost: string lost })
                 {
                     // It may have been done, so this isn't a failure, and what you wrote stays where it is until it's known.
-                    answers[item] = new Answer { Text = r.Problem, Id = lost, Target = order.Target, Took = took };
+                    answers[item] = new Answer { Text = r.Problem, Id = lost, Target = order.Target };
+                    lostOrders[lost] = new LostOrder(what, DateTime.UtcNow, took);
                     return false;
                 }
                 if (r?.Command is not RemoteCommand done) { Say(item, r?.Problem ?? r?.Secret?.Message ?? "That didn't work. Try again.", true); return false; }
@@ -205,7 +224,7 @@ namespace SkreetOs
         // Answered already, or its time is over.
         bool Closed(RemoteOtherApproval a)
         {
-            if (asking.Contains("approval.answer|" + a.Id) || a.ExpiresUtc.ToUniversalTime() <= DateTime.UtcNow) return true;
+            if (!Free("approval.answer", a.Id) || a.ExpiresUtc.ToUniversalTime() <= DateTime.UtcNow) return true;
             return answered.Contains(a.Id) && !(Latest(answers.GetValueOrDefault(a.Id)) is RemoteCommand c && OthersText.Bad(c));
         }
 
@@ -312,7 +331,7 @@ namespace SkreetOs
             var chat = a != null ? Now.Chat(a.ChatUid) : null;
             var task = n != null ? Now.Task(n.TaskUid) : null;
             Show(WaitDone, n != null && OthersText.Usable(c));
-            WaitDone.IsEnabled = n != null && !asking.Contains("need.resolve|" + n.Uid) && !(Latest(answers.GetValueOrDefault(n.Uid)) is RemoteCommand done && OthersText.Taken(done));
+            WaitDone.IsEnabled = n != null && Free("need.resolve", n.Uid) && !(Latest(answers.GetValueOrDefault(n.Uid)) is RemoteCommand done && OthersText.Taken(done));
             Show(WaitOpen, chat != null || task != null);
             WaitOpen.Content = chat != null ? "Open its chat" : task != null ? "Open " + task.Key : null;
             ShowSaid(WaitSaid, n?.Uid);   // a request says it on its card

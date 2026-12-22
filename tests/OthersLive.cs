@@ -336,6 +336,7 @@ static class OthersLive
             Answers();
             NewTask(scratch.Path);
             Lost();
+            Between();
             Asked();
             Apart();
             Keyboard_();
@@ -399,6 +400,13 @@ static class OthersLive
             var row = asked.Children.Cast<StackPanel>().First(r => Words(r).Contains("Not known yet"));
             Check(input.Text == "Draw Charon too" && Words(row).Contains("Message · Moon painter") && !Buttons(row).Any(b => b.StartsWith("Edit") || b.StartsWith("Hide")), "a lost answer: the text stays, and nothing offers to send it again");
             Check(((SolidColorBrush)On<TextBlock>("ChatSaid").Foreground).Color != ((SolidColorBrush)w.FindResource("Danger")).Color && On<TextBlock>("ChatSaid").Text.StartsWith("Not known yet"), "it isn't called a failure: " + On<TextBlock>("ChatSaid").Text);
+            Check(!On<Button>("SendBtn").IsEnabled, "and the same can't be sent again meanwhile");
+            Press(input, Key.Enter);
+            Wait(0.3);
+            Check(fake.Orders.Count == n + 1 && input.Text == "Draw Charon too", "not with Enter either");
+            input.Text = "Draw Charon too, please";
+            Check(On<Button>("SendBtn").IsEnabled, "but something else can");
+            input.Text = "Draw Charon too";
             Shoot("dark-21-answer-lost");
             Call(w, "SetTaskRail", true);
             Until(() => Words(rail).Contains("has no answer yet"), "the line in the rail");
@@ -437,6 +445,10 @@ static class OthersLive
             Until(() => In<TextBlock>("Problem").Text == FakeOthers.NoAnswer, "the sheet saying so");
             Wait(0.6);
             Check(sheet.IsOpen && prompt.Text == "Draw the asteroid belt", "a new task without an answer stays in the sheet");
+            int filed = fake.Orders.Count;
+            Click(In<Button>("SubmitBtn"));
+            Wait(0.3);
+            Check(fake.Orders.Count == filed && sheet.IsOpen && In<TextBlock>("Problem").Text == OthersText.AskedAlready, "and isn't filed twice");
             fake.Turn_(fake.Commands[^1].Id, "Done", "Filed as ORB-020");
             Until(() => !sheet.IsOpen, "the sheet closing");
             Check(sheet.Drafts.Get(null) == null, "it closes once the hub has it, and leaves no draft to file twice");
@@ -460,6 +472,129 @@ static class OthersLive
             var hit = SecretFilter.Find("Use " + Secret_);
             string Says(string extra) => string.Join("\n", ((StackPanel)SecretWarning.Build(hit, _ => Brushes.Gray, extra).Content).Children.OfType<TextBlock>().Select(t => t.Text));
             Check(Says(OthersText.KeepsTask).Contains("The hub also keeps this text in the task") && !Says(null).Contains("keeps this text"), "the question about a key in a new task says that the hub keeps it");
+        }
+
+        // ---------------- from one computer to another, and what's taken away ----------------
+        void Between()
+        {
+            var list = On<ListBox>("Messages");
+            Open(FakeOthers.Hub, FakeOthers.HubChat);
+            Until(() => list.Items.Count > 0 && On<Border>("Composer").IsVisible, "the hub's chat");
+            Open(FakeOthers.Laptop, null);
+            Check(On<TextBlock>("ComputerName").Text == "Travel laptop" && !On<Border>("Composer").IsVisible && On<TextBlock>("ChatName").Text != "Moon painter", "the way from the rail to another computer leaves the hub's chat");
+            Open(FakeOthers.Hub, null);
+            Until(() => On<Border>("Composer").IsVisible && On<TextBlock>("ChatName").Text == "Moon painter" && list.Items.Count > 0, "back at the hub, its chat again");
+
+            // The computer that's shown is removed from the hub.
+            Open(FakeOthers.Desk, FakeOthers.DeskTask);
+            var desk = fake.Computers.Single(c => c.Uid == FakeOthers.Desk);
+            fake.Computers.Remove(desk);
+            fake.Touch();
+            Until(() => On<TextBlock>("ComputerName").Text == "Steam Machine", "the hub instead");
+            Until(() => On<Border>("Composer").IsVisible && list.Items.Count > 0 && On<TextBlock>("ChatName").Text == "Moon painter", "with what was open there");
+            fake.Computers.Add(desk);
+            fake.Touch();
+            Wait(0.5);
+
+            // It doesn't show its messages here any more.
+            Open(FakeOthers.Desk, FakeOthers.DeskChat);
+            Until(() => list.Items.Count > 0, "its messages");
+            var talk = fake.Talk[FakeOthers.DeskChat];
+            fake.Talk[FakeOthers.DeskChat] = talk with { Problem = "That PC doesn't show its chat messages here." };
+            fake.Set(FakeOthers.Desk, c => c with { ChatText = false });
+            Until(() => list.Items.Count == 0, "messages that may not be shown any more are gone");
+            fake.Talk[FakeOthers.DeskChat] = talk;
+            fake.Set(FakeOthers.Desk, c => c with { ChatText = true });
+
+            // The yes is taken back while the changes are open, and not when the hub is only away.
+            Open(FakeOthers.Hub, FakeOthers.HubTask);
+            Click(On<Button>("ChangesBtn"));
+            Until(() => On<ListBox>("ChangesDiff").Items.Count > 0, "the diff");
+            fake.Set(FakeOthers.Hub, c => c with { Online = false });
+            Wait(0.6);
+            Check(On<ListBox>("ChangesDiff").Items.Count > 0, "a hub that's away for a moment doesn't close them");
+            fake.Set(FakeOthers.Hub, c => c with { Online = true, Control = "off" });
+            Until(() => On<ListBox>("ChangesDiff").Items.Count == 0 && On<ScrollViewer>("TaskView").IsVisible, "changes that may not be seen any more are gone");
+            fake.Set(FakeOthers.Hub, c => c with { Control = "on" });
+            Until(() => On<Button>("RenameBtn").IsVisible, "the buttons again");
+
+            // Typing goes on in the title while it's sent.
+            fake.OrderTakes = TimeSpan.FromSeconds(0.5);
+            Click(On<Button>("RenameBtn"));
+            On<TextBox>("RenameBox").Text = "Moons and rings";
+            Press(On<TextBox>("RenameBox"), Key.Enter);
+            Check(On<TextBox>("RenameBox").IsReadOnly, "a title on its way can't be changed");
+            Press(On<TextBox>("RenameBox"), Key.Escape);
+            Check(!On<Button>("RenameBtn").IsEnabled, "nor a second one begun");
+            Until(() => On<Button>("RenameBtn").IsEnabled, "the answer");
+            fake.OrderTakes = TimeSpan.Zero;
+
+            // The yes was taken back while a new task waited: its text isn't lost.
+            var prompt = In<TextBox>("PromptBox");
+            void New(int where) { Call(w, "OpenNewTask", null, null); Wait(0.3); if (where > 0) Click(On3("WhereChips")[where]); }
+            fake.Reply = o => fake.Took(o, "Cancelled", "This PC may not control the hub any more.");
+            New(1);
+            prompt.Text = "Draw a comet's tail";
+            Click(In<Button>("SubmitBtn"));
+            Until(() => In<TextBlock>("Problem").Text.Contains("may not control the hub any more"), "why");
+            Check(sheet.IsOpen && prompt.Text == "Draw a comet's tail", "a cancelled new task stays in the sheet");
+            fake.Reply = o => fake.Took(o, "Waiting");
+            Click(In<Button>("SubmitBtn"));
+            Until(() => !sheet.IsOpen, "taken");
+            fake.Turn_(fake.Commands[^1].Id, "Cancelled", "This PC may not control the hub any more.");
+            Open(FakeOthers.Hub, null);
+            Until(() => Buttons(On<StackPanel>("AskedRows")).Contains("Edit and send again"), "the way back to it");
+            fake.Reply = null;
+
+            // A key typed for the hub and then not sent there.
+            New(1);
+            prompt.Text = "Log in with " + Secret_;
+            Click(On3("WhereChips")[0]);
+            sheet.Close();
+            Check(sheet.Drafts.Get(null) == null, "a key typed for the hub isn't written down when This PC is picked after it");
+            New(0);
+            Check(prompt.Text.Contains(Secret_), "it's still here");
+            sheet.Close();
+            Check(sheet.Drafts.Get(null) == null, "nor the next time");
+            New(0);
+            prompt.Text = "Sweep the floor";
+            typeof(NewTaskSheet).GetMethod("Close", Hidden, new[] { typeof(bool) }).Invoke(sheet, new object[] { false });   // as after filing it here
+            New(0);
+            Check(prompt.Text == "", "and it doesn't come back once the sheet was used for something else");
+            sheet.Close();
+
+            // A draft of this PC that happens to say the same as a hub task whose answer got lost.
+            fake.Reply = fake.Lose;
+            New(1);
+            prompt.Text = "Count the stars";
+            Click(In<Button>("SubmitBtn"));
+            Until(() => In<TextBlock>("Problem").Text == FakeOthers.NoAnswer, "no answer");
+            Click(On3("WhereChips")[0]);
+            In<TextBox>("TitleBox").Text = "Here, with my own telescope";
+            sheet.Close();
+            fake.Turn_(fake.Commands[^1].Id, "Done", "Filed as ORB-040");
+            Wait(0.8);
+            Check(sheet.Drafts.Get(null)?.Title == "Here, with my own telescope", "that draft stays");
+            New(0);
+            prompt.Text = In<TextBox>("TitleBox").Text = "";
+            sheet.Close();
+            fake.Reply = null;
+
+            // A chat that's left open.
+            Open(FakeOthers.Hub, FakeOthers.IdleChat);
+            Until(() => list.Items.Count > 0, "its messages");
+            var idle = fake.Talk[FakeOthers.IdleChat];
+            for (int i = 0; i < 1200; i++)
+            {
+                idle.All.Add(new RemoteMessage("agent", "Claude", "Lamp " + i, null, DateTime.UtcNow));
+                if (i % 10 == 9) Call(page, "Merge", Field(page, "copy"), fake.Messages(FakeOthers.IdleChat).Result);
+            }
+            Wait(0.5);
+            Check(list.Items.Count is > 100 and <= 1000 && ((OthersMessage)list.Items[^1]).Text == "Lamp 1199" && On<Button>("EarlierBtn").IsVisible, "a chat that's left open doesn't grow for ever: " + list.Items.Count);
+            var top = ((OthersMessage)list.Items[0]).Text;
+            Click(On<Button>("EarlierBtn"));
+            Until(() => ((OthersMessage)list.Items[0]).Text != top, "earlier ones");
+            Check(list.Items.Cast<OthersMessage>().Select(m => m.Text).Where(t => t.StartsWith("Lamp ")).Select(t => int.Parse(t[5..])).ToList() is var all && all.SequenceEqual(Enumerable.Range(all[0], all.Count)), "what went can be read again, with nothing missing");
         }
 
         // ---------------- this PC's own open question ----------------
@@ -707,6 +842,13 @@ static class OthersLive
             Until(() => On<Button>("StartBtn").IsVisible, "Start an agent");
             Choose("StartBtn", "As set on the hub");
             Check(Args(Last, "task.launch", null, ("task", FakeOthers.Id(0x102))), "Start an agent, as set there");
+            Until(() => !On<Button>("StartBtn").IsEnabled, "that it starts");
+            Wait(0.6);
+            Check(!On<Button>("StartBtn").IsEnabled, "no second one while the first doesn't show yet");
+            fake.SetTask(FakeOthers.Id(0x102), t => t with { Agents = new RemoteOtherAgent[] { new("Claude Code · Working", "Working", null) } });
+            Until(() => !On<Button>("StartBtn").IsVisible, "that it works");
+            fake.SetTask(FakeOthers.Id(0x102), t => t with { Agents = Array.Empty<RemoteOtherAgent>() });
+            Until(() => On<Button>("StartBtn").IsVisible && On<Button>("StartBtn").IsEnabled, "Start again");
             Choose("StartBtn", "Codex");
             Check(Args(Last, "task.launch", null, ("task", FakeOthers.Id(0x102)), ("provider", "codex")), "or with another agent");
             Check(!On<Button>("ChangesBtn").IsVisible, "no changes without a worktree");

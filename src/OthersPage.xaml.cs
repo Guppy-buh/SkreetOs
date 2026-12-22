@@ -94,7 +94,7 @@ namespace SkreetOs
                 RenderDetail();
                 return;
             }
-            if (m.Side(computer) == null) { computer = m.Sides[0].Uid; open = lastOpen.GetValueOrDefault(computer); }
+            if (m.Side(computer) == null) { computer = m.Sides[0].Uid; Open(lastOpen.GetValueOrDefault(computer), focus: false); }   // that one was removed
             Settle();
             RenderPicker(m);
             RenderSide(Side);
@@ -284,8 +284,15 @@ namespace SkreetOs
         internal void Go(string uid, string item = null)
         {
             if (Now?.Side(uid) is not OtherSide s) return;
+            bool other = computer != uid;
             computer = uid;
-            if (item == null) { TasksPick.IsChecked = true; Render(); return; }
+            if (item == null)
+            {
+                TasksPick.IsChecked = true;
+                if (other) Open(lastOpen.GetValueOrDefault(uid), focus: false);   // never one computer's chat under another's name
+                Render();
+                return;
+            }
             var kind = Now.Task(item) != null ? Kind.Task : Now.Chat(item) != null ? Kind.Chat : Now.Need(item) != null ? Kind.Need : Kind.Approval;
             (kind == Kind.Task ? TasksPick : kind == Kind.Chat ? ChatsPick : WaitsPick).IsChecked = true;
             Open((kind, item), focus: false);
@@ -323,7 +330,8 @@ namespace SkreetOs
                 Kind.Approval => "That request has ended.",
                 _ => "Pick a task or a chat to see it here."
             });
-            if (there == null && changesOf != null) CloseChanges(render: false);
+            // Gone, or this PC may not control the hub any more. Not when it's only away for a moment.
+            if (changesOf != null && (there is not RemoteOtherTask seen || Computer(seen.Owner)?.Control == "off")) CloseChanges(render: false);
             if (there is RemoteOtherTask t) RenderTask(t);
             if (there is RemoteOtherChat c) RenderChat(c);
             if (there is RemoteOtherNeed or RemoteOtherApproval) RenderWait(there);
@@ -339,6 +347,7 @@ namespace SkreetOs
             if (Side is not OtherSide s) return;
             Poll();
             TickCards();
+            TickLaunched();
             var now = DateTime.UtcNow;
             if (now.Minute == minute) return;
             minute = now.Minute;   // "3 min ago"

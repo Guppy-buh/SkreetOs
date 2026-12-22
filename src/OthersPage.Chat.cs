@@ -29,6 +29,7 @@ namespace SkreetOs
         sealed class Draft { public string Text = ""; public readonly List<string> Files = new(); public bool Empty => string.IsNullOrWhiteSpace(Text) && Files.Count == 0; }
         sealed record SentText(string Chat, string Text, IReadOnlyList<string> Files);
 
+        const int MostShown = 1000;
         readonly ChatScroll scroll;
         readonly Dictionary<string, Draft> drafts = new();
         readonly Dictionary<string, SentText> sent = new();      // by order: until it's done, so a refused one gives your text back
@@ -90,7 +91,7 @@ namespace SkreetOs
         }
 
         // The newest messages. What was read before them stays while the numbers are the same (Load) and nothing is missing in between.
-        static void Merge(Copy c, OtherMessages r)
+        void Merge(Copy c, OtherMessages r)
         {
             var news = r.Messages.Select(OthersMessage.From).ToList();
             bool goesOn = c.Load == r.Load && r.First >= c.First && r.First <= c.First + c.Shown.Count;
@@ -104,6 +105,10 @@ namespace SkreetOs
                 else if (!news[i].Same(c.Shown[from + i])) c.Shown[from + i] = news[i];
             }
             while (c.Shown.Count > from + news.Count) c.Shown.RemoveAt(c.Shown.Count - 1);
+            // A chat that's left open for hours doesn't grow for ever. Not while you read further up; "Show earlier messages" gets them again.
+            if (c.Shown.Count <= MostShown || !scroll.Following) return;
+            while (c.Shown.Count > MostShown / 2) { c.Shown.RemoveAt(0); c.First++; }
+            c.Earlier = true;
         }
 
         async void Earlier_Click(object sender, RoutedEventArgs e)
@@ -151,6 +156,9 @@ namespace SkreetOs
             Show(ChatTaskBtn, Now.Task(chat.TaskUid) != null);
             ChatTaskBtn.Content = "Open " + (chat.TaskKey ?? "task");
 
+            // That PC doesn't show its messages here any more: they go at once, and so does an answer that's still on its way.
+            if (c is { Hub: false, ChatText: false } && copy?.Shown.Count > 0) { copy = new Copy { Uid = chat.Uid }; Messages.ItemsSource = copy.Shown; }
+
             var m = copy;
             bool any = m?.Shown.Count > 0;
             Show(Messages, any);
@@ -177,10 +185,10 @@ namespace SkreetOs
             Input.IsReadOnly = sending;
             AutomationProperties.SetName(Input, "Message for " + chat.Name);
             InputHint.Text = working ? "Queue a message for after this turn" : "Message " + chat.Name;
-            SendBtn.IsEnabled = !sending && !DraftOf(chat.Uid).Empty;
+            SendBtn.IsEnabled = MaySend(chat.Uid);
             AttachBtn.IsEnabled = !sending;
             Show(StopBtn, working && chat.TurnId != null);
-            StopBtn.IsEnabled = !asking.Contains("chat.stop|" + chat.Uid);
+            StopBtn.IsEnabled = Free("chat.stop", chat.Uid);
             RenderFiles(sending);
             Hint();
         }
@@ -208,8 +216,11 @@ namespace SkreetOs
             Hint();
             if (putting || copy == null) return;
             DraftOf(copy.Uid).Text = Input.Text;
-            SendBtn.IsEnabled = !asking.Contains("chat.send|" + copy.Uid) && !DraftOf(copy.Uid).Empty;
+            SendBtn.IsEnabled = MaySend(copy.Uid);
         }
+
+        // Not the same words again while nobody knows if they got there.
+        bool MaySend(string chat) => !asking.Contains("chat.send|" + chat) && DraftOf(chat) is { Empty: false } d && !Unknown(What("chat.send", chat, d.Text, d.Files));
 
         void Input_KeyDown(object sender, KeyEventArgs e)
         {
@@ -250,13 +261,11 @@ namespace SkreetOs
         void Settle()
         {
             // An order whose answer got lost, and now it's known after all.
-            foreach (var a in answers.Values.Where(a => a.Took != null).ToList())
-                if (Latest(a) is RemoteCommand found && !OthersText.Lost(found))
-                {
-                    var took = a.Took;
-                    a.Took = null;
-                    if (OthersText.Taken(found)) took(found);
-                }
+            foreach (var (id, l) in lostOrders.Where(l => Settled(l.Key, l.Value.AtUtc)).ToList())
+            {
+                lostOrders.Remove(id);
+                if (Now?.Command(id) is RemoteCommand found && OthersText.Taken(found)) l.Took?.Invoke(found);
+            }
             foreach (var (id, s) in sent.ToList())
             {
                 if (Now?.Command(id) is not RemoteCommand c || OthersText.OnItsWay(c)) continue;

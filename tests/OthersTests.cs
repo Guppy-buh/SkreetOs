@@ -44,7 +44,7 @@ static class OthersTests
         Check(OthersText.Lost(lost) && !OthersText.Bad(lost) && !OthersText.Taken(lost) && !OthersText.OnItsWay(lost) && !OthersText.Lost(C("Unknown")), "an order whose answer got lost is neither done nor failed");
         Check(OthersText.Said(lost, "Hub") == "Not known yet if Hub did this. SkreetOs asks what became of it." && OthersText.Said(lost with { Message = "The line broke." }, "Hub") == "Not known yet: The line broke.", "and says so");
         Check(OthersText.Said(C("Waiting"), "Hub") == "On its way to Hub." && OthersText.Said(C("Refused", "not now"), "Hub") == "Refused: not now" && OthersText.Said(C("Expired"), "Hub") == "Too late." && OthersText.Said(C("Done", "Moved"), "Hub") == "Moved", "how far an order is, in words");
-        foreach (var (state, bad) in new[] { ("Waiting", false), ("Delivered", false), ("Done", false), ("Refused", true), ("NotSent", true), ("Expired", true), ("Unknown", true), ("Cancelled", false) })
+        foreach (var (state, bad) in new[] { ("Waiting", false), ("Delivered", false), ("Done", false), ("Refused", true), ("NotSent", true), ("Expired", true), ("Unknown", true), ("Cancelled", true) })
             Check(OthersText.Bad(C(state)) == bad, $"{state} is {(bad ? "" : "not ")}a problem");
     }
 

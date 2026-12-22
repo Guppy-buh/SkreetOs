@@ -63,10 +63,11 @@ namespace SkreetOs
             // Nothing to click on another PC's task, nor on the hub's while it can't be asked.
             Show(TaskActions, on);
             if (!on && renaming != null) StopRenaming();
-            bool Free(string command) => !asking.Contains(command + "|" + t.Uid);
+            bool Free(string command) => this.Free(command, t.Uid);
+            if (Working(t)) launched.Remove(t.Uid);
             Show(StartBtn, !Working(t));
             StartBtn.Content = OthersText.Closed(t.Status) ? "Reopen with an agent…" : "Start an agent…";
-            StartBtn.IsEnabled = Free("task.launch");
+            StartBtn.IsEnabled = Free("task.launch") && !JustLaunched(t.Uid);
             MoveBtn.IsEnabled = Free("task.move") && t.Moves?.Count > 0;
             PriorityBtn.Content = "Priority: " + OthersText.Title(t.Priority ?? "medium") + "…";
             PriorityBtn.IsEnabled = Free("task.priority");
@@ -74,6 +75,7 @@ namespace SkreetOs
             PinBtn.IsEnabled = Free("task.pin");
             RenameBtn.IsEnabled = renaming == null && Free("task.rename");
             RenameSave.IsEnabled = Free("task.rename");
+            RenameBox.IsReadOnly = asking.Contains("task.rename|" + t.Uid);   // what you type isn't lost when the answer comes
             Show(ChangesBtn, t.Worktree);
             Show(RenameRow, renaming == t.Uid);
             Show(TaskTitle, renaming != t.Uid);
@@ -157,7 +159,19 @@ namespace SkreetOs
         void Change(Button from, RemoteOtherTask t, string command, Dictionary<string, object> args, string expect)
         {
             args["task"] = t.Uid;
-            _ = Ask(command + "|" + t.Uid, t.Uid, new OtherOrder(t.Owner, command, args, expect), from);
+            _ = Ask(command + "|" + t.Uid, t.Uid, new OtherOrder(t.Owner, command, args, expect), from,
+                took: command == "task.launch" ? _ => launched[t.Uid] = DateTime.UtcNow + Starting : null);
+        }
+
+        // An agent that was just started doesn't show as working yet. Another click then would start a second one.
+        static readonly TimeSpan Starting = TimeSpan.FromSeconds(10);
+        readonly Dictionary<string, DateTime> launched = new();
+        bool JustLaunched(string task) => launched.TryGetValue(task, out var until) && DateTime.UtcNow < until;
+        void TickLaunched()
+        {
+            var over = launched.Where(l => l.Value <= DateTime.UtcNow).Select(l => l.Key).ToList();
+            foreach (var k in over) launched.Remove(k);
+            if (over.Count > 0) RenderDetail();
         }
 
         void Pin_Click(object sender, RoutedEventArgs e)
@@ -183,7 +197,7 @@ namespace SkreetOs
             renaming = renamingFrom = null;
             Show(RenameRow, false);
             Show(TaskTitle, true);
-            RenameBtn.IsEnabled = true;
+            RenameBtn.IsEnabled = open.Uid == null || Free("task.rename", open.Uid);
             if (back) RenameBtn.Focus();
         }
 

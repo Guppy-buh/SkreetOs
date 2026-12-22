@@ -250,3 +250,7 @@ dialog h2 { font-size: var(--fs-lg); margin-bottom: var(--sp-2); }
   #fab-button:active, #fab-button.dragging { scale: none; }
   button.busy::after, .state.busy::before, #offline::before { animation: fade 2s ease-in-out infinite; }
 }
+/* A task's earlier chats (chats.js): two lines of preview each, a whole card to tap. */
+.card.past { min-height: 64px; }
+.card.past .preview { margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card.all { display: flex; align-items: center; justify-content: center; min-height: var(--tap); color: var(--accent-text); }

@@ -347,10 +347,53 @@ namespace SkreetOs
         {
             if (AgentById(agentId) is not Agent a) return null;
             if (!a.Busy) a.Unread = false;   // you're looking at it
-            return (IReadOnlyList<RemoteMessage>)a.Chat.Messages.TakeLast(ShownMessages).Select(m => new RemoteMessage(
-                m.IsUser ? "user" : "agent", m.IsUser ? m.PcName == null ? null : "You, from " + m.PcName : string.IsNullOrEmpty(m.Model) ? m.Speaker : m.Model, Util.Clip(m.Text, RemoteServer.MaxText),
-                m.Tools.Select(t => Util.OneLine(t.Name + (string.IsNullOrEmpty(t.Input) ? "" : ": " + t.Input), 300)).ToList(), m.WrittenUtc?.ToUniversalTime())).ToList();
+            return (IReadOnlyList<RemoteMessage>)a.Chat.Messages.TakeLast(ShownMessages).Select(TaskChats.Message).ToList();
         });
+
+        // ---------------- a task's earlier chats (src/TaskChats.cs) ----------------
+        // Its history on disk is read off the main loop, by one reader at a time (it keeps a list of sessions).
+        readonly SyncChats.Transcripts histories = new(() => App.Config);
+        readonly object reading = new();
+
+        // The orchestrator chat as kept in the database (up to 1000 messages), else what it holds itself.
+        List<RemoteMessage> OrchestratorSaid()
+        {
+            List<OrchestratorMessage> kept = null;
+            SkreetStore.Try(s => kept = s.OrchestratorMessages(1000));
+            return (kept ?? orchestrator.History.ToList()).Select(m => new RemoteMessage(m.Role, null, Util.Clip(m.Text, RemoteServer.MaxText), null, m.AtUtc)).ToList();
+        }
+
+        // A store that can't be read is a failure the phone shows, not an empty list.
+        (TaskItem Task, List<RemotePastChat> Lines, List<PastChat> Chats) PastChats(long taskId)
+        {
+            if (TaskById(taskId) is not TaskItem t) return default;
+            var chats = NeedStore().ChatsOfTask(t.Id);
+            var lines = chats.Select(c => TaskChats.Line(c, agents.FirstOrDefault(a => a.ChatUid == c.Id || c.AgentRow != null && a.RowId == c.AgentRow) is Agent a ? IdOf(a) : null)).ToList();
+            if (TaskChats.OrchestratorLine(t.Key, TaskChats.About(t.Key, OrchestratorSaid())) is RemotePastChat o) lines.Add(o);
+            return (t, lines.OrderByDescending(c => c.ActiveUtc).ToList(), chats);
+        }
+
+        Task<IReadOnlyList<RemotePastChat>> IRemoteHost.TaskChats(long taskId) => loop.Do(() => (IReadOnlyList<RemotePastChat>)PastChats(taskId).Lines);
+
+        async Task<RemoteTranscript> IRemoteHost.TaskTranscript(long taskId, string chatId)
+        {
+            var (task, line, chat, open, said) = await loop.Do(() =>
+            {
+                var (t, lines, chats) = PastChats(taskId);
+                var l = lines?.FirstOrDefault(x => x.Id == chatId);
+                var c = chats?.FirstOrDefault(x => x.Id == chatId);
+                // An open agent's own messages are the newest, also the ones it hasn't written to disk yet.
+                var live = l?.AgentId != null && AgentById(l.AgentId) is Agent a ? a.Chat.Messages.Where(m => m.HasText || m.HasTools).Select(TaskChats.Message).ToList() : null;
+                return (t, l, c, live, chatId == TaskChats.Orchestrator && t != null ? TaskChats.About(t.Key, OrchestratorSaid()) : null);
+            });
+            if (task == null || line == null) return null;
+            if (said != null) return TaskChats.Transcript(line, said);
+            if (open != null) return TaskChats.Transcript(line, open);
+            var read = chat?.SessionId == null ? null : await Task.Run(() => { lock (reading) return histories.Read(chat.Provider, chat.SessionId); });
+            return read == null
+                ? TaskChats.Transcript(line, null, $"This chat's history isn't on this computer any more: {line.Tool ?? "its CLI"} keeps it, and it couldn't be found or read.")
+                : TaskChats.Transcript(line, read.Select(TaskChats.Message).ToList());
+        }
 
         Task<RemoteResult> IRemoteHost.CreateTask(RemoteNewTask r) => loop.Do(async () =>
         {

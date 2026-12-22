@@ -262,6 +262,10 @@ namespace SkreetOs
                     await Copied(c, o.Messages(id, long.TryParse(c.Request.Query["before"], out var before) ? before : null));
                     break;
                 case "GET v2 computers * orchestrator" when others is IRemoteComputers o: await Copied(c, o.Orchestrator(id)); break;
+                case "GET v2 tasks * orchestrator" when others is IRemoteComputers o:   // what its computer's orchestrator said about it
+                    await Copied(c, o.State().Tasks.FirstOrDefault(t => t.Uid == id) is RemoteOtherTask about && o.Orchestrator(about.Owner) is { } said
+                        ? TaskChats.About(about.Key, said) : null);
+                    break;
                 case "GET v2 usage" when others is IRemoteComputers o: await Send(c, 200, o.AllUsage()); break;
                 case "GET v2 computers * usage" when others is IRemoteComputers o: await Copied(c, o.Usage(id)); break;
                 case "GET v2 tasks * changes" when others is IRemoteComputers o: await Passed(c, await o.TaskChanges(id)); break;
@@ -299,6 +303,13 @@ namespace SkreetOs
                     if (!RemoteDiffs.IsId(file)) await Error(c, 400, "Pick a file from the task's changes.");
                     else if (await host.TaskDiff(number, file) is RemoteDiff diff) await Send(c, 200, diff);
                     else await Error(c, 404, "That file isn't one of the task's changes any more.");
+                    break;
+                case "GET tasks * chats": await Found(c, await host.TaskChats(number)); break;   // its earlier chats (TaskChats.cs)
+                case "GET tasks * transcript":   // ?chat= an Id from that list, never a path or a session
+                    var past = c.Request.Query["chat"].ToString();
+                    if (!TaskChats.IsId(past)) await Error(c, 400, "Pick a chat from the task's list.");
+                    else if (await host.TaskTranscript(number, past) is RemoteTranscript transcript) await Send(c, 200, transcript);
+                    else await Error(c, 404, "That chat isn't one of the task's any more.");
                     break;
                 case "GET agents * messages": await Found(c, await host.AgentMessages(id)); break;
                 case "POST unpair":

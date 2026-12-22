@@ -29,6 +29,12 @@ namespace SkreetOs
                                     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string Uid = null);
     public sealed record RemoteApproval(string Id, string AgentId, string Agent, string Tool, string Summary, string Detail, string Folder,
                                         string Risk, string RiskReason, bool CanStop, DateTime ExpiresUtc);
+    // A task's earlier chats (TaskChats.cs, SKR-5003). Id: what to ask for its transcript with. Kind: agent · orchestrator. Preview: its first
+    // message (the orchestrator's: the newest that names the task). AgentId: it's open here now, as that agent. Count: messages, when known.
+    public sealed record RemotePastChat(string Id, string Kind, string Name, string Tool, string Preview, DateTime StartedUtc, DateTime ActiveUtc,
+                                        string AgentId, int? Count = null);
+    // Earlier: how many older messages were left out. Problem: why there are none to show, for the person.
+    public sealed record RemoteTranscript(RemotePastChat Chat, int Earlier, IReadOnlyList<RemoteMessage> Messages, string Problem);
     public sealed record RemoteOrchestrator(bool Busy, bool Watching, IReadOnlyList<RemoteMessage> Messages);
     public sealed record RemoteProvider(string Id, string Name);
     public sealed record RemoteOptions(IReadOnlyList<string> Folders, string Folder, IReadOnlyList<RemoteProvider> Providers, string Provider,
@@ -123,6 +129,8 @@ namespace SkreetOs
         Task<RemoteChanges> TaskChanges(long taskId);                         // null = no such task, or no worktree
         Task<RemoteDiff> TaskDiff(long taskId, string fileId);                // null = not one of that task's changed files
         Task<IReadOnlyList<RemoteMessage>> AgentMessages(string agentId);     // null = no such agent
+        Task<IReadOnlyList<RemotePastChat>> TaskChats(long taskId) => Task.FromResult<IReadOnlyList<RemotePastChat>>(null);   // null = no such task. The last used first
+        Task<RemoteTranscript> TaskTranscript(long taskId, string chatId) => Task.FromResult<RemoteTranscript>(null);            // null = not one of that task's chats
         Task<RemoteUsage> Usage() => Task.FromResult(RemoteUsage.None("Usage is not available on this computer"));   // a host that measures none
         Task<RemoteResult> CreateTask(RemoteNewTask task);
         Task<RemoteResult> CreateProject(string name);                        // a new, empty project folder

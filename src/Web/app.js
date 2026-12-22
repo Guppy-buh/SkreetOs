@@ -129,10 +129,15 @@ const spinner = text => h('p.state.busy', { role: 'status' }, text || 'Loading�
 
 const button = (cls, label, run) => h('button' + cls, { type: 'button', onclick: e => run(e.currentTarget) }, label);
 
+// With a mouse it's a click, on a touch screen a tap: the words say which.
+const pointer = () => matchMedia('(hover: hover)').matches;
+const tapWord = text => pointer() ? text.replace(/\bTap\b/g, 'Click').replace(/\btap\b/g, 'click') : text;
+
 // Buttons for risky or final steps ask for a second tap. `armed` outlives redraws, so a live update doesn't undo the first.
 let armed = {};
 // Armed, it's filled (button.confirm in style.css), so it can't be taken for the button it was.
 function confirmButton(id, cls, label, again, run) {
+  again = tapWord(again);
   const on = () => armed.id === id && Date.now() < armed.until;
   return button(cls + (on() ? '.confirm' : ''), on() ? again : label, b => {
     if (on()) { armed = {}; b.textContent = label; b.classList.remove('confirm'); run(b); return; }
@@ -245,8 +250,8 @@ async function loadChat(a) {
   const want = chat;
   if (want.loading) return;
   want.loading = true;
-  try { want.messages = await api('agents/' + a.id + '/messages'); }
-  catch { want.messages ??= []; }
+  try { want.messages = await api('agents/' + a.id + '/messages'); want.problem = null; }
+  catch (e) { want.problem = e.message; }   // not an empty chat: say so, and the next change tries again
   want.rev = a.rev;   // tried for this version: the next change tries again
   want.loading = false;
   if (chat === want && view.name === 'agent') redraw();   // also picks up a change that came in meanwhile
@@ -254,17 +259,22 @@ async function loadChat(a) {
 
 async function loadDetail(id) {
   const want = detail = { id };
-  try { want.data = await api('tasks/' + id); } catch { return; }
+  try { want.data = await api('tasks/' + id); } catch (e) { want.problem = e.message; }
   if (detail === want && view.name === 'task') redraw();
 }
+
+// A task's prompt and folder on their way, or why they couldn't be read.
+const detailState = d => d?.problem ? h('p.problem', { role: 'alert' }, "Couldn't load its prompt: " + d.problem) : spinner('Loading its prompt…');
 
 // A task here goes by its number, one of another computer by its uid.
 const taskPath = id => (isUid(id) ? 'v2/tasks/' : 'tasks/') + encodeURIComponent(id);
 
 // The list stays while you go through its files, and is read again each time it's opened.
 async function loadChanges(id) {
-  const want = changes = { id, data: changes?.id === id ? changes.data : null };
+  const want = changes = { id, data: changes?.id === id ? changes.data : null, loading: true };
+  if (view.name === 'changes') busy($('action'), true);   // Refresh, until it's read
   try { want.data = await api(taskPath(id) + '/changes'); } catch (e) { want.problem = e.message; }
+  want.loading = false;
   if (changes === want && view.name === 'changes') redraw();
 }
 
@@ -524,7 +534,7 @@ async function loadPlanning(c) {
 
 async function loadCopiedDetail(uid) {
   const want = copyDetail = { uid };
-  try { want.data = await api('v2/tasks/' + encodeURIComponent(uid)); } catch { return; }
+  try { want.data = await api('v2/tasks/' + encodeURIComponent(uid)); } catch (e) { want.problem = e.message; }
   if (copyDetail === want && view.name === 'ptask') redraw();
 }
 
@@ -597,7 +607,7 @@ const views = {
         notice && h('p.note', null, notice),
         ownHead(),
         shown.map(taskCard),
-        !shown.length && (!loaded ? spinner() : h('p.empty', null, filter === 'Open' ? 'No open tasks. Tap New task to file one.' : 'Nothing here.')),
+        !shown.length && (!loaded ? spinner() : h('p.empty', null, filter === 'Open' ? tapWord('No open tasks. Tap New task to file one.') : 'Nothing here.')),
         others().map(c => {
           const theirs = state.otherTasks.filter(t => t.owner === c.uid && groups[filter](t));
           return [computerHead(c), asked(x => x.owner === c.uid && x.command === 'task.create').map(commandCard), theirs.map(copiedTaskCard), !theirs.length && h('p.none', null, c.copiedUtc ? filter === 'Open' ? 'No open tasks.' : 'Nothing here.' : 'Nothing copied yet.')];
@@ -648,7 +658,8 @@ const views = {
         !running && h('div.row', null, state.options.providers.map(p =>
           confirmButton('launch ' + t.id + p.id, '', p.name, 'Tap again to start ' + p.name, b => act(b, `tasks/${t.id}/launch`, { provider: p.id })))),
         d?.prompt && h('p.section', null, 'Prompt'), d?.prompt && h('pre.wrap', null, d.prompt),
-        d?.folder && h('p.section', null, 'Folder'), d?.folder && h('p.mono.meta', null, d.folder)
+        d?.folder && h('p.section', null, 'Folder'), d?.folder && h('p.mono.meta', null, d.folder),
+        !d && detailState(detail)
       ]
     };
   },
@@ -683,7 +694,8 @@ const views = {
         on && h('div.filters', { role: 'group', 'aria-label': 'Priority' }, ['critical', 'high', 'medium', 'low'].map(p =>
           h('button', { type: 'button', 'aria-pressed': String(p === t.priority), onclick: e => p !== t.priority && change('task.priority', { priority: p }, t.priority)(e.currentTarget) }, p[0].toUpperCase() + p.slice(1)))),
         d?.prompt && h('p.section', null, 'Prompt'), d?.prompt && h('pre.wrap', null, d.prompt),
-        d?.folder && h('p.section', null, 'Folder'), d?.folder && h('p.mono.meta', null, d.folder)
+        d?.folder && h('p.section', null, 'Folder'), d?.folder && h('p.mono.meta', null, d.folder),
+        !d && detailState(copyDetail)
       ]
     };
   },
@@ -743,7 +755,7 @@ const views = {
     const d = changes.data, problem = changes.problem || d?.problem;
     return {
       title: 'Changes', tab: 'tasks', back: (isUid(id) ? 'ptask/' : 'task/') + id, parts: [],
-      action: { label: 'Refresh', run: () => { loadChanges(id); toast('Reading the changes…'); } },
+      action: { label: 'Refresh', busy: changes.loading, run: () => loadChanges(id) },
       nodes: [
         d && h('p.meta', null, h('span', null, d.files === 1 ? '1 file' : d.files + ' files'), h('span.mono.counts', null, counts(d)),
           d.branch && h('span.mono', null, d.branch + (d.baseBranch ? ' → ' + d.baseBranch : ''))),
@@ -770,6 +782,7 @@ const views = {
         d?.lines.length > 0 && h('div.diff', null, d.lines.map(l => h('div.' + l.kind, null, l.text || ' '))),
         d?.more && h('p.empty', null, 'This diff is long, so only the start is shown. See the rest on the PC.'),
         d?.note && h('p.empty', null, d.note),
+        d && !d.lines.length && !d.note && !d.more && h('p.empty', null, 'No line changes to show.'),
         diff.problem ? h('p.problem', { role: 'alert' }, diff.problem) : !d && spinner()
       ]
     };
@@ -844,7 +857,7 @@ const views = {
         h('label', null, 'Agent', pick('provider', agents.map(p => [p.id, p.name]))),
         !agent && h('label.check', null, h('input', { type: 'checkbox', checked: d.launch, onchange: keep('launch') }), 'Start the agent now'),
         h('label.check', null, h('input', { type: 'checkbox', checked: d.worktree, onchange: keep('worktree') }), 'Work in its own git worktree'),
-        h('div.row', null, h('button.main' + (sending.has('new') ? '.busy' : ''), { disabled: gone || !!there && !there.projects.length || sending.has('new'), 'aria-busy': sending.has('new') && 'true' }, agent ? 'Start agent' : 'Create task')))]
+        h('div.row', null, h('button.main' + (sending.has('new') ? '.busy' : ''), { disabled: gone || !!there && !there.projects.length || sending.has('new'), 'aria-busy': sending.has('new') && 'true', title: pointer() && (agent ? 'Start agent' : 'Create task') + ' (Ctrl+Enter)' }, agent ? 'Start agent' : 'Create task')))]
     };
   },
 
@@ -856,7 +869,7 @@ const views = {
       nodes: [newAgent(), ownHead(), list.map(a => h('a.card', { href: '#agent/' + a.id },
         h('div.meta', null, h('span.dot.' + a.tone, null, a.state), a.taskKey && h('span.mono', null, a.taskKey), h('span.end', null, a.tool)),
         h('h2', null, a.name), h('p', null, a.title), a.activity && h('p.meta', null, a.activity))),
-        !list.length && (loaded ? h('p.empty', null, 'No agents are open.') : spinner()),
+        !list.length && (loaded ? h('p.empty', null, tapWord('No agents are open. Tap New agent to start one.')) : spinner()),
         others().map(c => {
           const theirs = state.otherChats.filter(x => x.owner === c.uid), open = sorted(theirs.filter(x => x.tone || x.state === 'Was working')), rest = theirs.filter(x => !open.includes(x));
           return [computerHead(c), asked(x => x.owner === c.uid && x.command === 'task.create').map(commandCard), open.map(copiedChatCard),
@@ -880,7 +893,8 @@ const views = {
         h('div.meta', null, h('span.dot.' + a.tone, null, a.state), h('span', null, a.tool), h('span', null, folderName(a.folder)),
           a.taskId && h('a.mono', { href: '#task/' + a.taskId }, a.taskKey || 'Task')),
         chat.messages?.length === 0 && h('p.empty', null, 'A new chat. Send the first message below.'),
-        chat.messages?.map(message) ?? spinner(),
+        chat.messages?.map(message) ?? (chat.problem ? h('p.problem', { role: 'alert' }, "Couldn't load this chat: " + chat.problem) : spinner()),
+        chat.messages && chat.problem && h('p.note', null, 'The newest messages couldn’t be loaded: ' + chat.problem),
         state.approvals.filter(p => p.agentId === id).map(approvalCard),
         working && h('p.meta', null, h('span', null, a.activity), a.queued > 0 && h('span', null, a.queued + ' queued')),
         working && h('div.row', null, confirmButton('stop ' + id, '.bad', 'Stop', 'Tap again to stop it', b => act(b, `agents/${id}/stop`)))
@@ -936,7 +950,7 @@ const views = {
     const u = usage, pcs = u.pcs || [], here = state.computers.find(c => c.here);
     return {
       title: 'Usage', tab: 'usage', parts: ['computers'],
-      action: { label: 'Refresh', run: () => { loadUsage(); toast('Reading usage…'); } },
+      action: { label: 'Refresh', busy: u.loading, run: () => { loadUsage(); redraw(); } },
       nodes: [
         pcs.length > 0 && h('h2.usage-group', null, h('span.dot.Online', null, here?.name || 'This computer'), h('span.end', null, hub ? 'This hub' : 'This PC')),
         u.own ? usageCards(u.own, !pcs.length) : u.ownProblem && h('p.problem', { role: 'alert' }, u.ownProblem),
@@ -1010,6 +1024,7 @@ function draw() {
   $('back').hidden = !next.back;
   $('action').hidden = !next.action;
   if (next.action) $('action').textContent = next.action.label;
+  busy($('action'), !!next.action?.busy);   // reading again: its spinner says so
   $('tabs').hidden = $('fab').hidden = !paired;
   for (const a of $('tabs').children) a.hash === '#' + next.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   sections.current('#' + next.tab);
@@ -1281,6 +1296,23 @@ $('pick').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; 
 document.addEventListener('paste', e => { if (view.attach && e.clipboardData?.files.length) { e.preventDefault(); addFiles([...e.clipboardData.files]); } });
 
 $('back').onclick = () => location.hash = view.back;
+
+// With a keyboard: Esc goes back, Alt+1…5 opens a section, Ctrl+Enter (⌘+Enter) sends a form such as New task.
+const tabKeys = [...$('tabs').children];
+tabKeys.forEach((a, i) => { a.setAttribute('aria-keyshortcuts', 'Alt+' + (i + 1)); if (pointer()) a.title = 'Alt+' + (i + 1); });
+$('back').setAttribute('aria-keyshortcuts', 'Escape');
+if (pointer()) { $('back').title = 'Back (Esc)'; $('send').title = 'Send (Enter)'; }
+$('attach').title = 'Add photos, videos or files';
+document.addEventListener('keydown', e => {
+  if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return;   // a dialog has its own Esc
+  const field = e.target.closest?.('input, textarea, select');
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && field?.form && field.form !== composer) { e.preventDefault(); field.form.requestSubmit(); return; }
+  if (e.key === 'Escape' && view.back && !(field && field.value)) { e.preventDefault(); location.hash = view.back; return; }
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && paired && /^Digit[1-9]$/.test(e.code)) {
+    const a = tabKeys[+e.code.slice(5) - 1];
+    if (a) { e.preventDefault(); location.hash = a.hash; }
+  }
+});
 $('action').onclick = () => view.action.run();
 addEventListener('hashchange', draw);
 

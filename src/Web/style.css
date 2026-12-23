@@ -27,8 +27,8 @@ body { position: fixed; inset: 0; color: var(--text); font: var(--fs-md)/1.45 -a
 /* app.js keeps --vh at the visible height, so the composer stays above the iPhone's keyboard. */
 #app { height: var(--vh, 100dvh); display: flex; flex-direction: column; max-width: 760px; margin: 0 auto;
        padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
-/* The tabs keep clear of the home bar themselves. Without them (pairing) the page does; above the keyboard nothing has to. */
-#app:has(> #tabs[hidden]) { padding-bottom: env(safe-area-inset-bottom); }
+/* The page keeps clear of the home bar; above the keyboard it doesn't have to. */
+#app { padding-bottom: env(safe-area-inset-bottom); }
 .typing #app { padding-bottom: 0; }
 h1, h2, h3, p { margin: 0; }
 button, select, input, textarea { font: inherit; color: inherit; }
@@ -37,7 +37,7 @@ a, button { -webkit-tap-highlight-color: transparent; }   /* they have their own
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 main:focus { outline: none; }
 
-/* Back, title, profile, Control, action. The title gives way, so the action is always at the right edge. */
+/* Back, title, profile, action. The title gives way, so the action is always at the right edge. */
 #top { display: flex; align-items: center; gap: var(--sp-1); min-height: 52px; padding: var(--sp-1) var(--sp-3); }
 #title { flex: 1; min-width: 0; padding-left: var(--sp-1); font-size: var(--fs-xl); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #back, #profile, #action { flex: none; white-space: nowrap; }
@@ -45,14 +45,6 @@ main:focus { outline: none; }
 #action { margin-left: auto; }
 #profile { font-size: var(--fs-sm); font-weight: 600; padding: 2px 9px; border: 1px solid currentColor; border-radius: var(--radius-sm); color: var(--accent-text); }
 #profile.work { color: var(--warn); }
-/* Control, beside Personal/Work: a menu that drops from the top bar, the width of the page on a phone. */
-#app { position: relative; }
-#control { flex: none; white-space: nowrap; font-size: var(--fs-sm); font-weight: 600; }
-#control[aria-expanded="true"] { background: var(--raised); }
-#control-menu { position: absolute; z-index: 22; top: calc(env(safe-area-inset-top) + 52px); right: var(--sp-3); width: min(400px, calc(100% - 2 * var(--sp-3)));
-  max-height: calc(100% - env(safe-area-inset-top) - 52px - var(--sp-4)); overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4);
-  background: var(--page); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: 0 12px 32px rgb(0 0 0 / .35); }
-#control-menu > h2 { font-size: var(--fs-lg); margin-bottom: var(--sp-2); }
 #offline { display: flex; align-items: center; justify-content: center; gap: var(--sp-2); background: var(--raised); color: var(--warn); font-size: 14px; padding: 6px var(--sp-3); }
 main { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 20px; }
 
@@ -82,21 +74,36 @@ button.busy::after, .state.busy::before, #offline::before { content: ""; box-siz
 .row { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
 .row.chat-tools { justify-content: flex-end; margin: 0 0 var(--sp-2); }
 
-#tabs { display: flex; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-/* Equal widths while the labels fit; on a narrow phone a longer one takes what it needs, and none wraps. */
-#tabs a { flex: 1; min-width: max-content; display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 50px; padding: 0 var(--sp-1); font-size: var(--fs-sm); white-space: nowrap; color: var(--muted); text-decoration: none; }
-#tabs a[aria-current] { color: var(--accent-text); font-weight: 600; box-shadow: inset 0 2px var(--accent); }
-#tabs a:active { background: var(--raised); }
+/* On a computer the sections are a sidebar on the right edge (fab.js, sideBar()): icons only, or with their names once #side-toggle
+   expands it. The page keeps --side free for it and stays centred in what's left. The names are still read out when only the icons show. */
+:root { --side: 64px; }
+body.side-open { --side: 224px; }
+body:has(#tabs:not([hidden])) { right: var(--side); }
+#tabs { position: fixed; z-index: 15; top: 0; right: 0; bottom: 0; width: var(--side); display: flex; flex-direction: column; gap: 2px;
+        padding: calc(env(safe-area-inset-top) + var(--sp-2)) calc(env(safe-area-inset-right) + var(--sp-2)) calc(env(safe-area-inset-bottom) + var(--sp-2)) var(--sp-2);
+        overflow: hidden auto; background: var(--page); border-left: 1px solid var(--line); }
+#side-toggle { flex: none; align-self: flex-end; width: var(--tap); padding: 0; display: grid; place-items: center; margin-bottom: var(--sp-2); color: var(--muted); }
+#tabs:not(.open) #side-toggle { align-self: center; }
+#tabs a { position: relative; flex: none; display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); padding: 0 var(--sp-3);
+          border-radius: var(--radius); font-size: 15px; white-space: nowrap; color: var(--muted); text-decoration: none; }
+#tabs a .icon { flex: none; }
+#tabs a .label { overflow: hidden; text-overflow: ellipsis; }
+#tabs a[aria-current] { color: var(--accent-text); font-weight: 600; background: var(--raised); }
+#tabs a:is(:hover, :active) { background: var(--raised); }
+#tabs #badge { margin-left: auto; }
+#tabs:not(.open) a { justify-content: center; padding: 0; }
+#tabs:not(.open) .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#tabs:not(.open) #badge { position: absolute; top: 1px; right: 1px; line-height: 18px; box-shadow: 0 0 0 2px var(--page); }
 .badge, #badge { display: inline-block; background: var(--warn); color: var(--on-accent); border-radius: 9px; min-width: 18px; padding: 0 5px; font-size: 12px; font-weight: 700; text-align: center; }
 .typing #tabs { display: none; }
+body.typing:has(#tabs) { right: 0; }   /* as specific as the rule it undoes */
 
 /* A phone (narrow, or a phone turned sideways) has no bar: the same sections sit behind one round button (fab.js) that you can drag anywhere.
    #fab covers the screen without taking taps; its padding is the room the button keeps from each edge, which fab.js reads. */
 #fab, #fab-backdrop { display: none; }
 @media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
   #tabs { display: none; }
-  #app { padding-bottom: env(safe-area-inset-bottom); }   /* what the bar did for the home bar */
-  .typing #app { padding-bottom: 0; }
+  body:has(#tabs:not([hidden])) { right: 0; }   /* no sidebar to keep room for */
   #fab { display: block; position: fixed; inset: 0; z-index: 21; pointer-events: none; margin: 0;
          padding: calc(env(safe-area-inset-top) + var(--sp-3)) calc(env(safe-area-inset-right) + var(--sp-4))
                   calc(env(safe-area-inset-bottom) + var(--sp-4)) calc(env(safe-area-inset-left) + var(--sp-4)); }

@@ -1005,7 +1005,7 @@ Nothing moves by itself. A new task runs on this PC unless you pick the hub in *
 
 ### A PC may use the hub after your yes there
 
-- **On the hub's phone page: Control, beside Personal/Work at the top.** Each paired PC is listed by name with **Allow…** or **Take back**. It's off until
+- **On the hub's phone page: the Control section, below Usage** (in the sidebar on a computer, in the round menu button on a phone). Each paired PC is listed by name with **Allow…** or **Take back**. It's off until
   you say yes, also for PCs that were paired before. `--allow-pc ID` and `--forbid-pc ID` in the hub's terminal do the same.
 - **It allows** whoever is at that PC to start, message and stop agents on the hub, answer their permission requests (once, never for the
   whole chat), create and change its tasks, attach files, and look at the code its tasks changed.

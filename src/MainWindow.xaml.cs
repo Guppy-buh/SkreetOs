@@ -893,7 +893,7 @@ namespace SkreetOs
             if (saved != null && saved.Count > 0)
             {
                 restoringPanes = true;
-                try { foreach (var st in saved.Take(MaxPanes)) AddPane()?.ApplyState(st); }
+                try { foreach (var st in PaneState.Startup(saved, Profiles.Current, MaxPanes)) AddPane()?.ApplyState(st); }
                 finally { restoringPanes = false; }
             }
             else AddPane();

@@ -46,6 +46,10 @@ For Work, SkreetOs sets `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME` 
 terminal it starts uses Work's account folders. Sign in to each CLI once, in a SkreetOs terminal on the Work install.
 SkreetOs never copies, syncs or writes a sign-in anywhere.
 
+## Windows chat defaults
+
+Work opens Chat and uses Codex with GPT-6.3 Astra, Medium effort and Can edit in folder for new panes. On startup it puts a matching saved pane first. If none matches, it adds a pane when space allows. At the pane limit it keeps all saved chats. Personal starts new panes with Claude.
+
 ## New task defaults
 
 Each profile starts New task (on the PC, the hub and the phone) with its own agent and settings:

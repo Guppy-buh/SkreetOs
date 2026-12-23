@@ -122,7 +122,7 @@ namespace SkreetOs
         string pendingSessionId;       // chat to reopen once it shows up in the scanned history (restored panes)
 
         // Pane settings (what the old Settings panel held).
-        string tool = "claude";
+        string tool = Providers.DefaultChat(Profiles.Current);
         string modelPick;              // null = the CLI's default
         string effort;                 // null = the CLI's default
         string perm;

@@ -39,6 +39,17 @@ static class ProfileTests
 
             var home = Directory.CreateDirectory(Path.Combine(temp, "profiles", "home pc")).FullName;
             Platform.UseHome(home);
+            var claude = new PaneState { Tool = "claude" };
+            var readOnly = new PaneState { Tool = "codex", Permission = "read-only" };
+            var saved = new[] { claude, readOnly };
+            var workPanes = PaneState.Startup(saved, Profile.Work, 3);
+            var provider = Providers.Get(Providers.DefaultChat(Profile.Work));
+            Check(provider.Id == "codex" && provider.FixedDefaultModel == "gpt-6.3-astra"
+                && provider.FixedDefaultEffort == "medium" && provider.DefaultPermission == "workspace-write", "Work chat defaults");
+            Check(workPanes.Count == 3 && workPanes[0].Tool == provider.Id && workPanes.Skip(1).SequenceEqual(saved), "keep existing chats");
+            Check(PaneState.Startup(saved.Append(workPanes[0]), Profile.Work, 4).SequenceEqual(workPanes), "reuse Work chat");
+            Check(PaneState.Startup(saved, Profile.Work, 2).SequenceEqual(saved), "respect pane limit");
+            Check(Providers.DefaultChat(Profile.Personal) == "claude" && PaneState.Startup(saved, Profile.Personal, 3).SequenceEqual(saved), "Personal chat defaults");
             Unclear(home);
             var personalDb = Migration(home);
             Restart();

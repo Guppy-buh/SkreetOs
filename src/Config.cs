@@ -31,6 +31,27 @@ namespace SkreetOs
         public long? AgentId { get; set; }  // that agent's row in the history database
         public double? Scale { get; set; }  // the pane's Ctrl+wheel size (ChatPane.Scale.cs); null = 100%
         public bool Muted { get; set; }     // the voice skips this pane (ChatPane.Voice.cs)
+
+        // Reuse a matching Work pane without replacing saved sessions.
+        internal static List<PaneState> Startup(IEnumerable<PaneState> saved, Profile profile, int limit)
+        {
+            var panes = saved.Take(limit).ToList();
+            if (profile != Profile.Work) return panes;
+            var provider = Providers.Get(Providers.DefaultChat(profile));
+            int match = panes.FindIndex(p => p.Tool == provider.Id
+                && (p.Model ?? provider.FixedDefaultModel) == provider.FixedDefaultModel
+                && (p.Effort ?? provider.FixedDefaultEffort) == provider.FixedDefaultEffort
+                && (p.Permission ?? provider.DefaultPermission) == provider.DefaultPermission);
+            if (match > 0)
+            {
+                var first = panes[match];
+                panes.RemoveAt(match);
+                panes.Insert(0, first);
+            }
+            else if (match < 0 && panes.Count < limit)
+                panes.Insert(0, new PaneState { Tool = provider.Id });
+            return panes;
+        }
     }
 
     // What "New task" last used for one framework, so the next launch starts from it.

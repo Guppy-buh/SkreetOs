@@ -63,6 +63,7 @@ namespace SkreetOs
     {
         public static readonly ChatProvider[] All = { new ClaudeProvider(), new CodexProvider(), new GeminiProvider() };
         public static ChatProvider Get(string id) => All.FirstOrDefault(p => p.Id == id);
+        public static string DefaultChat(Profile profile) => profile == Profile.Work ? "codex" : "claude";
         public static bool IsChat(string id) => Get(id) != null;
         public static ChatProvider Or(string id) => Get(id) ?? All[0];
     }

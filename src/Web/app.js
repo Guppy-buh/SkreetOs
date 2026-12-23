@@ -17,7 +17,7 @@ let hub = false;                  // the page of a hub: signs in with a header
 let changes = null, diff = null;  // a task's changed files, one file's diff
 const tabKeys = [...$('tabs').querySelectorAll('a')];   // the sections, in order
 const sections = mobileNav($('tabs'), $('fab'), $('fab-backdrop'), composer);   // a phone's way between the sections, instead of the sidebar
-sideBar($('tabs'), $('side-toggle'));   // a computer's: a sidebar on the right that expands
+sideBar($('tabs'));   // a computer's: icons that slide in from the right edge
 
 // ---------------- small helpers ----------------
 // h('a.card', { href }, child, …): builds an element. Strings become text nodes.
@@ -1348,7 +1348,7 @@ document.addEventListener('paste', e => { if (view.attach && e.clipboardData?.fi
 $('back').onclick = () => location.hash = view.back;
 
 // With a keyboard: Esc goes back, Alt+1…6 opens a section, Ctrl+Enter (⌘+Enter) sends a form such as New task.
-tabKeys.forEach((a, i) => { a.setAttribute('aria-keyshortcuts', 'Alt+' + (i + 1)); if (pointer()) a.title = `${a.querySelector('.label')?.textContent || ''} (Alt+${i + 1})`; });   // the name too: a collapsed sidebar shows only icons
+tabKeys.forEach((a, i) => { a.setAttribute('aria-keyshortcuts', 'Alt+' + (i + 1)); if (pointer()) a.title = `${a.querySelector('.label')?.textContent || ''} (Alt+${i + 1})`; });   // the name too: the sidebar shows only icons
 $('back').setAttribute('aria-keyshortcuts', 'Escape');
 if (pointer()) { $('back').title = 'Back (Esc)'; $('send').title = 'Send (Enter)'; }
 $('attach').title = 'Add photos, videos or files';

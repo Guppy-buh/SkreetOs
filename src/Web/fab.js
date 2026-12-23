@@ -53,8 +53,6 @@ const fabIcons = {   // 24×24, drawn with a 2px stroke
   chat: 'M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-5 4v-4.5a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 5 4.5z',
   usage: 'M4 20h16M7 16v-4M12 16V7M17 16v-7',
   control: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
-  expand: 'M15 6l-6 6 6 6',
-  collapse: 'M9 6l6 6-6 6',
   open: 'M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z',
   close: 'M6 6l12 12M18 6L6 18',
   other: 'M12 5v14M5 12h14',
@@ -236,11 +234,13 @@ function mobileNav(tabs, root, backdrop, composer) {
   };
 }
 
-// On a computer the same sections are a sidebar on the right: icons only, or with their names once expanded. The toggle at its top
-// switches, and the choice stays after a reload. style.css lays it out (and hides it on a phone, where mobileNav() takes over).
-const sideKey = 'skreetos.side';
-function sideBar(tabs, toggle) {
-  const store = (() => { try { return localStorage; } catch { return null; } })();
+// On a computer the same sections are icons in a sidebar that stays out of sight. Resting the mouse on the right edge of the page slides
+// it in, and it goes again once the mouse has been away for a while. The Tab key brings it too. Without a mouse (a tablet) it stays.
+// style.css lays it out (and hides it on a phone, where mobileNav() takes over).
+const sideEdge = 8;      // px from the right edge that call it
+const sideWait = 200;    // ms the mouse has to stay there: just passing over doesn't count
+const sideStay = 5000;   // ms it stays once the mouse has left
+function sideBar(tabs) {
   for (const a of tabs.querySelectorAll('a')) {
     const name = [...a.childNodes].filter(n => n.nodeType === 3);
     const label = document.createElement('span');
@@ -248,17 +248,27 @@ function sideBar(tabs, toggle) {
     name.forEach(n => n.remove());
     a.prepend(fabIcon(a.hash.slice(1), 'icon'), label);
   }
-  function set(open, keep) {
-    tabs.classList.toggle('open', open);
-    document.body.classList.toggle('side-open', open);
-    toggle.setAttribute('aria-expanded', open);
-    toggle.setAttribute('aria-label', open ? 'Collapse the sidebar' : 'Expand the sidebar');
-    toggle.title = open ? 'Collapse' : 'Expand';
-    toggle.replaceChildren(fabIcon(open ? 'collapse' : 'expand'));
-    if (keep) try { store?.setItem(sideKey, open ? 'open' : 'closed'); } catch {}
+  const mouse = matchMedia('(hover: hover)');
+  let open = false, over = false, timer;
+  function set(on) { clearTimeout(timer); open = on; document.body.classList.toggle('side-open', on); }
+  function leave() {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (mouse.matches && !tabs.querySelector(':focus-visible')) set(false); }, sideStay);
   }
-  let saved = null;
-  try { saved = store?.getItem(sideKey); } catch {}
-  set(saved === 'open', false);
-  toggle.addEventListener('click', () => set(!tabs.classList.contains('open'), true));
+  function hover(on) {
+    if (on === over) return;
+    over = on;
+    clearTimeout(timer);
+    if (on && !open) timer = setTimeout(() => set(true), sideWait);
+    else if (!on && open) leave();
+  }
+  // A button held down is a selection or a drag, not a call for the sidebar.
+  document.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'touch') hover(e.clientX >= innerWidth - (open ? tabs.offsetWidth : sideEdge) && (open || !e.buttons));
+  });
+  document.documentElement.addEventListener('pointerleave', () => hover(false));
+  tabs.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) set(true); });
+  tabs.addEventListener('focusout', () => { if (open && !over) leave(); });
+  mouse.addEventListener('change', () => mouse.matches ? leave() : set(true));
+  if (!mouse.matches) set(true);
 }

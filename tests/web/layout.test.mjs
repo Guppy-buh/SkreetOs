@@ -44,12 +44,13 @@ test('Control is a tab below Usage, no longer a menu beside Personal/Work nor on
   assert.match(app, /v2\/computers\/\$\{c\.uid\}\/allow`, \{ on: false \}/);   // Take back, now on the Control tab
 });
 
-test('on a computer the sections are a sidebar on the right that expands, not a bar at the bottom', () => {
+test('on a computer the sections are icons that slide in from the right edge, not a bar at the bottom', () => {
   const css = read('style.css'), fab = read('fab.js');
-  assert.match(tabs, /<button id="side-toggle"[^>]*aria-expanded="false"/);
-  assert.match(app, /sideBar\(\$\('tabs'\), \$\('side-toggle'\)\)/);
-  assert.match(fab, /function sideBar\(tabs, toggle\)/);
+  assert.doesNotMatch(html + app + fab + css, /side-toggle/);
+  assert.match(app, /sideBar\(\$\('tabs'\)\)/);
+  assert.match(css, /#tabs \{[^}]*translate: 100%/);
+  assert.match(css, /\.side-open #tabs \{ translate: none; \}/);
   assert.match(css, /#tabs \{ position: fixed; z-index: 15; top: 0; right: 0; bottom: 0; width: var\(--side\);[^}]*flex-direction: column/);
-  assert.match(css, /body\.side-open \{ --side: \d+px; \}/);
+  assert.match(css, /body\.side-open[^{]*\{ right: var\(--side\); \}/);   // the page makes room
   assert.doesNotMatch(css, /#tabs \{[^}]*border-top/);
 });

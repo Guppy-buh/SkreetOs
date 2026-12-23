@@ -870,8 +870,8 @@ const views = {
             if (!state.options.folders.includes(folder)) state.options.folders.push(folder);   // the next live update has it too
             if (view.name === 'new') draw();
           })),
-        h('label', null, 'Title (optional)', h('input', { maxLength: 160, value: d.title, oninput: keep('title') })),
         h('div.row.wide', null, submit),
+        h('label', null, 'Title (optional)', h('input', { maxLength: 160, value: d.title, oninput: keep('title') })),
         // On Linux this page is SkreetOs's own window, so a folder it doesn't know yet can be typed in.
         there ? h('label', null, 'Project', there.projects.length ? pick('project', there.projects.map(p => [p.uid, p.name])) : h('p.note', null, `${there.name} has no projects yet. Start one there first.`))
           : o.anyFolder

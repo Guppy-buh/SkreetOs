@@ -73,6 +73,14 @@ namespace SkreetOs
                 return CommandEnd.Done("Sent");
             }
 
+            public CommandEnd ClearOrchestrator()
+            {
+                if (w.orch == null || w.orch.Busy) return CommandEnd.Refused("The orchestrator is still thinking. Try again in a moment.");
+                w.orch.Clear();
+                w.RenderOrchHistory();
+                return CommandEnd.Done("Chat cleared");
+            }
+
             public CommandEnd Move(long task, TaskState to)
             {
                 var t = SkreetStore.Shared.GetTask(task);

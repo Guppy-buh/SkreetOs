@@ -447,6 +447,7 @@ before it could start, and its result always replaces whatever the hub showed, i
 | `chat.send` (text, attachments) | waits up to 24 h (**D1**) | Queued behind a running turn, as now |
 | `task.launch` | waits up to 24 h (**D1**) | Uses the **owner's** saved model and permission mode |
 | `orchestrator.send` | waits up to 24 h (**D1**) | Refused if it's busy, as now |
+| `orchestrator.clear` | refused at once | Deletes its chat for good. Refused if it's busy |
 | `chat.stop` | refused at once | Stopping something hours later would hit another turn. Carries the turn's id |
 | `approval.answer` | refused at once | Allow once, deny, or deny and stop. Valid until the approval ends |
 | `task.create` | waits up to 7 days | Names a project uid, never a path. With "start an agent" ticked: 24 h, like `task.launch` |

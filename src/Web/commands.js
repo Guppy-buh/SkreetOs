@@ -36,7 +36,7 @@ function orders(api, pause = 1500, tries = 3) {
 }
 
 const commandNames = {
-  'chat.send': 'Message', 'chat.stop': 'Stop', 'approval.answer': 'Answer to a request', 'orchestrator.send': 'Message to the orchestrator', 'task.launch': 'Start an agent',
+  'chat.send': 'Message', 'chat.stop': 'Stop', 'approval.answer': 'Answer to a request', 'orchestrator.send': 'Message to the orchestrator', 'orchestrator.clear': 'Clear the orchestrator chat', 'task.launch': 'Start an agent',
   'task.create': 'New task', 'task.move': 'Move a task', 'task.priority': 'Change priority', 'task.pin': 'Pin or unpin', 'task.rename': 'Rename a task', 'need.resolve': 'Mark as done'
 };
 

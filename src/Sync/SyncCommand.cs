@@ -32,6 +32,7 @@ namespace SkreetOs
             new("chat.read", Week, "chat", false, false, new Arg("chat", Is.Id)),
             new("approval.answer", null, null, false, false, new Arg("approval", Is.Line), new Arg("choice", Is.Choice)),
             new("orchestrator.send", Day, null, false, false, new Arg("text", Is.Text)),
+            new("orchestrator.clear", null, null, false, false),   // forgets its chat for good, so only while you can see what it holds
             new("task.launch", Day, "task", false, false, new Arg("task", Is.Id), new Arg("provider", Is.Provider, false)),
             new("task.create", Week, "project", false, true, new Arg("project", Is.Id), new Arg("prompt", Is.Text), new Arg("title", Is.Line, false), new Arg("priority", Is.Priority, false),
                 new Arg("provider", Is.Provider, false), new Arg("launch", Is.Flag, false), new Arg("worktree", Is.Flag, false)),

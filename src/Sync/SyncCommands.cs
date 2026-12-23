@@ -25,6 +25,7 @@ namespace SkreetOs
         CommandEnd Answer(string approval, ApprovalChoice choice);
         void Read(string chatUid);
         CommandEnd AskOrchestrator(string text);
+        CommandEnd ClearOrchestrator();                                   // refused while it's thinking
         CommandEnd Move(long task, TaskState to);                         // as the person, with whatever goes with it. Inside a transaction
         Task<CommandEnd> Launch(PhoneLaunch what, PhoneCommand c);        // c.Begin after its own checks
         void Filed(long task, string prompt, bool named, bool ranked);    // a new task without an agent: what a helper model may still fill in
@@ -264,6 +265,7 @@ namespace SkreetOs
                 case "approval.answer":
                     return await Now(() => host.Answer(w["approval"], w["choice"] switch { "allow" => ApprovalChoice.AllowOnce, "stop" => ApprovalChoice.DenyAndStop, _ => ApprovalChoice.Deny }));
                 case "orchestrator.send": return await Now(() => host.AskOrchestrator(w["text"]));
+                case "orchestrator.clear": return await Now(() => host.ClearOrchestrator());
                 case "need.resolve":
                     return await Change(c, () => store.IdOfUid("needs_you", w["need"]) is not long need ? CommandEnd.Refused("That isn't there any more.")
                         : CommandEnd.Done(store.ResolveNeedsYou(need) ? "Done" : "That was already dealt with."));

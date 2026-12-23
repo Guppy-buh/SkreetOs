@@ -54,3 +54,10 @@ test('on a computer the sections are icons that slide in from the right edge, no
   assert.match(css, /body\.side-open[^{]*\{ right: var\(--side\); \}/);   // the page makes room
   assert.doesNotMatch(css, /#tabs \{[^}]*border-top/);
 });
+
+test("the orchestrator's computers and Clear chat stay in sight in a long chat, on the hub's own page and another computer's", () => {
+  const own = app.slice(app.indexOf('  chat() {'), app.indexOf('  usage() {')), other = app.slice(app.indexOf('  pplan(uid) {'), app.indexOf('  changes(id) {'));
+  assert.match(own, /nodes: \[\s*planBar\(ownUid\(\), clearOwn\(o\)\)/);
+  assert.match(other, /nodes: \[\s*planBar\(uid, clearOther\(c\)\)/);
+  assert.match(read('style.css'), /\.plan-bar \{ position: sticky; top: -4px;/);
+});

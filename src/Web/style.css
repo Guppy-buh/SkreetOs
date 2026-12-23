@@ -73,7 +73,10 @@ button.busy::after, .state.busy::before, #offline::before { content: ""; box-siz
 .start:active { opacity: .7; }
 .row { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
 .row.wide > button { flex: 1; }
-.row.chat-tools { justify-content: flex-end; margin: 0 0 var(--sp-2); }
+/* The orchestrator's computers and Clear chat: stays put while the chat scrolls under it. */
+.plan-bar { position: sticky; top: -4px; z-index: 5; display: flex; align-items: center; gap: var(--sp-2); margin: -4px -16px var(--sp-2); padding: 4px 16px; background: var(--page); border-bottom: 1px solid var(--line); }
+.plan-bar .filters { flex: 1; min-width: 0; margin: 0 0 0 -16px; padding: 2px 0 2px 16px; }
+.plan-bar > button { flex: none; margin-left: auto; }
 
 /* On a computer the sections are icons in a sidebar out of sight past the right edge, until fab.js (sideBar()) slides it in with
    .side-open. The page then makes room for it and stays centred in what's left. The names are still read out. */

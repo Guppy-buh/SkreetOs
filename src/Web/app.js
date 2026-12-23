@@ -545,6 +545,17 @@ const clearOwn = o => clearChat('clear orchestrator', o.messages.length, o.busy,
 const clearOther = c => clearChat('clear orchestrator ' + c.uid, planning.messages?.length, c.orchestratorBusy,
   b => order(b, c.uid, 'orchestrator.clear', {}), !usable(c.uid) ? controlProblem(c, c.name) : !c.online ? `${c.name} is offline` : null);
 
+// Whose orchestrator this is, the way to the others, and Clear chat. It stays at the top while the chat scrolls: the page opens at the
+// newest message, so in a long chat it would be out of sight.
+function planBar(uid, clear) {
+  const pick = c => {
+    const b = button('', c.name, () => location.hash = c.here ? 'chat' : 'pplan/' + c.uid);
+    b.setAttribute('aria-pressed', c.uid === uid);
+    return b;
+  };
+  return h('div.plan-bar', null, others().length > 0 && h('div.filters', { role: 'group', 'aria-label': 'Orchestrators' }, state.computers.map(pick)), clear);
+}
+
 // A computer's orchestrator chat.
 async function loadPlanning(c) {
   const want = planning;
@@ -752,8 +763,8 @@ const views = {
       composer: usable(uid) ? { hint: c.online ? `What should ${c.name} do?` : `Message for when ${c.name} is back`, busy: c.online && c.orchestratorBusy,
         send: text => order($('send'), uid, 'orchestrator.send', { text }, {}, 'pplan/' + uid) } : null,
       nodes: [
+        planBar(uid, clearOther(c)),
         computerHead(c), controlNote(uid),
-        h('div.row.chat-tools', null, clearOther(c)),
         planning.messages?.map(message) ?? (planning.problem ? h('p.empty', null, planning.problem) : spinner()),
         planning.messages?.length === 0 && !c.orchestratorBusy && h('p.empty', null, 'Nothing was said to it yet.'),
         c.online && c.orchestratorBusy && h('p.meta', null, h('span.dot.Working', null, 'Thinking…')),
@@ -948,9 +959,7 @@ const views = {
       title: 'Orchestrator', tab: 'chat', parts: ['orchestrator', 'computers'], follow: true,
       composer: { hint: 'What do you want done?', busy: o.busy, send: text => act($('send'), 'orchestrator', { text }) },
       nodes: [
-        h('div.row.chat-tools', null, clearOwn(o)),
-        others().length > 0 && h('p.none', null, `This is ${computer(ownUid())?.name || 'this hub'}'s orchestrator. The others:`),
-        others().length > 0 && h('div.filters', { role: 'group', 'aria-label': 'Orchestrators of other computers' }, others().map(c => button('', c.name, () => location.hash = 'pplan/' + c.uid))),
+        planBar(ownUid(), clearOwn(o)),
         o.messages.map(message),
         o.busy && h('p.meta', null, h('span.dot.Working', null, 'Thinking…')),
         !o.messages.length && !o.busy && (loaded ? h('p.empty', null, 'Describe what you want done. It files the tasks, starts the agents and keeps track.') : spinner())

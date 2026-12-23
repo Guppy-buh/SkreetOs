@@ -158,7 +158,7 @@ test('a new task that failed leaves a button that works, also when the form was 
   let done, drawn = 0;
   const page = vm.createContext({ h, state: { options: { folders: [], providers: [] }, computers: [] }, drafts: { new: { prompt: 'x', folder: 'f', provider: 'p', draft: 'd' } }, attached: {}, others: () => [], folderName: x => x, newFrom: 'tasks',
     button: () => null, pointer: () => false, filesReady: () => true, sending: new Set(), view: { name: 'new', key: 'new/' }, draw: () => drawn++, act: () => new Promise(r => done = r) });
-  vm.runInContext('globalThis.views = {' + piece("  new(what) {", '  agents() {') + '}', page);
+  vm.runInContext('globalThis.views = {' + piece("  new() {", '  agents() {') + '}', page);
   const form = () => { const f = all(page.views.new('').nodes.map(n => ({ ...n, kids: [n.kids] })), 'form')[0]; return f; };
   const button = f => all(f, 'button').at(-1), old = { isConnected: false };
   const sent = form().onsubmit({ preventDefault() {}, target: { querySelector: () => old } });

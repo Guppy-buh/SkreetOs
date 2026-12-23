@@ -3,7 +3,7 @@ using System.IO;
 
 namespace SkreetOs
 {
-    // New, empty project folders made from the phone (New agent → Add project). They all go in one place, and the phone
+    // New, empty project folders made from the phone (New task → Add project). They all go in one place, and the phone
     // only sends a name: it never says where. TaskSettings.Projects remembers them, so agents can be started there.
     internal static class ProjectFolders
     {

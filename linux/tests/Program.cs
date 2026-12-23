@@ -752,6 +752,17 @@ async Task Web()
         Check(await loop.Do(() => again.Agents.Select(a => a.ChatUid).SequenceEqual(host.Agents.Select(a => a.ChatUid)) && again.Agents.Select(a => a.ChatUid).Distinct().Count() == again.Agents.Count),
               "Each with the chat id it had");
 
+        // Clearing the orchestrator chat (SKR-5009): gone from the page and from the database, so a restart doesn't bring it back.
+        SkreetStore.Shared.AddOrchestratorMessage("user", "Plan the week");
+        SkreetStore.Shared.AddOrchestratorMessage("orchestrator", "Filed three tasks");
+        IRemoteHost talking = await loop.Do(() => new WebHost(services));
+        Check((await talking.State()).Orchestrator.Messages.Count >= 2, "The orchestrator chat is loaded");
+        var cleared = await talking.ClearOrchestrator();
+        Check(cleared.Ok && (await talking.State()).Orchestrator.Messages.Count == 0, "Clear empties the orchestrator chat: " + cleared.Message);
+        Check(SkreetStore.Shared.OrchestratorMessages().Count == 0, "And deletes it from the database");
+        IRemoteHost reopened = await loop.Do(() => new WebHost(services));
+        Check((await reopened.State()).Orchestrator.Messages.Count == 0, "It stays cleared after a restart");
+
         // Add project: a new folder that an agent can start in, also when folders can't be typed.
         App.Config.Tasks.ProjectsFolder = Folder("made");
         await loop.Do(() => host.LocalOnly = false);

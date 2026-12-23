@@ -333,6 +333,7 @@ namespace SkreetOs
                     break;
                 case "POST agents * stop": await Done(c, await host.StopAgent(id)); break;
                 case "POST orchestrator": await Done(c, await host.SendToOrchestrator(text)); break;
+                case "POST orchestrator *" when id == "clear": await Done(c, await host.ClearOrchestrator()); break;
                 case "POST needs * done": await Done(c, await host.ResolveNeed(number)); break;
                 case "POST approvals *":
                     ApprovalChoice? choice = Util.Str(body, "choice") switch

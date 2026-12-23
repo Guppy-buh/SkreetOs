@@ -475,6 +475,13 @@ namespace SkreetOs
             return Did("Sent");
         });
 
+        Task<RemoteResult> IRemoteHost.ClearOrchestrator() => loop.Do(() =>
+        {
+            if (orchestrator.Busy) return Couldnt("The orchestrator is still thinking. Try again in a moment.");
+            orchestrator.Clear();
+            return Did("Chat cleared");
+        });
+
         async Task Ask(string text)
         {
             try { await orchestrator.SendAsync(text); Refresh(); }

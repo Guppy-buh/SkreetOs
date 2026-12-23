@@ -80,6 +80,7 @@ button.busy::after, .state.busy::before, #offline::before { content: ""; box-siz
 .start { display: flex; align-items: center; justify-content: center; min-height: 48px; margin-bottom: var(--sp-3); border-radius: var(--radius-lg); background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; touch-action: manipulation; }
 .start:active { opacity: .7; }
 .row { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
+.row.chat-tools { justify-content: flex-end; margin: 0 0 var(--sp-2); }
 
 #tabs { display: flex; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
 /* Equal widths while the labels fit; on a narrow phone a longer one takes what it needs, and none wraps. */

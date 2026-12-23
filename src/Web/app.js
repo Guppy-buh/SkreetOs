@@ -15,7 +15,6 @@ let chat = null, detail = null;   // the open agent's messages, the open task's 
 let copy = null, copyDetail = null, planning = null;   // the same of another computer, and its orchestrator's messages
 let hub = false;                  // the page of a hub: signs in with a header
 let changes = null, diff = null;  // a task's changed files, one file's diff
-let past = null, transcript = null;   // a task's earlier chats (chats.js), and the one opened
 const sections = mobileNav($('tabs'), $('fab'), $('fab-backdrop'), composer);   // a phone's way between the sections, instead of the bar
 
 // ---------------- small helpers ----------------
@@ -283,53 +282,6 @@ async function loadDiff(id, file) {
   const want = diff = { id, file };
   try { want.data = await api(`${taskPath(id)}/diff?file=${encodeURIComponent(file)}`); } catch (e) { want.problem = e.message; }
   if (diff === want && view.name === 'diff') redraw();
-}
-
-// ---------------- a task's earlier chats ----------------
-// Not part of the live state: read each time the task is opened, and with Refresh. A task here goes by its number, one of
-// another computer by its uid: its chats are in the state already, and only what its orchestrator said is asked for.
-async function loadPast(id) {
-  const want = past = { id, own: past?.id === id ? past.own : null, said: past?.id === id ? past.said : null, loading: true };
-  try {
-    if (isUid(id)) want.said = await api(`v2/tasks/${encodeURIComponent(id)}/orchestrator`);
-    else want.own = await api(`tasks/${encodeURIComponent(id)}/chats`);
-    want.problem = null;
-  } catch (e) { want.problem = e.message; }
-  want.loading = false;
-  if (past === want && ['task', 'ptask', 'chats'].includes(view.name)) redraw();
-}
-
-async function loadTranscript(id, chat) {
-  const want = transcript = { id, chat, loading: true };
-  try {
-    want.data = isUid(id)   // another computer's: only its orchestrator's part comes here, its chats open as #pchat
-      ? { chat: { name: 'Orchestrator', kind: 'orchestrator' }, earlier: 0, messages: await api(`v2/tasks/${encodeURIComponent(id)}/orchestrator`), problem: null }
-      : await api(`tasks/${encodeURIComponent(id)}/transcript?chat=${encodeURIComponent(chat)}`);
-  } catch (e) { want.problem = e.message; }
-  want.loading = false;
-  if (transcript === want && view.name === 'past') redraw();
-}
-
-const pastCard = c => h('a.card.past', { href: c.href },
-  h('div.meta', null, h('span' + (c.open ? '.dot.Online' : ''), null, c.kind === 'orchestrator' ? 'Orchestrator' : c.name),
-    c.tool && c.tool !== c.name && h('span', null, c.tool), c.open && h('span', null, 'Open now'), h('span.end', { title: time(c.activeUtc) }, time(c.activeUtc))),
-  h('p.preview', null, c.preview || (c.kind === 'orchestrator' ? 'Mentions of this task' : 'No messages yet')),
-  c.count != null && h('p.meta', null, countText(c.count)));
-
-// The task page's part: the newest few, then a way to all of them. Loading, failed and empty each say so.
-function pastSection(task, few) {
-  const id = task.uid || String(task.id);
-  if (past?.id !== id) loadPast(id);
-  const lines = pastLines(task, past.own, state.otherChats, past.said), shown = few ? lines.slice(0, few) : lines;
-  const waiting = past.loading && !lines.length && (task.uid ? past.said == null : past.own == null);
-  return [
-    h('p.section', null, 'Previous chats'),
-    waiting ? spinner('Loading chats…') : shown.map(pastCard),
-    past.problem && h('div.card', { role: 'alert' }, h('p.problem', null, task.uid ? 'What the orchestrator said about it couldn’t be loaded: ' + past.problem : 'Its chats couldn’t be loaded: ' + past.problem),
-      h('div.row', null, button('', 'Try again', () => { loadPast(id); draw(); }))),
-    !waiting && !lines.length && !past.problem && h('p.none', null, 'No chats yet. Start an agent below and its chat shows up here.'),
-    few && lines.length > few && h('a.card.all', { href: '#chats/' + id }, h('h3', null, `All ${lines.length} chats`))
-  ];
 }
 
 // ---------------- usage ----------------
@@ -717,7 +669,6 @@ const views = {
         t.agents.length > 0 && h('p.section', null, 'Agents'),
         t.agents.map(a => h(a.agentId ? 'a.card' : 'div.card', { href: a.agentId && '#agent/' + a.agentId },
           h('span.dot.' + (a.tone || 'Idle'), null, a.text), !a.agentId && h('p.meta', null, 'Not open in SkreetOs'))),
-        pastSection(t, 3),
         t.branch && h('p.section', null, 'Changes'),
         t.branch && h('a.card', { href: '#changes/' + t.id }, h('h2', null, 'Review changes'), h('p.meta.mono', null, t.branch)),
         h('p.section', null, 'Move to'),
@@ -743,13 +694,12 @@ const views = {
     const d = copyDetail.data, on = usable(t.owner), running = t.agents.some(a => a.tone === 'Working' || a.tone === 'NeedsYou');
     const change = (command, args, expect) => b => order(b, t.owner, command, { task: uid, ...args }, expect == null ? {} : { expect });
     return {
-      title: t.key, tab: 'tasks', back: 'tasks', parts: ['otherTasks', 'otherChats', 'computers', 'commands'],
+      title: t.key, tab: 'tasks', back: 'tasks', parts: ['otherTasks', 'computers', 'commands'],
       nodes: [
         c && computerHead(c), h('h2', null, t.title), taskMeta(t), t.schedule && h('p.meta', null, t.schedule), controlNote(t.owner), asked(x => x.about === uid).map(commandCard),
         d?.summary && h('p.lead', null, d.summary),
         t.agents.length > 0 && h('p.section', null, 'Agents'),
         t.agents.map(a => h(a.chatUid ? 'a.card' : 'div.card', { href: a.chatUid && '#pchat/' + a.chatUid }, h('span.dot.' + (a.tone || 'Idle'), null, a.text))),
-        pastSection(t, 3),
         t.branch && h('p.section', null, on && t.worktree ? 'Changes' : 'Branch'),
         t.branch && (on && t.worktree && c.online ? h('a.card', { href: '#changes/' + uid }, h('h2', null, 'Review changes'), h('p.meta.mono', null, t.branch)) : h('p.mono.meta', null, t.branch)),
         on && t.worktree && !c.online && h('p.none', null, `Its changes can be shown while ${c.name} is online.`),
@@ -818,41 +768,6 @@ const views = {
         planning.messages?.length === 0 && !c.orchestratorBusy && h('p.empty', null, 'Nothing was said to it yet.'),
         c.online && c.orchestratorBusy && h('p.meta', null, h('span.dot.Working', null, 'Thinking…')),
         asked(x => x.owner === uid && x.command === 'orchestrator.send').map(commandCard)
-      ]
-    };
-  },
-
-  // All of a task's earlier chats, newest first, and one of them read-only.
-  chats(id) {
-    const task = isUid(id) ? state.otherTasks.find(t => t.uid === id) : state.tasks.find(t => String(t.id) === id);
-    const back = (isUid(id) ? 'ptask/' : 'task/') + id;
-    if (!task) return { title: 'Chats', tab: 'tasks', back, parts: ['tasks', 'otherTasks'], nodes: [loaded ? h('p.empty', null, "That task isn't in the queue any more.") : spinner()] };
-    return {
-      title: task.key + ' chats', tab: 'tasks', back, parts: ['tasks', 'otherTasks', 'otherChats'],
-      action: { label: 'Refresh', run: () => { loadPast(id); draw(); } },
-      nodes: [h('h2', null, task.title), pastSection(task, 0).slice(1)]
-    };
-  },
-
-  past(arg) {
-    const [id, chat = ''] = arg.split('/').map(decodeURIComponent);
-    if (transcript?.id !== id || transcript.chat !== chat) loadTranscript(id, chat);
-    const t = transcript, d = t.data, c = d?.chat, back = (isUid(id) ? 'ptask/' : 'task/') + id;
-    const task = isUid(id) ? state.otherTasks.find(x => x.uid === id) : state.tasks.find(x => String(x.id) === id);
-    return {
-      title: c?.name || 'Chat', tab: 'tasks', back, parts: [],
-      action: !t.loading && { label: 'Refresh', run: () => { loadTranscript(id, chat); draw(); } },
-      nodes: [
-        h('div.meta', null, task && h('a.mono', { href: '#' + back }, task.key), c?.tool && h('span', null, c.tool),
-          c?.startedUtc && h('span', null, 'Started ' + time(c.startedUtc)), c?.activeUtc && h('span', null, 'Last used ' + time(c.activeUtc))),
-        h('p.note', null, c?.kind === 'orchestrator' ? 'What the orchestrator said about this task. Read-only.' : 'An earlier chat. Read-only.'),
-        c?.agentId && h('a.card', { href: '#agent/' + c.agentId }, h('h3', null, 'It’s open now: go to the live chat')),
-        d?.earlier > 0 && h('p.none', null, earlierText(d.earlier)),
-        d?.messages.map(message),
-        d && !d.messages.length && h('p.empty', null, d.problem || 'This chat has no messages.'),
-        t.problem && h('div.card', { role: 'alert' }, h('p.problem', null, 'The chat couldn’t be loaded: ' + t.problem),
-          h('div.row', null, button('', 'Try again', () => { loadTranscript(id, chat); draw(); }))),
-        t.loading && spinner('Loading the chat…')
       ]
     };
   },
@@ -1115,7 +1030,7 @@ function draw() {
   if (!paired) { if (name !== 'pair') [name, rest] = ['pair', []]; }
   else if (name === 'pair' || !Object.hasOwn(views, name)) name = 'agents';   // the page it opens on
   const arg = rest.join('/'), key = name + '/' + arg, same = view.key === key;
-  if (!same) { detail = diff = copyDetail = null; if (name !== 'past') transcript = null; if (past && name !== 'chats') past = null; readNow = null; if (changes) changes.stale = true; if (usage) usage.stale = true; }   // read again each time they're opened
+  if (!same) { detail = diff = copyDetail = null; readNow = null; if (changes) changes.stale = true; if (usage) usage.stale = true; }   // read again each time they're opened
   const next = views[name](arg);
   const stick = next.follow && (!same || main.scrollHeight - main.scrollTop - main.clientHeight < 80), top = main.scrollTop;
   const open = same ? [...main.querySelectorAll('details')].map(d => d.open) : [];

@@ -13,3 +13,16 @@ linux/dist/
 linux/dist.new/
 linux/dist.old/
 dist-portable/
+
+# IDEs (Rider) and OS clutter
+.idea/
+.DS_Store
+Thumbs.db
+
+# Node (tests/web needs no packages), logs, merge and editor leftovers
+node_modules/
+*.log
+*.orig
+*.rej
+*.bak
+*.swp

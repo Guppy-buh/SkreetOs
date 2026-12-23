@@ -254,7 +254,7 @@ sudo -u skreetos-personal env -i HOME=/home/skreetos-personal XDG_RUNTIME_DIR=/r
    agents, answer approvals, change tasks and look at changed code there. What you ask while the PC is off waits on the hub. **Stop
    control from my phone** turns it off at once.
 7. The PC shows this hub's tasks and chats, and those of your other PCs of the profile. It can only look at them until you allow it to
-   use the hub: on the hub's page on your phone, open **Tasks**, scroll down to **PCs that may control this hub**, and tap **Allow…** at
+   use the hub: on the hub's page on your phone, tap **Control** beside Personal/Work at the top, and tap **Allow…** at
    that PC. Anyone at that PC can then start, message and stop agents on the hub, answer their permission requests, change its tasks
    and look at changed code. **Take back** there ends it at once. Your other PCs stay view-only in Windows; the phone can control them.
 

@@ -156,7 +156,7 @@ test('only the first answer to a request counts, also when its buttons are drawn
 
 test('a new task that failed leaves a button that works, also when the form was drawn again', async () => {
   let done, drawn = 0;
-  const page = vm.createContext({ h, state: { options: { folders: [], providers: [] }, computers: [] }, drafts: { new: { prompt: 'x', folder: 'f', provider: 'p', draft: 'd' } }, attached: {}, others: () => [], folderName: x => x,
+  const page = vm.createContext({ h, state: { options: { folders: [], providers: [] }, computers: [] }, drafts: { new: { prompt: 'x', folder: 'f', provider: 'p', draft: 'd' } }, attached: {}, others: () => [], folderName: x => x, newFrom: 'tasks',
     button: () => null, pointer: () => false, filesReady: () => true, sending: new Set(), view: { name: 'new', key: 'new/' }, draw: () => drawn++, act: () => new Promise(r => done = r) });
   vm.runInContext('globalThis.views = {' + piece("  new(what) {", '  agents() {') + '}', page);
   const form = () => { const f = all(page.views.new('').nodes.map(n => ({ ...n, kids: [n.kids] })), 'form')[0]; return f; };

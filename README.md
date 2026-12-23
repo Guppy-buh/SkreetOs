@@ -105,7 +105,7 @@ A **Codex** chat set to **Can edit in folder** never shows these cards, in Perso
 ### Your other computers
 Only when this PC is paired with a [SkreetOs hub](docs/LINUX.md) on an always-on computer, such as a Steam Machine:
 - **See** the tasks and chats of the hub and of your other PCs of the same profile, each computer in its own group with when it was last seen. They never count as this PC's own.
-- **Use the hub** from here, once you've allowed this PC on the hub's phone page (**Tasks → PCs that may control this hub**): message, start and stop its agents, answer their permission requests, change its tasks and look at changed code. **New task** then lets you choose where a task runs. The default stays this PC.
+- **Use the hub** from here, once you've allowed this PC on the hub's phone page (**Control**, beside Personal/Work at the top): message, start and stop its agents, answer their permission requests, change its tasks and look at changed code. **New task** then lets you choose where a task runs. The default stays this PC.
 - Your other PCs are view-only here. Your phone can control them. Personal and Work never see each other.
 
 ### The cat

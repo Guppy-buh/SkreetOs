@@ -75,36 +75,32 @@ button.busy::after, .state.busy::before, #offline::before { content: ""; box-siz
 .row.wide > button { flex: 1; }
 .row.chat-tools { justify-content: flex-end; margin: 0 0 var(--sp-2); }
 
-/* On a computer the sections are a sidebar on the right edge (fab.js, sideBar()): icons only, or with their names once #side-toggle
-   expands it. The page keeps --side free for it and stays centred in what's left. The names are still read out when only the icons show. */
+/* On a computer the sections are icons in a sidebar out of sight past the right edge, until fab.js (sideBar()) slides it in with
+   .side-open. The page then makes room for it and stays centred in what's left. The names are still read out. */
 :root { --side: 64px; }
-body.side-open { --side: 224px; }
-body:has(#tabs:not([hidden])) { right: var(--side); }
+body { transition: right .2s ease-out; }
+body.side-open:not(.typing):has(#tabs:not([hidden])) { right: var(--side); }
 #tabs { position: fixed; z-index: 15; top: 0; right: 0; bottom: 0; width: var(--side); display: flex; flex-direction: column; gap: 2px;
         padding: calc(env(safe-area-inset-top) + var(--sp-2)) calc(env(safe-area-inset-right) + var(--sp-2)) calc(env(safe-area-inset-bottom) + var(--sp-2)) var(--sp-2);
-        overflow: hidden auto; background: var(--page); border-left: 1px solid var(--line); }
-#side-toggle { flex: none; align-self: flex-end; width: var(--tap); padding: 0; display: grid; place-items: center; margin-bottom: var(--sp-2); color: var(--muted); }
-#tabs:not(.open) #side-toggle { align-self: center; }
-#tabs a { position: relative; flex: none; display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); padding: 0 var(--sp-3);
-          border-radius: var(--radius); font-size: 15px; white-space: nowrap; color: var(--muted); text-decoration: none; }
+        overflow: hidden auto; background: var(--page); border-left: 1px solid var(--line);
+        translate: 100%; transition: translate .2s ease-out; }
+.side-open #tabs { translate: none; }
+#tabs a { position: relative; flex: none; display: flex; align-items: center; justify-content: center; min-height: var(--tap);
+          border-radius: var(--radius); color: var(--muted); text-decoration: none; }
 #tabs a .icon { flex: none; }
-#tabs a .label { overflow: hidden; text-overflow: ellipsis; }
-#tabs a[aria-current] { color: var(--accent-text); font-weight: 600; background: var(--raised); }
+#tabs a[aria-current] { color: var(--accent-text); background: var(--raised); }
 #tabs a:is(:hover, :active) { background: var(--raised); }
-#tabs #badge { margin-left: auto; }
-#tabs:not(.open) a { justify-content: center; padding: 0; }
-#tabs:not(.open) .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-#tabs:not(.open) #badge { position: absolute; top: 1px; right: 1px; line-height: 18px; box-shadow: 0 0 0 2px var(--page); }
+#tabs .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#tabs #badge { position: absolute; top: 1px; right: 1px; line-height: 18px; box-shadow: 0 0 0 2px var(--page); }
 .badge, #badge { display: inline-block; background: var(--warn); color: var(--on-accent); border-radius: 9px; min-width: 18px; padding: 0 5px; font-size: 12px; font-weight: 700; text-align: center; }
 .typing #tabs { display: none; }
-body.typing:has(#tabs) { right: 0; }   /* as specific as the rule it undoes */
 
 /* A phone (narrow, or a phone turned sideways) has no bar: the same sections sit behind one round button (fab.js) that you can drag anywhere.
    #fab covers the screen without taking taps; its padding is the room the button keeps from each edge, which fab.js reads. */
 #fab, #fab-backdrop { display: none; }
 @media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
   #tabs { display: none; }
-  body:has(#tabs:not([hidden])) { right: 0; }   /* no sidebar to keep room for */
+  body.side-open:not(.typing):has(#tabs:not([hidden])) { right: 0; }   /* no sidebar to keep room for */
   #fab { display: block; position: fixed; inset: 0; z-index: 21; pointer-events: none; margin: 0;
          padding: calc(env(safe-area-inset-top) + var(--sp-3)) calc(env(safe-area-inset-right) + var(--sp-4))
                   calc(env(safe-area-inset-bottom) + var(--sp-4)) calc(env(safe-area-inset-left) + var(--sp-4)); }

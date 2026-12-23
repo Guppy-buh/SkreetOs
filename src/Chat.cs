@@ -56,6 +56,8 @@ namespace SkreetOs
     {
         public const string DefaultCodexModel = "gpt-6.3-astra";
         public const string DefaultCodexEffort = "medium";
+        public const string DefaultClaudeModel = "claude-opus-5-6";   // Personal's; Work leaves Claude to Claude Code's own default
+        public const string DefaultClaudeEffort = "medium";
         static readonly Regex SafeModel = new Regex(@"^[A-Za-z0-9._:\-\[\]/]{1,80}$");
 
         static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

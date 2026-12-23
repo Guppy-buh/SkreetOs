@@ -82,6 +82,10 @@ namespace SkreetOs
         public override string UnattendedPermission => "plan";
         public override string[] QuickModels { get; } = { "opus", "sonnet", "haiku", "fable" };
         public override string[] Efforts { get; } = { "low", "medium", "high", "xhigh", "max" };
+        // Personal: Opus 5.6 at medium effort when nothing else was chosen. Work: Claude Code's own default.
+        public override string FixedDefaultModel => Personal ? ChatRunner.DefaultClaudeModel : null;
+        public override string FixedDefaultEffort => Personal ? ChatRunner.DefaultClaudeEffort : null;
+        static bool Personal { get { try { return Profiles.Current == Profile.Personal; } catch (ProfileException) { return false; } } }
         public override bool ChatsPerFolder => true;
         public override bool NeedsFileFolders => true;
         public override bool HasAgents => true;
@@ -101,7 +105,8 @@ namespace SkreetOs
             foreach (var a in new[] { "-p", "--output-format", "stream-json", "--verbose" }) psi.ArgumentList.Add(a);
             // --add-dir takes several values; a "--" option always follows it, which ends the list.
             foreach (var d in t.Dirs) { psi.ArgumentList.Add("--add-dir"); psi.ArgumentList.Add(d); }
-            if (t.Effort != null) { psi.ArgumentList.Add("--effort"); psi.ArgumentList.Add(t.Effort); }
+            var effort = t.Effort ?? FixedDefaultEffort;
+            if (effort != null) { psi.ArgumentList.Add("--effort"); psi.ArgumentList.Add(effort); }
             var agent = t.Chat.AgentName;
             if (!string.IsNullOrEmpty(agent))
             {
@@ -116,7 +121,8 @@ namespace SkreetOs
             // --allowedTools takes several values; the next "--" option ends the list.
             var allow = (o.AllowTools ?? new List<string>()).Where(x => !string.IsNullOrWhiteSpace(x) && !x.StartsWith("-")).ToList();
             if (allow.Count > 0) { psi.ArgumentList.Add("--allowedTools"); foreach (var x in allow) psi.ArgumentList.Add(x); }
-            if (t.Model != null) { psi.ArgumentList.Add("--model"); psi.ArgumentList.Add(t.Model); }
+            var model = t.Model ?? FixedDefaultModel;
+            if (model != null) { psi.ArgumentList.Add("--model"); psi.ArgumentList.Add(model); }
             // Your saved facts go after Claude Code's own system prompt, on every turn. Per `claude --help`,
             // --system-prompt-snapshot is on by default: the system prompt (--append-system-prompt included) is recorded
             // on a conversation's first request and that record is sent on later requests and resumes, even when a later

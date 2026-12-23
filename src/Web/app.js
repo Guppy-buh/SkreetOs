@@ -800,9 +800,8 @@ const views = {
     };
   },
 
-  // #new files a task and can start an agent on it; #new/agent is the same form, cut down to starting one.
-  new(what) {
-    const agent = what === 'agent';
+  // #new files a task and can start an agent on it.
+  new() {
     const o = state.options, d = drafts.new ||= newDraft();
     const places = others().filter(c => c.control === 'on'), there = places.find(c => c.uid === d.computer);   // another computer; none = this one
     const gone = !!d.computer && !there;   // it was meant for one that can't be used any more: never quietly for this one instead
@@ -816,19 +815,20 @@ const views = {
     const known = h('input', { value: d.folder || '', required: true, spellcheck: false, autocapitalize: 'off', placeholder: '~/projects/app', oninput: keep('folder') });
     const files = h('div.files', { role: 'group', 'aria-label': 'Attached files', hidden: true });
     known.setAttribute('list', 'folders');   // the property is read-only
+    const submit = h('button.main' + (sending.has('new') ? '.busy' : ''), { disabled: gone || !!there && !there.projects.length || sending.has('new'), 'aria-busy': sending.has('new') && 'true', title: pointer() && 'Create task (Ctrl+Enter)' }, 'Create task');
     return {
-      title: agent ? 'New agent' : 'New task', tab: agent ? 'agents' : newFrom, back: agent ? 'agents' : newFrom, parts: [],
+      title: 'New task', tab: newFrom, back: newFrom, parts: [],
       attach: { to: d.draft, at: stored + d.draft, key: 'new', box: files },
       nodes: [h('form', { onsubmit: async e => {
         e.preventDefault();
-        const sent = [...attached.new || []], launch = agent || d.launch, here = view.key;
+        const sent = [...attached.new || []], launch = d.launch, here = view.key;
         if (sent.length && !launch) { toast('Photos go to the agent when it starts. Tick Start the agent now, or remove them.', true); return; }
         if (!filesReady(sent) || gone || sending.has('new')) return;
         const send = e.target.querySelector('button.main'), { computer: at, project, ...own } = d, ids = sent.map(f => f.id);
         sending.add('new');   // the form may be drawn again meanwhile, with a button that works
         let r;
         try { r = !there ? await act(send, 'tasks', { ...own, launch, files: ids })
-          : await order(send, there.uid, 'task.create', { project: d.project, prompt: d.prompt, title: agent ? '' : d.title, priority: agent ? '' : d.priority, provider: d.provider, launch, worktree: d.worktree },
+          : await order(send, there.uid, 'task.create', { project: d.project, prompt: d.prompt, title: d.title, priority: d.priority, provider: d.provider, launch, worktree: d.worktree },
               { files: ids, ...ids.length && { draft: d.draft } }, 'new'); }
         finally { sending.delete('new'); }
         const again = () => { if (view.name === 'new' && !send.isConnected) draw(); };   // drawn meanwhile, with its button off
@@ -839,7 +839,7 @@ const views = {
         if (view.key !== here) { again(); return; }
         filter = 'Open';
         started = r.agentId;
-        location.hash = r.agentId ? 'agent/' + r.agentId : agent ? 'agents' : 'tasks';
+        location.hash = r.agentId ? 'agent/' + r.agentId : 'tasks';
       } },
         (places.length > 0 || gone) && h('label', null, 'Computer', h('select', { onchange: e => {
           d.computer = e.target.value; d.provider = '';
@@ -848,7 +848,7 @@ const views = {
         } }, [{ uid: '', name: (state.computers.find(c => c.here)?.name || 'This hub') + ' · this hub', online: true }, ...places, ...gone ? [{ uid: d.computer, name: nameOf(d.computer) + ' · can’t be used', online: true }] : []].map(c => h('option', { value: c.uid, selected: c.uid === d.computer }, c.name + (c.online ? '' : ' · offline'))))),
         gone && h('p.problem', { role: 'alert' }, controlProblem(computer(d.computer), nameOf(d.computer)) + ' Or pick another computer.'),
         there && !there.online && h('p.note', null, `${there.name} is offline. This waits on the hub until it's back: up to a day with an agent, else a week.`),
-        h('label', null, agent ? 'First message' : 'What should be done?', h('textarea', { rows: agent ? 5 : 6, maxLength: 20000, required: true, value: d.prompt, oninput: keep('prompt') })),
+        h('label', null, 'What should be done?', h('textarea', { rows: 6, maxLength: 20000, required: true, value: d.prompt, oninput: keep('prompt') })),
         files,
         h('div.row', null,
           button('', 'Add photos', () => pickFiles('image/*')),
@@ -859,17 +859,17 @@ const views = {
             if (!state.options.folders.includes(folder)) state.options.folders.push(folder);   // the next live update has it too
             if (view.name === 'new') draw();
           })),
-        !agent && h('label', null, 'Title (optional)', h('input', { maxLength: 160, value: d.title, oninput: keep('title') })),
+        h('label', null, 'Title (optional)', h('input', { maxLength: 160, value: d.title, oninput: keep('title') })),
+        h('div.row.wide', null, submit),
         // On Linux this page is SkreetOs's own window, so a folder it doesn't know yet can be typed in.
         there ? h('label', null, 'Project', there.projects.length ? pick('project', there.projects.map(p => [p.uid, p.name])) : h('p.note', null, `${there.name} has no projects yet. Start one there first.`))
           : o.anyFolder
           ? h('label', null, 'Project folder', known, h('datalist', { id: 'folders' }, o.folders.map(f => h('option', { value: f }))))
           : h('label', null, 'Project folder', pick('folder', o.folders.map(f => [f, folderName(f) + ' · ' + f]))),
-        !agent && h('label', null, 'Priority', pick('priority', [['', 'Automatic'], ['critical', 'Critical'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']])),
+        h('label', null, 'Priority', pick('priority', [['', 'Automatic'], ['critical', 'Critical'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']])),
         h('label', null, 'Agent', pick('provider', agents.map(p => [p.id, p.name]))),
-        !agent && h('label.check', null, h('input', { type: 'checkbox', checked: d.launch, onchange: keep('launch') }), 'Start the agent now'),
-        h('label.check', null, h('input', { type: 'checkbox', checked: d.worktree, onchange: keep('worktree') }), 'Work in its own git worktree'),
-        h('div.row', null, h('button.main' + (sending.has('new') ? '.busy' : ''), { disabled: gone || !!there && !there.projects.length || sending.has('new'), 'aria-busy': sending.has('new') && 'true', title: pointer() && (agent ? 'Start agent' : 'Create task') + ' (Ctrl+Enter)' }, agent ? 'Start agent' : 'Create task')))]
+        h('label.check', null, h('input', { type: 'checkbox', checked: d.launch, onchange: keep('launch') }), 'Start the agent now'),
+        h('label.check', null, h('input', { type: 'checkbox', checked: d.worktree, onchange: keep('worktree') }), 'Work in its own git worktree'))]
     };
   },
 

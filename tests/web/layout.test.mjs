@@ -61,3 +61,21 @@ test("the orchestrator's computers and Clear chat stay in sight in a long chat, 
   assert.match(other, /nodes: \[\s*planBar\(uid, clearOther\(c\)\)/);
   assert.match(read('style.css'), /\.plan-bar \{ position: sticky; top: -4px;/);
 });
+
+test("a live update waits while you type or dictate in a field on the page, and is drawn once you leave it", async () => {
+  const from = app.indexOf('let touching = false'), code = app.slice(from, app.indexOf("addEventListener('pointerdown'", from));
+  let drawn = 0, leave;
+  const field = { matches: () => true }, link = { matches: () => false }, body = { matches: () => false };
+  const main = { contains: e => e === field || e === link, addEventListener: (type, f) => { assert.equal(type, 'focusout'); leave = f; } };
+  const document = { activeElement: field };
+  const redraw = new Function('main', 'document', 'getSelection', 'draw', code + '; return redraw;')(main, document, () => ({ isCollapsed: true }), () => drawn++);
+  redraw();
+  assert.equal(drawn, 0);
+  document.activeElement = link;
+  leave();
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal(drawn, 1);
+  document.activeElement = body;   // the message box under a chat is outside the page part that's redrawn
+  redraw();
+  assert.equal(drawn, 2);
+});

@@ -1075,9 +1075,12 @@ function draw() {
 }
 
 // A live update waits while a finger is down or text is selected: replacing the page then would eat the tap or selection.
+// Also while you're in a text field on the page: a new field in its place would cut off the iPhone keyboard's dictation.
 let touching = false, stale = false;
-function redraw() { if (touching || !getSelection().isCollapsed) stale = true; else draw(); }
+const typing = () => main.contains(document.activeElement) && document.activeElement.matches('textarea, input:not([type=checkbox])');
+function redraw() { if (touching || typing() || !getSelection().isCollapsed) stale = true; else draw(); }
 const settle = () => { if (stale) redraw(); };
+main.addEventListener('focusout', () => setTimeout(settle));   // once the next field, if any, has the focus
 addEventListener('pointerdown', () => touching = true, true);
 for (const up of ['pointerup', 'pointercancel']) addEventListener(up, () => setTimeout(() => { touching = false; settle(); }, 60), true);
 document.addEventListener('selectionchange', settle);

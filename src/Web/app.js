@@ -724,6 +724,7 @@ const views = {
     const pick = (k, items) => h('select', { onchange: keep(k) }, items.map(([v, text]) => h('option', { value: v, selected: v === d[k] }, text)));
     const known = h('input', { value: d.folder || '', required: true, spellcheck: false, autocapitalize: 'off', placeholder: '~/projects/app', oninput: keep('folder') });
     const files = h('div.files', { role: 'group', 'aria-label': 'Attached files', hidden: true });
+    const submit = h('button.main', { disabled: gone || !!there && !there.projects.length || sending.has('new') }, agent ? 'Start agent' : 'Create task');
     known.setAttribute('list', 'folders');   // the property is read-only
     return {
       title: agent ? 'New agent' : 'New task', tab: agent ? 'agents' : 'tasks', back: agent ? 'agents' : 'tasks', parts: [],
@@ -768,6 +769,7 @@ const views = {
             if (!state.options.folders.includes(folder)) state.options.folders.push(folder);   // the next live update has it too
             if (view.name === 'new') draw();
           })),
+        !agent && submit,
         !agent && h('label', null, 'Title (optional)', h('input', { maxLength: 160, value: d.title, oninput: keep('title') })),
         // On Linux this page is SkreetOs's own window, so a folder it doesn't know yet can be typed in.
         there ? h('label', null, 'Project', there.projects.length ? pick('project', there.projects.map(p => [p.uid, p.name])) : h('p.note', null, `${there.name} has no projects yet. Start one there first.`))
@@ -778,7 +780,7 @@ const views = {
         h('label', null, 'Agent', pick('provider', agents.map(p => [p.id, p.name]))),
         !agent && h('label.check', null, h('input', { type: 'checkbox', checked: d.launch, onchange: keep('launch') }), 'Start the agent now'),
         h('label.check', null, h('input', { type: 'checkbox', checked: d.worktree, onchange: keep('worktree') }), 'Work in its own git worktree'),
-        h('div.row', null, h('button.main', { disabled: gone || !!there && !there.projects.length || sending.has('new') }, agent ? 'Start agent' : 'Create task')))]
+        agent && h('div.row', null, submit))]
     };
   },
 

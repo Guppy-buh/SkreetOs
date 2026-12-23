@@ -16,6 +16,11 @@ test('it opens on Agents, also after pairing', () => {
   assert.match(app, /history\.replaceState\(null, '', '#agents'\)/);
 });
 
+test('on startup it drops the page a reload or the Home Screen app brings back, keeping only a pairing link', () => {
+  const end = app.slice(app.lastIndexOf("navigator.serviceWorker.register"));
+  assert.match(end, /if \(!location\.hash\.startsWith\('#pair='\)\) history\.replaceState\(null, '', '#agents'\);\nstart\(\);\s*$/);
+});
+
 test('the button at the top of a list starts a new task, not a new agent', () => {
   assert.match(app, /const newTask = \(\) => h\('a\.start', \{ href: '#new',[^\n]*'\+ New task'\)/);
   assert.doesNotMatch(app, /New agent'\)|newAgent\(/);

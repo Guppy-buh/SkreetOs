@@ -1383,4 +1383,7 @@ visualViewport?.addEventListener('resize', () => {
 });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});   // HTTPS (or this PC) only
+// It always opens on Agents: a reload, or a phone bringing back the Home Screen app, keeps the last page's #, so that's dropped.
+// Only a pairing link (#pair=…, which SkreetOs on Linux opens itself) is kept.
+if (!location.hash.startsWith('#pair=')) history.replaceState(null, '', '#agents');
 start();

@@ -57,6 +57,8 @@ try
     Group("Hub update fetch");
     Paths();
     Group("Path");
+    ProfileDefaults();
+    Group("Profile defaults");
     await ServerChecks.Run(temp);   // a Codex turn: cards, or none when it can edit in folder (PRO-5012)
     Group("Codex requests");
     SyncTests.Run();
@@ -149,6 +151,29 @@ static void HandedPort()
     Check(SystemdSocket.Find(null, null, null, 10, 1, "sync") == (0, -1), "Not started by systemd");
     Check(SystemdSocket.Find("10", "2", "phone:sync", 11, 10, "phone") == (2, 0), "The phone's port beside the sync port");
     Check(SystemdSocket.Take("sync", "phone") is [null, null], "Without systemd there are none");
+}
+
+// Each profile's New task defaults (PRO-5026), applied once; what you choose afterwards stays.
+void ProfileDefaults()
+{
+    var personal = new TaskSettings();
+    personal.ApplyProfileDefaults(Profile.Personal);
+    var c = personal.For("claude");
+    Check(personal.Provider == "claude" && c.Model == "claude-opus-5-6" && c.Effort == "medium" && c.Permission == "auto", "Personal: Claude Code, Opus 5.6, medium, Auto");
+    var work = new TaskSettings { Provider = "claude" };
+    work.ApplyProfileDefaults(Profile.Work);
+    var x = work.For("codex");
+    Check(work.Provider == "codex" && x.Model == "gpt-6.3-astra" && x.Effort == "medium" && x.Permission == "workspace-write", "Work: Codex, GPT-6.3 Astra, medium, Can edit in folder");
+    work.Provider = "claude"; x.Effort = "high";
+    work.ApplyProfileDefaults(Profile.Work);
+    var again = JsonSerializer.Deserialize<TaskSettings>(JsonSerializer.Serialize(work));
+    again.ApplyProfileDefaults(Profile.Work);
+    Check(work.Provider == "claude" && x.Effort == "high" && again.Provider == "claude" && again.For("codex").Effort == "high", "applied once: later choices stay, also after saving");
+    Check(Providers.Get("claude").FixedDefaultModel == "claude-opus-5-6" && Providers.Get("claude").FixedDefaultEffort == "medium", "Personal's Claude defaults to Opus 5.6 at medium");
+    var psi = new ProcessStartInfo();
+    Providers.Get("claude").Build(psi, new TurnPlan { Options = new TurnOptions(), Chat = new ChatSession(), Dirs = new List<string>(), Prompt = "hi" });
+    var a = psi.ArgumentList.ToList();
+    Check(a[a.IndexOf("--model") + 1] == "claude-opus-5-6" && a[a.IndexOf("--effort") + 1] == "medium" && a[a.IndexOf("--permission-mode") + 1] == "manual", "a Claude turn with nothing chosen: " + string.Join(' ', a));
 }
 
 void Paths()

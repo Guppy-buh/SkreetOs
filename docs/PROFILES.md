@@ -46,6 +46,19 @@ For Work, SkreetOs sets `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME` 
 terminal it starts uses Work's account folders. Sign in to each CLI once, in a SkreetOs terminal on the Work install.
 SkreetOs never copies, syncs or writes a sign-in anywhere.
 
+## New task defaults
+
+Each profile starts New task (on the PC, the hub and the phone) with its own agent and settings:
+
+| | Agent | Model | Effort | Permission |
+|---|---|---|---|---|
+| Personal | Claude Code | Opus 5.6 (`claude-opus-5-6`) | Medium | Auto |
+| Work | Codex | GPT-6.3 Astra | Medium | Can edit in folder |
+
+They're set once, when a version with them first starts (`"Defaults"` under `Tasks` in `config.json` records it). After
+that, whatever you choose is kept. On Personal, a Claude chat with no model or effort chosen also uses Opus 5.6 at medium;
+Work leaves that to Claude Code. Opus 5.6 needs Claude Code 2.1.354 or later.
+
 ## How it keeps them apart
 
 The profile is written in four places, and they all have to agree:

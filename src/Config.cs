@@ -52,6 +52,28 @@ namespace SkreetOs
         public bool RailPinned { get; set; }                // the task queue stays out instead of hiding (MainWindow.TitleBar.cs)
         public Dictionary<string, LaunchPrefs> Launch { get; set; } = new();
         public Dictionary<string, string> CleanerSkipped { get; set; } = new();   // task key → how it was when you clicked Keep (MainWindow.TaskCare.cs)
+        public int Defaults { get; set; }                   // which version of the profile's New task defaults was applied (PRO-5026)
+
+        // Each profile's New task defaults, applied once; after that, whatever you choose stays.
+        // Personal: Claude Code, Opus 5.6, medium effort, Auto. Work: Codex, GPT-6.3 Astra, medium effort, Can edit in folder.
+        internal const int DefaultsVersion = 1;
+        internal void ApplyProfileDefaults(Profile p)
+        {
+            if (Defaults >= DefaultsVersion) return;
+            Launch ??= new();
+            if (p == Profile.Work)
+            {
+                Provider = "codex";
+                Launch["codex"] = new LaunchPrefs { Model = ChatRunner.DefaultCodexModel, Effort = ChatRunner.DefaultCodexEffort, Permission = "workspace-write" };
+            }
+            else
+            {
+                Provider = "claude";
+                Launch["claude"] = new LaunchPrefs { Model = ChatRunner.DefaultClaudeModel, Effort = ChatRunner.DefaultClaudeEffort, Permission = "auto" };
+            }
+            Defaults = DefaultsVersion;
+        }
+
         public LaunchPrefs For(string provider)
         {
             if (!Launch.TryGetValue(provider ?? "", out var p)) { p = new LaunchPrefs(); Launch[provider ?? ""] = p; }
@@ -348,6 +370,8 @@ namespace SkreetOs
 #endif
             c.Helpers ??= new HelperSettings();
             c.Helpers.Normalize();
+            c.Tasks ??= new TaskSettings();
+            c.Tasks.ApplyProfileDefaults(Profiles.Current);
             c.Worktrees ??= new WorktreeSettings();
             c.Remote ??= new RemoteSettings();
             c.Remote.Listen = RemoteNetwork.Mode(c.Remote.Listen);

@@ -7,13 +7,12 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../../src/Web/fab.js', import.meta.url), 'utf8');
 function load() {
   const page = vm.createContext({});
-  vm.runInContext(source + '\nglobalThis.it = { fabBounds, fabClamp, fabSnap, fabPoint, fabRead, fabSave, fabIsDrag, fabMenuPlace, fabKey };', page);
+  vm.runInContext(source + '\nglobalThis.it = { fabBounds, fabClamp, fabSnap, fabPoint, fabDefault, fabIsDrag, fabMenuPlace };', page);
   return page.it;
 }
 const plain = o => JSON.parse(JSON.stringify(o));   // objects made in the vm have another Object prototype
 const phone = { width: 390, height: 844 };
 const inset = { top: 59, right: 16, bottom: 50, left: 16 };   // notch and home bar + margin
-const store = (start = {}) => { const m = new Map(Object.entries(start)); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), m }; };
 
 test('the button stays inside the screen and its safe area, and above the composer', () => {
   const { fabBounds, fabClamp } = load();
@@ -41,17 +40,12 @@ test('let go, it settles against the nearer side at the same height, and lands t
   assert.deepEqual(plain(fabPoint({ side: 'left', t: 7 }, b)), { x: 16, y: b.maxY }, 'a share past the end is clamped');
 });
 
-test('where it was is kept, and anything odd in storage means bottom right', () => {
-  const { fabRead, fabSave, fabKey } = load();
-  assert.deepEqual(plain(fabRead(store())), { side: 'right', t: 1 });
-  assert.deepEqual(plain(fabRead(null)), { side: 'right', t: 1 });
-  for (const bad of ['{', '"x"', '{"side":"top","t":0.5}', '{"side":"left","t":"a"}', 'null'])
-    assert.deepEqual(plain(fabRead(store({ [fabKey]: bad }))), { side: 'right', t: 1 }, bad);
-  const s = store();
-  fabSave(s, { side: 'left', t: 0.25 });
-  assert.deepEqual(plain(fabRead(s)), { side: 'left', t: 0.25 });
-  assert.deepEqual(plain(fabRead(store({ [fabKey]: '{"side":"left","t":3}' }))), { side: 'left', t: 1 });
-  fabSave({ setItem() { throw new Error('quota'); } }, { side: 'left', t: 0 });   // private browsing: no harm done
+test('whenever the app opens it starts at the bottom right, above the composer if it shows', () => {
+  const { fabBounds, fabPoint, fabDefault } = load();
+  const b = fabBounds(phone, inset, 56);
+  assert.deepEqual(plain(fabPoint(fabDefault, b)), { x: b.maxX, y: b.maxY });
+  const above = fabBounds(phone, inset, 56, 700);
+  assert.deepEqual(plain(fabPoint(fabDefault, above)), { x: above.maxX, y: 700 - 56 });
 });
 
 test('a finger that wanders a little is still a tap', () => {

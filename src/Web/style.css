@@ -119,7 +119,9 @@ body.typing:has(#tabs) { right: 0; }   /* as specific as the rule it undoes */
 #fab-button { position: fixed; left: 0; top: 0; translate: var(--x, -200px) var(--y, -200px); width: 56px; height: 56px; padding: 0; display: grid; place-items: center;
               pointer-events: auto; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent);
               box-shadow: 0 6px 18px rgb(0 0 0 / .32), 0 2px 5px rgb(0 0 0 / .22); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
-              transition: translate .28s cubic-bezier(.2, .8, .2, 1), scale .12s, box-shadow .2s; }
+              visibility: hidden; transition: scale .12s, box-shadow .2s; }
+/* Hidden, and not gliding, until fab.js has put it in its first spot (.placed): it never slides in from the corner as the app opens. */
+#fab-button.placed { visibility: visible; transition: translate .28s cubic-bezier(.2, .8, .2, 1), scale .12s, box-shadow .2s; }
 #fab-button.dragging { transition: scale .12s, box-shadow .2s; scale: 1.06; box-shadow: 0 12px 28px rgb(0 0 0 / .36), 0 4px 8px rgb(0 0 0 / .24); }
 #fab-button:active { opacity: 1; transform: none; scale: .92; }
 #fab-button.dragging:active { scale: 1.06; }

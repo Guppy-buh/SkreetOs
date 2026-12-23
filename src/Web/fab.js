@@ -1,9 +1,9 @@
 'use strict';
 // On a phone the sections (the links in #tabs, which a wider screen shows as a sidebar: sideBar() at the end) sit behind one round button that floats over the page.
-// Drag it anywhere: it settles against the nearer side and stays there after a reload. Tap it for a menu of the sections. style.css decides
+// Drag it anywhere: it settles against the nearer side. Each time the app opens it starts at the bottom right. Tap it for a menu of the sections. style.css decides
 // when it shows (#fab is display: none otherwise). The geometry is plain functions, so tests/web/fab.test.mjs runs them without a page.
 
-const fabKey = 'skreetos.fab';
+const fabKey = 'skreetos.fab';   // where it used to be saved; the app no longer keeps it, and clears what an older version left
 const fabSlop = 8;   // px a finger may wander before a tap counts as a drag
 
 // Where the button's top-left corner may go. view: { width, height }; inset: the room to keep at each edge (safe area + margin);
@@ -24,15 +24,7 @@ function fabSnap(p, b) {
 }
 const fabPoint = (spot, b) => ({ x: spot.side === 'left' ? b.minX : b.maxX, y: b.minY + clampTo(spot.t, 0, 1) * (b.maxY - b.minY) });
 
-const fabDefault = { side: 'right', t: 1 };   // bottom right
-function fabRead(storage) {
-  try {
-    const s = JSON.parse(storage?.getItem(fabKey));
-    if ((s?.side === 'left' || s?.side === 'right') && Number.isFinite(s.t)) return { side: s.side, t: clampTo(s.t, 0, 1) };
-  } catch {}
-  return { ...fabDefault };
-}
-function fabSave(storage, spot) { try { storage?.setItem(fabKey, JSON.stringify(spot)); } catch {} }   // private browsing may refuse
+const fabDefault = { side: 'right', t: 1 };   // bottom right: where it is whenever the app opens
 
 const fabIsDrag = (dx, dy) => Math.hypot(dx, dy) > fabSlop;
 
@@ -78,8 +70,8 @@ function fabIcon(name, cls) {
 
 // tabs: the bar's <nav>, whose links are the sections. root: the empty #fab. backdrop: #fab-backdrop. composer: the button stays above it while it shows.
 function mobileNav(tabs, root, backdrop, composer) {
-  const store = (() => { try { return localStorage; } catch { return null; } })();
-  let spot = fabRead(store), open = false, at = null;
+  try { localStorage.removeItem(fabKey); } catch {}
+  let spot = { ...fabDefault }, open = false, at = null;
 
   const button = document.createElement('button');
   button.id = 'fab-button'; button.type = 'button';
@@ -123,9 +115,12 @@ function mobileNav(tabs, root, backdrop, composer) {
     return fabBounds(view, inset(), button.offsetWidth, composer.hidden ? null : composer.getBoundingClientRect().top - 8);
   }
   function put(p) {
+    const first = !at;
     at = p;
     button.style.setProperty('--x', p.x + 'px');
     button.style.setProperty('--y', p.y + 'px');
+    // The first spot is taken at once: gliding there from where it waited off screen looked like it slid across the page as the app opened.
+    if (first) { void button.offsetWidth; button.classList.add('placed'); }
   }
   function place() {
     if (!shown()) { if (open) toggle(false, false); return; }
@@ -190,8 +185,7 @@ function mobileNav(tabs, root, backdrop, composer) {
     }
     if (!moved) { if (e.type === 'pointerup') toggle(); return; }
     button.classList.remove('dragging');
-    spot = fabSnap(at, bounds());
-    fabSave(store, spot);
+    spot = fabSnap(at, bounds());   // until the app is next opened
     put(fabPoint(spot, bounds()));
   }
   button.addEventListener('pointerup', drop);

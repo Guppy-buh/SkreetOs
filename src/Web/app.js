@@ -15,7 +15,9 @@ let chat = null, detail = null;   // the open agent's messages, the open task's 
 let copy = null, copyDetail = null, planning = null;   // the same of another computer, and its orchestrator's messages
 let hub = false;                  // the page of a hub: signs in with a header
 let changes = null, diff = null;  // a task's changed files, one file's diff
-const sections = mobileNav($('tabs'), $('fab'), $('fab-backdrop'), composer);   // a phone's way between the sections, instead of the bar
+const tabKeys = [...$('tabs').querySelectorAll('a')];   // the sections, in order
+const sections = mobileNav($('tabs'), $('fab'), $('fab-backdrop'), composer);   // a phone's way between the sections, instead of the sidebar
+sideBar($('tabs'), $('side-toggle'));   // a computer's: a sidebar on the right that expands
 
 // ---------------- small helpers ----------------
 // h('a.card', { href }, child, …): builds an element. Strings become text nodes.
@@ -368,10 +370,8 @@ function allowPc(c) {
   no.focus();
 }
 
-// The Control menu beside Personal/Work: each paired PC with Allow… or Take back. draw() fills it while it's open.
-let controlOpen = false;
+// The Control tab, below Usage: each paired PC with Allow… or Take back.
 const controlNodes = () => [
-  h('h2', null, 'PCs that may control this hub'),
   h('p.lead', null, `A PC you allow here can ${allowMeans}. Anyone who uses that PC can do that, so allow only PCs you trust. Every PC starts as not allowed, also after it's paired again.`),
   others().map(c => h('div.card', null,
     h('div.meta', null, h('span.dot.' + (c.online ? 'Online' : 'Idle'), null, c.online ? 'Online' : 'Offline'), h('span.end', null, c.allowed ? 'May control this hub' : 'Can only look')),
@@ -379,24 +379,8 @@ const controlNodes = () => [
     h('div.row', null, c.allowed ? button('.bad', 'Take back', b => act(b, `v2/computers/${c.uid}/allow`, { on: false })) : button('', 'Allow…', () => allowPc(c))))),
   allowedPcs().length > 0 && h('p.note', null, 'Taking it back works at once. What that PC asked for and hasn’t started yet is cancelled; an agent that’s already working goes on.')];
 
-// Shown only when a PC is paired with this hub, as the Control section was.
-function drawControl() {
-  const b = $('control'), menu = $('control-menu');
-  b.hidden = !paired || !others().length;
-  if (b.hidden) controlOpen = false;
-  b.setAttribute('aria-expanded', String(controlOpen));
-  menu.hidden = !controlOpen;
-  if (!controlOpen) { menu.replaceChildren(); return; }
-  const all = () => [...menu.querySelectorAll('button')], focused = all().indexOf(document.activeElement);
-  menu.replaceChildren(...controlNodes().flat(Infinity).filter(n => n));
-  if (focused >= 0) (all()[focused] || all().at(-1))?.focus({ preventScroll: true });
-}
-function toggleControl(open = !controlOpen, focus = true) {
-  if (open === controlOpen) return;
-  controlOpen = open;
-  drawControl();
-  if (focus) (open ? $('control-menu').querySelector('button') : $('control'))?.focus();
-}
+// The tab shows only when a PC is paired with this hub, as the Control section did.
+const controlTab = $('tabs').querySelector('a[href="#control"]');
 
 const usable = uid => computer(uid)?.control === 'on';
 // Why it can't be used from here, or that what you do has to wait. Nothing when it's simply there.
@@ -984,6 +968,13 @@ const views = {
     };
   },
 
+  control() {
+    return {
+      title: 'Control', tab: 'control', parts: ['computers'],
+      nodes: others().length ? controlNodes() : [h('p.empty', null, 'No PC is paired with this hub yet. Once one is, you can let it control this hub here.')]
+    };
+  },
+
   pair(code) {
     const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
     const linux = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
@@ -1049,7 +1040,8 @@ function draw() {
   if (next.action) $('action').textContent = next.action.label;
   busy($('action'), !!next.action?.busy);   // reading again: its spinner says so
   $('tabs').hidden = $('fab').hidden = !paired;
-  for (const a of $('tabs').children) a.hash === '#' + next.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  controlTab.hidden = !paired || !others().length;
+  for (const a of tabKeys) a.hash === '#' + next.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   sections.current('#' + next.tab);
 
   composer.hidden = !next.composer;
@@ -1064,7 +1056,6 @@ function draw() {
   if (Math.abs(main.scrollTop - to) > 1) main.scrollTop = to;
   if (!same && paired) main.focus({ preventScroll: true });
   sections.place();   // above the composer, if it came
-  drawControl();
   tick();
 }
 
@@ -1138,7 +1129,7 @@ function connect(all) {
     if (/needs|approvals|commands/i.test(part)) badge();
     const first = part === 'options' && !loaded;   // options come last in the first batch: everything is here now
     if (first) loaded = true;
-    if (first || view.parts.includes(part) || controlOpen && part === 'computers') soon();
+    if (first || view.parts.includes(part) || part === 'computers' && controlTab.hidden === others().length > 0) soon();   // the Control tab comes or goes
   }, why => { if (s === source) reconnect(why); });
 }
 
@@ -1350,28 +1341,23 @@ document.addEventListener('paste', e => { if (view.attach && e.clipboardData?.fi
 
 $('back').onclick = () => location.hash = view.back;
 
-// With a keyboard: Esc goes back, Alt+1…5 opens a section, Ctrl+Enter (⌘+Enter) sends a form such as New task.
-const tabKeys = [...$('tabs').children];
-tabKeys.forEach((a, i) => { a.setAttribute('aria-keyshortcuts', 'Alt+' + (i + 1)); if (pointer()) a.title = 'Alt+' + (i + 1); });
+// With a keyboard: Esc goes back, Alt+1…6 opens a section, Ctrl+Enter (⌘+Enter) sends a form such as New task.
+tabKeys.forEach((a, i) => { a.setAttribute('aria-keyshortcuts', 'Alt+' + (i + 1)); if (pointer()) a.title = `${a.querySelector('.label')?.textContent || ''} (Alt+${i + 1})`; });   // the name too: a collapsed sidebar shows only icons
 $('back').setAttribute('aria-keyshortcuts', 'Escape');
 if (pointer()) { $('back').title = 'Back (Esc)'; $('send').title = 'Send (Enter)'; }
 $('attach').title = 'Add photos, videos or files';
 document.addEventListener('keydown', e => {
-  if (e.defaultPrevented || e.isComposing || controlOpen || document.querySelector('dialog[open]')) return;   // a dialog and the Control menu have their own Esc
+  if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return;   // a dialog has its own Esc
   const field = e.target.closest?.('input, textarea, select');
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && field?.form && field.form !== composer) { e.preventDefault(); field.form.requestSubmit(); return; }
   if (e.key === 'Escape' && view.back && !(field && field.value)) { e.preventDefault(); location.hash = view.back; return; }
   if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && paired && /^Digit[1-9]$/.test(e.code)) {
     const a = tabKeys[+e.code.slice(5) - 1];
-    if (a) { e.preventDefault(); location.hash = a.hash; }
+    if (a && !a.hidden) { e.preventDefault(); location.hash = a.hash; }
   }
 });
 $('action').onclick = () => view.action.run();
-$('control').onclick = () => toggleControl();
-// It closes on Escape, on a tap outside it, and when the page changes. Not while Allow… asks over it.
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && controlOpen && !document.querySelector('dialog[open]')) { e.preventDefault(); toggleControl(false); } });
-document.addEventListener('pointerdown', e => { if (controlOpen && !e.target.closest('#control, #control-menu, dialog')) toggleControl(false, false); });
-addEventListener('hashchange', () => { toggleControl(false, false); draw(); });
+addEventListener('hashchange', draw);
 
 // The iPhone's keyboard covers the page instead of shrinking it: fit the app to what's left.
 visualViewport?.addEventListener('resize', () => {

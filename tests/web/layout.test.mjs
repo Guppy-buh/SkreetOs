@@ -1,4 +1,4 @@
-// src/Web/index.html and app.js: which page opens first, the New task button and the Control menu. `node --test tests/web`.
+// src/Web/index.html and app.js: which page opens first, the New task button, the Control tab and the sidebar. `node --test tests/web`.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -6,9 +6,11 @@ import { readFileSync } from 'node:fs';
 const read = name => readFileSync(new URL('../../src/Web/' + name, import.meta.url), 'utf8');
 const html = read('index.html'), app = read('app.js');
 
-test('Agents is the first section, in the bar and so in the phone menu (fab.js reads the bar)', () => {
-  const tabs = html.slice(html.indexOf('<nav id="tabs"'), html.indexOf('</nav>'));
-  assert.deepEqual([...tabs.matchAll(/href="#(\w+)"/g)].map(m => m[1]), ['agents', 'tasks', 'needs', 'chat', 'usage']);
+const tabs = html.slice(html.indexOf('<nav id="tabs"'), html.indexOf('</nav>'));
+
+test('Agents is the first section and Control the last, below Usage, in the sidebar and so in the phone menu (fab.js reads the sidebar)', () => {
+  assert.deepEqual([...tabs.matchAll(/href="#(\w+)"/g)].map(m => m[1]), ['agents', 'tasks', 'needs', 'chat', 'usage', 'control']);
+  assert.match(tabs, /<a href="#control" hidden>Control<\/a>/);   // until a PC is paired
 });
 
 test('it opens on Agents, also after pairing', () => {
@@ -28,12 +30,26 @@ test('the button at the top of a list starts a new task, not a new agent', () =>
   assert.match(agents, /nodes: \[newTask\(\)/);
 });
 
-test('Control is a menu beside Personal/Work, and no longer on the Tasks page', () => {
+test('Control is a tab below Usage, no longer a menu beside Personal/Work nor on the Tasks page', () => {
   const top = html.slice(html.indexOf('<header id="top">'), html.indexOf('</header>'));
-  assert.match(top, /id="profile"[^\n]*\n\s*<button id="control"[^>]*aria-controls="control-menu"/);
-  assert.match(html, /id="control-menu" role="dialog"/);
+  assert.doesNotMatch(top, /control/);
+  assert.doesNotMatch(html, /control-menu/);
+  assert.doesNotMatch(app, /controlOpen|toggleControl|\$\('control'\)/);
+  const control = app.slice(app.indexOf('  control() {'), app.indexOf('  pair(code) {'));
+  assert.match(control, /title: 'Control', tab: 'control', parts: \['computers'\]/);
+  assert.match(app, /controlTab\.hidden = !paired \|\| !others\(\)\.length;/);
   const tasks = app.slice(app.indexOf('  tasks() {'), app.indexOf('  task(id) {'));
   assert.doesNotMatch(tasks, /Control|allowLink|#pcs/);
   assert.doesNotMatch(app, /\n {2}pcs\(\) \{/);
-  assert.match(app, /v2\/computers\/\$\{c\.uid\}\/allow`, \{ on: false \}/);   // Take back, now in the menu
+  assert.match(app, /v2\/computers\/\$\{c\.uid\}\/allow`, \{ on: false \}/);   // Take back, now on the Control tab
+});
+
+test('on a computer the sections are a sidebar on the right that expands, not a bar at the bottom', () => {
+  const css = read('style.css'), fab = read('fab.js');
+  assert.match(tabs, /<button id="side-toggle"[^>]*aria-expanded="false"/);
+  assert.match(app, /sideBar\(\$\('tabs'\), \$\('side-toggle'\)\)/);
+  assert.match(fab, /function sideBar\(tabs, toggle\)/);
+  assert.match(css, /#tabs \{ position: fixed; z-index: 15; top: 0; right: 0; bottom: 0; width: var\(--side\);[^}]*flex-direction: column/);
+  assert.match(css, /body\.side-open \{ --side: \d+px; \}/);
+  assert.doesNotMatch(css, /#tabs \{[^}]*border-top/);
 });

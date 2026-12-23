@@ -1,5 +1,5 @@
 'use strict';
-// On a phone the sections (the links in #tabs, which a wider screen shows as a bar) sit behind one round button that floats over the page.
+// On a phone the sections (the links in #tabs, which a wider screen shows as a sidebar: sideBar() at the end) sit behind one round button that floats over the page.
 // Drag it anywhere: it settles against the nearer side and stays there after a reload. Tap it for a menu of the sections. style.css decides
 // when it shows (#fab is display: none otherwise). The geometry is plain functions, so tests/web/fab.test.mjs runs them without a page.
 
@@ -60,6 +60,9 @@ const fabIcons = {   // 24×24, drawn with a 2px stroke
   needs: 'M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0',
   chat: 'M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-5 4v-4.5a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 5 4.5z',
   usage: 'M4 20h16M7 16v-4M12 16V7M17 16v-7',
+  control: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
+  expand: 'M15 6l-6 6 6 6',
+  collapse: 'M9 6l6 6-6 6',
   open: 'M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z',
   close: 'M6 6l12 12M18 6L6 18',
   other: 'M12 5v14M5 12h14',
@@ -87,11 +90,13 @@ function mobileNav(tabs, root, backdrop, composer) {
 
   const menu = document.createElement('ul');
   menu.id = 'fab-menu'; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Sections');
-  const items = [...tabs.querySelectorAll('a')].map((a, i) => {
+  const sources = [...tabs.querySelectorAll('a')];
+  const items = sources.map((a, i) => {
     const name = [...a.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
     const link = document.createElement('a');
     link.href = a.hash; link.setAttribute('role', 'menuitem'); link.tabIndex = -1;
     link.style.setProperty('--i', i);
+    link.source = a;   // a section the bar hides (Control, with no PC paired) is left out here too: current() follows it
     const label = document.createElement('span');
     label.className = 'label'; label.textContent = name;
     const icon = document.createElement('span');
@@ -100,11 +105,12 @@ function mobileNav(tabs, root, backdrop, composer) {
     if (a.querySelector('#badge')) { const b = document.createElement('span'); b.className = 'badge'; b.hidden = true; link.append(b); link.dataset.badge = ''; }
     link.addEventListener('click', () => toggle(false, false));   // the address changes, draw() moves the focus to the new page
     const li = document.createElement('li');
-    li.setAttribute('role', 'none'); li.append(link);
+    li.setAttribute('role', 'none'); li.hidden = a.hidden; li.append(link);
     menu.append(li);
     return link;
   });
   root.append(menu, button);
+  const shownItems = () => items.filter(a => !a.parentNode.hidden);
 
   const shown = () => !root.hidden && getComputedStyle(root).display !== 'none';
   // The safe area and margin come from #fab's own padding (style.css), so env() stays in CSS.
@@ -145,7 +151,7 @@ function mobileNav(tabs, root, backdrop, composer) {
     root.classList.toggle('open', open);
     backdrop.classList.toggle('open', open);
     button.setAttribute('aria-expanded', open);
-    if (open) (items.find(a => a.hasAttribute('aria-current')) || items[0])?.focus({ preventScroll: true });
+    if (open) (shownItems().find(a => a.hasAttribute('aria-current')) || shownItems()[0])?.focus({ preventScroll: true });
     else if (refocus && (root.contains(document.activeElement) || document.activeElement === document.body)) button.focus({ preventScroll: true });
     label();
   }
@@ -199,14 +205,15 @@ function mobileNav(tabs, root, backdrop, composer) {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
     toggle(true);
-    items[e.key === 'ArrowUp' ? items.length - 1 : 0]?.focus();
+    const list = shownItems();
+    list[e.key === 'ArrowUp' ? list.length - 1 : 0]?.focus();
   });
   menu.addEventListener('keydown', e => {
-    const i = items.indexOf(document.activeElement), n = items.length;
+    const list = shownItems(), i = list.indexOf(document.activeElement), n = list.length;
     const go = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: n - 1 }[e.key];
-    if (go !== undefined) { e.preventDefault(); items[(go + n) % n].focus(); }
+    if (go !== undefined) { e.preventDefault(); list[(go + n) % n].focus(); }
     else if (e.key === 'Tab') toggle(false, false);
-    else if (e.key === ' ' && i >= 0) { e.preventDefault(); items[i].click(); }
+    else if (e.key === ' ' && i >= 0) { e.preventDefault(); list[i].click(); }
   });
   document.addEventListener('keydown', e => { if (open && e.key === 'Escape') { e.preventDefault(); toggle(false); } });
   backdrop.addEventListener('click', () => toggle(false));
@@ -219,7 +226,13 @@ function mobileNav(tabs, root, backdrop, composer) {
   return {
     place,
     close: () => toggle(false, false),
-    current(hash) { for (const a of items) a.hash === hash ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); },
+    current(hash) {
+      for (const a of items) {
+        a.hash === hash ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+        a.parentNode.hidden = a.source.hidden;
+      }
+      if (open) placeMenu();
+    },
     badge(n) {
       waiting = n;
       count.hidden = !n; count.textContent = n > 99 ? '99+' : n;
@@ -227,4 +240,31 @@ function mobileNav(tabs, root, backdrop, composer) {
       label();
     },
   };
+}
+
+// On a computer the same sections are a sidebar on the right: icons only, or with their names once expanded. The toggle at its top
+// switches, and the choice stays after a reload. style.css lays it out (and hides it on a phone, where mobileNav() takes over).
+const sideKey = 'skreetos.side';
+function sideBar(tabs, toggle) {
+  const store = (() => { try { return localStorage; } catch { return null; } })();
+  for (const a of tabs.querySelectorAll('a')) {
+    const name = [...a.childNodes].filter(n => n.nodeType === 3);
+    const label = document.createElement('span');
+    label.className = 'label'; label.textContent = name.map(n => n.textContent).join('').trim();
+    name.forEach(n => n.remove());
+    a.prepend(fabIcon(a.hash.slice(1), 'icon'), label);
+  }
+  function set(open, keep) {
+    tabs.classList.toggle('open', open);
+    document.body.classList.toggle('side-open', open);
+    toggle.setAttribute('aria-expanded', open);
+    toggle.setAttribute('aria-label', open ? 'Collapse the sidebar' : 'Expand the sidebar');
+    toggle.title = open ? 'Collapse' : 'Expand';
+    toggle.replaceChildren(fabIcon(open ? 'collapse' : 'expand'));
+    if (keep) try { store?.setItem(sideKey, open ? 'open' : 'closed'); } catch {}
+  }
+  let saved = null;
+  try { saved = store?.getItem(sideKey); } catch {}
+  set(saved === 'open', false);
+  toggle.addEventListener('click', () => set(!tabs.classList.contains('open'), true));
 }

@@ -529,16 +529,21 @@ function copiedApproval(p) {
       p.canStop && once(button('.bad', 'Deny and stop', answer('stop')))));
 }
 
-// Clear chat: forgets this hub's orchestrator conversation for good (the server deletes it too). Needs a second tap, like Stop.
-// Nothing to clear, or a turn still going: shown, but off.
-function clearChat(o) {
-  if (!o.messages.length || o.busy) return h('button.bad', { type: 'button', disabled: true, title: o.busy ? 'Wait until it has answered' : 'Nothing to clear' }, 'Clear chat');
-  return confirmButton('clear orchestrator', '.bad', 'Clear chat', 'Tap again to clear the chat', b => act(b, 'orchestrator/clear').then(r => {
-    if (!r) return;
-    state.orchestrator = { ...state.orchestrator, messages: [] };
-    redraw();
-  }));
+// Clear chat: forgets an orchestrator conversation for good (its computer deletes it too). Needs a second tap, like Stop.
+// Nothing to clear, a turn still going, or (off) another reason it can't be done now: shown, but off.
+function clearChat(id, count, busy, run, off) {
+  const why = off || (busy ? 'Wait until it has answered' : !count ? 'Nothing to clear' : null);
+  if (why) return h('button.bad', { type: 'button', disabled: true, title: why }, 'Clear chat');
+  return confirmButton(id, '.bad', 'Clear chat', 'Tap again to clear the chat', run);
 }
+const clearOwn = o => clearChat('clear orchestrator', o.messages.length, o.busy, b => act(b, 'orchestrator/clear').then(r => {
+  if (!r) return;
+  state.orchestrator = { ...state.orchestrator, messages: [] };
+  redraw();
+}));
+// Another computer's: it has to be connected, for clearing can't wait for later. Its chat reads again once the hub has the change.
+const clearOther = c => clearChat('clear orchestrator ' + c.uid, planning.messages?.length, c.orchestratorBusy,
+  b => order(b, c.uid, 'orchestrator.clear', {}), !usable(c.uid) ? controlProblem(c, c.name) : !c.online ? `${c.name} is offline` : null);
 
 // A computer's orchestrator chat.
 async function loadPlanning(c) {
@@ -748,10 +753,11 @@ const views = {
         send: text => order($('send'), uid, 'orchestrator.send', { text }, {}, 'pplan/' + uid) } : null,
       nodes: [
         computerHead(c), controlNote(uid),
+        h('div.row.chat-tools', null, clearOther(c)),
         planning.messages?.map(message) ?? (planning.problem ? h('p.empty', null, planning.problem) : spinner()),
         planning.messages?.length === 0 && !c.orchestratorBusy && h('p.empty', null, 'Nothing was said to it yet.'),
         c.online && c.orchestratorBusy && h('p.meta', null, h('span.dot.Working', null, 'Thinking…')),
-        asked(x => x.owner === uid && x.command === 'orchestrator.send').map(commandCard)
+        asked(x => x.owner === uid && x.command.startsWith('orchestrator.')).map(commandCard)
       ]
     };
   },
@@ -942,7 +948,7 @@ const views = {
       title: 'Orchestrator', tab: 'chat', parts: ['orchestrator', 'computers'], follow: true,
       composer: { hint: 'What do you want done?', busy: o.busy, send: text => act($('send'), 'orchestrator', { text }) },
       nodes: [
-        h('div.row.chat-tools', null, clearChat(o)),
+        h('div.row.chat-tools', null, clearOwn(o)),
         others().length > 0 && h('p.none', null, `This is ${computer(ownUid())?.name || 'this hub'}'s orchestrator. The others:`),
         others().length > 0 && h('div.filters', { role: 'group', 'aria-label': 'Orchestrators of other computers' }, others().map(c => button('', c.name, () => location.hash = 'pplan/' + c.uid))),
         o.messages.map(message),

@@ -104,6 +104,12 @@ static class SyncCommandsTests
             Did.Add("ask " + text);
             return CommandEnd.Done("Sent");
         }
+        public CommandEnd ClearOrchestrator()
+        {
+            if (Thinking) return CommandEnd.Refused("Still thinking.");
+            Did.Add("clear");
+            return CommandEnd.Done("Chat cleared");
+        }
         public CommandEnd Move(long task, TaskState to)
         {
             var key = store.GetTask(task).Key;
@@ -231,7 +237,8 @@ static class SyncCommandsTests
     {
         ("chat.send", new { chat = s.Chat, text = "hi" }, null), ("chat.stop", new { chat = s.Chat, turn = SkreetStore.NewUid() }, null), ("chat.read", new { chat = s.Chat }, null), ("approval.answer", new { approval = "a", choice = "allow" }, null),
         ("orchestrator.send", new { text = "hi" }, null), ("task.launch", new { task = s.Task }, null), ("task.create", new { project = s.Project, prompt = "New" }, null), ("task.move", new { task = s.Task, to = "InProgress" }, "Backlog"),
-        ("task.priority", new { task = s.Task, priority = "high" }, "medium"), ("task.pin", new { task = s.Task, pinned = true }, "false"), ("task.rename", new { task = s.Task, title = "Other" }, "Fix the till"), ("need.resolve", new { need = SkreetStore.NewUid() }, null)
+        ("task.priority", new { task = s.Task, priority = "high" }, "medium"), ("task.pin", new { task = s.Task, pinned = true }, "false"), ("task.rename", new { task = s.Task, title = "Other" }, "Fix the till"), ("need.resolve", new { need = SkreetStore.NewUid() }, null),
+        ("orchestrator.clear", new { }, null)
     };
 
     // ---------------- C6: what a command may hold ----------------
@@ -250,7 +257,7 @@ static class SyncCommandsTests
             ("task.create", new { project = "C:\\shop", prompt = "p" }, null), ("task.create", new { folder = "C:\\shop", prompt = "p" }, null), ("task.create", new { project = id }, null), ("task.create", new { project = id, prompt = "p", launch = "yes" }, null),
             ("task.move", new { task = id, to = "Qa" }, null), ("task.move", new { task = id, to = "qa" }, "Backlog"), ("task.move", new { task = 12, to = "Qa" }, "Backlog"), ("task.priority", new { task = id, priority = "huge" }, "medium"),
             ("task.rename", new { task = id, title = "two\nlines" }, "x"), ("approval.answer", new { approval = "a", choice = "session" }, null), ("approval.answer", new { approval = "a", choice = "AllowSession" }, null), ("orchestrator.send", new { text = "  " }, null),
-            ("need.resolve", new { need = id, also = id }, null), ("settings.set", new { name = "x" }, null), ("chat.read", new[] { id }, null)
+            ("need.resolve", new { need = id, also = id }, null), ("orchestrator.clear", new { text = "x" }, null), ("settings.set", new { name = "x" }, null), ("chat.read", new[] { id }, null)
         }) Check(Read(name, args, expect) == null, $"taken: {name} {Util.Clip(JsonSerializer.Serialize(args), 100)}");
     }
 
@@ -535,6 +542,11 @@ static class SyncCommandsTests
         await s.Do(CommandState.Refused, "orchestrator.send", new { text = "busy" });
         s.Desk.Thinking = false;
         await s.Do(CommandState.Done, "orchestrator.send", new { text = "planning" });
+        s.Desk.Thinking = true;
+        await s.Do(CommandState.Refused, "orchestrator.clear", new { });
+        s.Desk.Thinking = false;
+        await s.Do(CommandState.Done, "orchestrator.clear", new { });
+        Check(s.Desk.Did.Count(d => d == "clear") == 1, "cleared once, and not while it was thinking");
 
         await s.Do(CommandState.Done, "task.move", new { task = s.Task, to = "InProgress" }, "Backlog");
         await s.Do(CommandState.Done, "task.priority", new { task = s.Task, priority = "high" }, "medium");
@@ -573,7 +585,7 @@ static class SyncCommandsTests
             var again = await s.Do(CommandState.Done, command, args, expect, id: id);   // the phone didn't get the answer
             Check(first.Message == again.Message, "the same answer");
         }
-        const int did = 6;   // send, read, ask, launch, move and file; the other three only change the task
+        const int did = 7;   // send, read, ask, clear, launch, move and file; the other three only change the task
         await Until(() => s.Desk.Look(() => s.Desk.Did.Count == did), "all carried out");
         for (int i = 0; i < 2; i++)
         {
@@ -670,8 +682,8 @@ static class SyncCommandsTests
     {
         await using var s = await Setup.Start();
         await s.Away();
-        foreach (var a in s.All().Where(a => a.Command is "chat.stop" or "approval.answer")) Check((await s.Order(a.Command, a.Args)).Problem.Contains("offline"), a.Command + " doesn't wait");
-        var waiting = s.All().Where(a => a.Command is not ("chat.stop" or "approval.answer")).Append(("task.create", new { project = s.Project, prompt = "Now", launch = true }, "launch")).ToList();
+        foreach (var a in s.All().Where(a => a.Command is "chat.stop" or "approval.answer" or "orchestrator.clear")) Check((await s.Order(a.Command, a.Args)).Problem.Contains("offline"), a.Command + " doesn't wait");
+        var waiting = s.All().Where(a => a.Command is not ("chat.stop" or "approval.answer" or "orchestrator.clear")).Append(("task.create", new { project = s.Project, prompt = "Now", launch = true }, "launch")).ToList();
         foreach (var life in new[] { TimeSpan.FromHours(24), TimeSpan.FromDays(7) })
             foreach (bool late in new[] { false, true })
             {

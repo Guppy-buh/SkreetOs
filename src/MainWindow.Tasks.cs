@@ -24,6 +24,7 @@ namespace SkreetOs
         bool taskDragging;          // a card is being dragged: no redraws until it drops
         TaskItem renaming;          // a card whose title is being edited in place
         bool taskMenuOpen;          // a card's right-click menu is open: redrawing would close it
+        bool pickingWaits;          // the same for its "Waits on" list. Its own flag: the menu it came from may say it closed only after the list opened
         readonly List<ScrollViewer> boardScrolls = new();
         const string TaskFormat = "skreetos-task";
 
@@ -122,7 +123,7 @@ namespace SkreetOs
             TasksSegText.Text = Plural(openTasks.Count, "open task");
             launches?.Prune(TimeSpan.FromMinutes(3), DateTime.UtcNow);
             RenderNotices();   // Undo and restore offers (MainWindow.TaskCare.cs)
-            if (taskDragging || renaming != null || taskMenuOpen) return;
+            if (taskDragging || renaming != null || taskMenuOpen || pickingWaits) return;
             RenderRail();   // kept current while hidden, so it is ready when it slides out
             if (TasksTab.IsSelected) RenderBoard();
         }
@@ -144,6 +145,7 @@ namespace SkreetOs
 
         string CardSig(TaskItem t) =>
             $"{t.Id}/{t.Status}/{t.Priority}/{t.Pinned}/{t.OrderKey}/{t.Title}/{t.Branch}/{t.NextSchedule?.FireUtc.Ticks}/{t.NextSchedule?.Repeat}/" +
+            string.Join(",", t.WaitsOn.Select(d => d.Key + ":" + d.Status)) + "/" +
             string.Join(",", t.Agents.Select(a => AgentLine(a) is var l ? $"{a.Id}:{l.Text}:{l.Tone}" : ""));
 
         // ---------------- rail ----------------
@@ -289,6 +291,13 @@ namespace SkreetOs
                     Text = "\u2387 " + t.Branch, FontSize = 11, Foreground = Res("Faint"), Margin = new Thickness(0, 4, 0, 0),
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     ToolTip = "Works in its own git worktree: " + t.Worktree
+                });
+            if (TaskDependencies.Line(t) is RemoteWaits waits)
+                stack.Children.Add(new TextBlock
+                {
+                    Text = waits.Text, FontSize = 11, Foreground = Res(waits.Attention ? "Warning" : "Muted"), Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap,
+                    ToolTip = string.Join("\n", TaskDependencies.Open(t).Select(d => $"{d.Key} · {d.Title} ({StatusName(d.Status)})")) +
+                              (waits.Attention ? "\nA cancelled task won't be resolved. Take it off the list (right-click, Waits on…) or start this one anyway." : "")
                 });
             if (t.NextSchedule is ScheduleItem next)
                 stack.Children.Add(new TextBlock
@@ -449,11 +458,13 @@ namespace SkreetOs
                     prio.Items.Add(Item(CultureInfo.InvariantCulture.TextInfo.ToTitleCase(p), () => TaskAction(s => s.SetPriority(t.Id, pick)), true, t.Priority == p));
                 }
                 menu.Items.Add(prio);
+                menu.Items.Add(Item("Waits on…", () => PickDependencies(t, card)));
                 menu.Items.Add(Item(t.Pinned ? "Unpin" : "Pin to the top", () => TaskAction(s => s.SetPinned(t.Id, !t.Pinned))));
             }
             if (t.Worktree != null) menu.Items.Add(Item("Review changes…", () => OpenReview(t)));
-            else if (!t.IsClosed && WorktreeArchive.Find(t.Key, t.ProjectFolder) is WorktreeArchive.Summary archive)
+            if ((t.Worktree == null || TaskWorktrees.IsMissing(t)) && !t.IsClosed && WorktreeArchive.Find(t.Key, t.ProjectFolder) is WorktreeArchive.Summary archive)
                 menu.Items.Add(Item($"Restore archived worktree ({archive.Contents})", () => RestoreFromNotice(ShowRestoreOffer(t, archive))));
+            if (TaskWorktrees.IsMissing(t)) menu.Items.Add(Item("Use the project folder instead of its missing worktree", () => ChooseProjectFolder(t)));
             if (Directory.Exists(t.WorkFolder ?? ""))   // a terminal under the chat panes (MainWindow.Terminals.cs)
                 menu.Items.Add(Item(t.Worktree != null ? "Open terminal in worktree" : "Open terminal in folder", () => OpenTerminal(t.WorkFolder)));
             menu.Items.Add(Item("Rename…", () => BeginRenameTask(t, title, card)));
@@ -462,6 +473,33 @@ namespace SkreetOs
             menu.Items.Add(Item("Copy key " + t.Key, () => { try { Clipboard.SetText(t.Key); } catch { } }));
             menu.Items.Add(Item("Copy prompt", () => { try { Clipboard.SetText(t.Prompt ?? t.Title); } catch { } }, !string.IsNullOrEmpty(t.Prompt)));
         }
+
+        // The list of tasks this one waits on, under its card. Each tick is saved at once.
+        void PickDependencies(TaskItem t, Border card) => Dispatcher.BeginInvoke(new Action(() =>   // once the menu has closed
+        {
+            if (SkreetStore.Shared is not SkreetStore store) return;
+            List<WaitsOnPicker.Choice> choices;
+            try
+            {
+                if (store.GetTask(t.Id) is not TaskItem now) return;
+                choices = WaitsOnPicker.Choices(store, now.ProjectFolder, now.Id, now.WaitsOn.Select(d => d.Id));
+            }
+            catch (InvalidOperationException ex) { AddAlert(null, "error", "SkreetOs couldn't read its tasks: " + ex.Message); return; }
+            pickingWaits = true;   // a redraw would take the card away from under it
+            WaitsOnPicker.Open(card, choices,
+                (id, on) =>
+                {
+                    try
+                    {
+                        // What it is now, not when the list opened: the orchestrator may have changed it meanwhile.
+                        var list = store.GetTask(t.Id)?.WaitsOn.Select(d => d.Id).ToHashSet() ?? new();
+                        if (on) list.Add(id); else list.Remove(id);
+                        return store.SetDependencies(t.Id, list);
+                    }
+                    catch (Exception ex) { return "Couldn't save that: " + ex.Message; }
+                },
+                () => { pickingWaits = false; RefreshTasks(); });
+        }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
         void TaskAction(Action<SkreetStore> change)
         {
@@ -552,7 +590,7 @@ namespace SkreetOs
             launches.Failed += j => Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (j.Draft != null) TaskSheet.Drafts.Failed(j.Id, j.TaskId);
-                AddAlert(null, "error", $"{j.Label}: {(j.Error ?? "failed").TrimEnd('.')}. Retry it from the task rail; what you wrote is kept.");
+                AddAlert(null, "error", $"{j.Label}: {(j.Error ?? "failed").TrimEnd('.')}. {(j.Waiting ? "Start it anyway" : "Retry it")} from the task rail; what you wrote is kept.");
             }));
         }
 
@@ -566,12 +604,14 @@ namespace SkreetOs
             return true;
         }
 
-        // For the orchestrator: queues the request like the sheet does and waits for it. True once it has launched.
-        async System.Threading.Tasks.Task<bool> SubmitTask(NewTaskRequest r)
+        // For the orchestrator: queues the request like the sheet does and waits for it. Done once it has launched, else its Error says why.
+        async System.Threading.Tasks.Task<LaunchJob> SubmitTask(NewTaskRequest r)
         {
-            if (SkreetStore.Shared == null) return false;
+            LaunchStore();
             RememberTaskChoices(r);
-            return await launches.Enqueue(r).Completion;
+            var job = launches.Enqueue(r);
+            await job.Completion;
+            return job;
         }
 
         void RememberTaskChoices(NewTaskRequest r)
@@ -590,9 +630,6 @@ namespace SkreetOs
         static SkreetStore LaunchStore() =>
             SkreetStore.Shared ?? throw new InvalidOperationException("SkreetOs's history database couldn't be opened, so tasks can't be saved.");
 
-        static string NoRepoMessage => Git.Available ? "That folder isn't in a git repository, so it can't have a worktree. Edit it and untick the worktree box."
-                                                     : "Git isn't installed, so tasks can't have worktrees.";
-
         // Step 1: files the task (or picks up the existing one), and its prompt. On a retry it carries on
         // from the task it already filed, so nothing is filed twice.
         async System.Threading.Tasks.Task FileLaunch(LaunchJob job)
@@ -600,9 +637,15 @@ namespace SkreetOs
             var r = job.Request;
             var store = LaunchStore();
             if (r.Launch && (job.TaskId ?? r.TaskId) is long target && WorktreeBusy(target) is string wait) throw new InvalidOperationException(wait);   // MainWindow.TaskCare.cs
-            // A worktree needs a git repository; check before filing anything.
-            if (r.Worktree && job.Repo == null)
-                job.Repo = await System.Threading.Tasks.Task.Run(() => Git.RepoRoot(r.Folder)) ?? throw new InvalidOperationException(NoRepoMessage);
+            // Its worktree is gone: nothing starts, now or later, unless this restores it or you chose the project folder.
+            if (r.UseProjectFolder && r.TaskId is long chosen) TaskWorktrees.UseProjectFolder(store, chosen);
+            if (r.Launch && r.RestoreArchive == null && (job.TaskId ?? r.TaskId) is long old && TaskWorktrees.Problem(store.GetTask(old)) is string gone) throw new WorktreeMissingException(gone);
+            // A worktree needs a git repository with a commit; check before filing anything.
+            if (job.MakesWorktree && job.Repo == null)
+            {
+                var (found, problem) = await System.Threading.Tasks.Task.Run(() => TaskWorktrees.Look(r.Folder));
+                job.Repo = found ?? throw new InvalidOperationException(problem + (job.Draft != null ? " Edit it and untick the worktree box." : ""));
+            }
 
             TaskItem task;
             try
@@ -616,7 +659,9 @@ namespace SkreetOs
                     // Until a helper model names it, the task is titled after its prompt.
                     var placeholder = r.Title ?? Util.OneLine(r.Prompt, 70);
                     // With what to do, or not at all. From here on it's there, whatever goes wrong next.
-                    (id, var key) = store.Db.InTransaction(() => { var made = store.CreateTask(project, placeholder, r.Priority ?? "medium"); store.SetPrompt(made.Item1, r.Prompt); return made; });
+                    (id, var key) = store.Db.InTransaction(() => { var made = store.CreateTask(project, placeholder, r.Priority ?? "medium"); store.SetPrompt(made.Item1, r.Prompt);
+                        if (r.WaitsOn is { Count: > 0 } on && store.SetDependencies(made.Item1, on) is string no) throw new InvalidOperationException(no);
+                        return made; });
                     (job.TaskId, job.TaskKey) = (id, key);
                     if (r.Title == null || r.Priority == null) NameTaskLater(id, r.Prompt, r.Title == null ? placeholder : null, keepPriority: r.Priority != null);
                 }
@@ -640,7 +685,8 @@ namespace SkreetOs
         }
 
         bool NeedsWorktree(LaunchJob job) =>
-            (job.Request.Worktree || job.Request.RestoreArchive != null) && job.TaskId is long id && SkreetStore.Shared?.GetTask(id) is TaskItem t && t.Worktree == null;
+            (job.MakesWorktree || job.Request.RestoreArchive != null) && job.TaskId is long id && SkreetStore.Shared?.GetTask(id) is TaskItem t
+            && (t.Worktree == null || job.Request.RestoreArchive != null && TaskWorktrees.IsMissing(t));
 
         // Step 2: the task's worktree, off the UI thread. A worktree made on an earlier try is reused, so a retry
         // after a database hiccup doesn't leave a second one behind.
@@ -654,7 +700,7 @@ namespace SkreetOs
                 return;
             }
             var folder = job.Request.Folder;
-            var repo = job.Repo ??= await System.Threading.Tasks.Task.Run(() => Git.RepoRoot(folder)) ?? throw new InvalidOperationException(NoRepoMessage);
+            var repo = job.Repo ??= await System.Threading.Tasks.Task.Run(() => Git.RepoRoot(folder)) ?? throw new InvalidOperationException("That folder isn't in a git repository, so it can't have a worktree.");
             var key = job.TaskKey;
             if (job.Worktree == null || !System.IO.Directory.Exists(job.Worktree.Value.Path))
             {
@@ -673,6 +719,7 @@ namespace SkreetOs
             var r = job.Request;
             if (!r.Launch) return System.Threading.Tasks.Task.CompletedTask;
             var task = (job.TaskId is long id ? LaunchStore().GetTask(id) : null) ?? throw new InvalidOperationException("That task isn't in the database any more.");
+            if (TaskWorktrees.Problem(task) is string gone) throw new WorktreeMissingException(gone);   // also on a retry, which doesn't file again
             if (r.StartUtc is DateTime at)
             {
                 if (job.Scheduled) return System.Threading.Tasks.Task.CompletedTask;
@@ -714,7 +761,8 @@ namespace SkreetOs
             }
             if (j.State == LaunchState.Failed)
             {
-                buttons.Children.Add(Small("Retry", "Try again from the step that failed", () => launches.Retry(j.Id)));
+                if (j.Waiting) buttons.Children.Add(Small("Start anyway", "Start its agent now, although the task still waits on others", () => launches.Retry(j.Id, startWaiting: true)));
+                else buttons.Children.Add(Small("Retry", "Try again from the step that failed", () => launches.Retry(j.Id)));
                 // Not once its schedule is filed: resubmitting would add a second one (Retry carries on instead).
                 if (j.Draft != null && !j.Scheduled) buttons.Children.Add(Small("Edit", "Open what you wrote in New task to change it", () => EditLaunch(j)));
             }
@@ -806,18 +854,22 @@ namespace SkreetOs
 
         // Opens a pane on the task's project with the chosen framework and sends the prompt. userStarted: you asked for
         // it now (so the Chat tab comes forward, and a closed task is reopened); otherwise a schedule fired.
+        // Throws, before anything is opened or written, when the task's worktree or project folder is gone.
         bool LaunchAgent(TaskItem t, string provider, string model, string effort, string permission, string prompt, bool userStarted, bool bringForward = true,
                          IReadOnlyList<string> files = null, DateTime? phone = null)
         {
             if (!SkreetOs.Providers.IsChat(provider)) return false;
+            var folder = AgentFolder(t);
+            // Else the pane would stay in the folder of the pane before it: another project.
+            if (!Directory.Exists(folder)) throw new DirectoryNotFoundException($"{t.Key}'s project folder doesn't exist any more.");
             // A schedule firing opens its pane quietly (no page switch, un-zoom or focus steal); RunDueSchedules alerts.
             var pane = AddPane(quiet: !userStarted);
             if (pane == null) return false;   // AddPane said why (too many panes)
-            pane.ApplyState(new PaneState { Tool = provider, Folder = AgentFolder(t), Permission = permission, Model = model, Effort = effort, Name = t.Key });
+            pane.ApplyState(new PaneState { Tool = provider, Folder = folder, Permission = permission, Model = model, Effort = effort, Name = t.Key });
             long agentId = 0;
             SkreetStore.Try(s =>
             {
-                agentId = s.AddAgent(t.Id, provider, model, effort, permission, AgentFolder(t), t.Title);
+                agentId = s.AddAgent(t.Id, provider, model, effort, permission, folder, t.Title);
                 if (t.Status != TaskState.InProgress) s.MoveTask(t.Id, TaskState.InProgress, byUser: userStarted);
             });
             pane.TaskId = t.Id;
@@ -854,12 +906,35 @@ namespace SkreetOs
                 TaskItem t = null;
                 SkreetStore.Try(s => t = s.GetTask(d.TaskId));
                 if (t == null || t.IsClosed) continue;
+                if (WorktreeBusy(t.Id) != null)   // being archived or restored: in a few minutes, when that's done
+                {
+                    SkreetStore.Try(s => s.AddSchedule(t.Id, DateTime.UtcNow.AddMinutes(5), "none", d.Provider, d.Model, d.Effort, d.Permission));
+                    continue;
+                }
                 var problem = ChatRunner.Availability(d.Provider);
-                if (problem == null && LaunchAgent(t, d.Provider, d.Model, d.Effort, d.Permission, t.Prompt, userStarted: false))
+                bool started = false;
+                try
+                {
+                    if (launches.OwesWorktree(t.Id)) throw new WorktreeMissingException(TaskWorktrees.NotMade(t));
+                    started = problem == null && LaunchAgent(t, d.Provider, d.Model, d.Effort, d.Permission, t.Prompt, userStarted: false);
+                }
+                catch (Exception ex) when (ex is WorktreeMissingException or DirectoryNotFoundException)
+                {
+                    // Kept until you settle it: a one-off is tried again, a repeating one has its next time. One card, however often.
+                    SkreetStore.Try(s =>
+                    {
+                        if (d.Repeat == "none") s.AddSchedule(t.Id, DateTime.UtcNow.AddMinutes(5), "none", d.Provider, d.Model, d.Effort, d.Permission);
+                        s.AddNeedsYou(t.Id, t.Key, "SkreetOs", "blocked", "Its scheduled agent couldn't start. " + ex.Message);
+                    });
+                    RefreshNeedsYou(force: true);
+                    continue;
+                }
+                if (started)
                 {
                     // The pane opened quietly; the alert (and its desktop notification) takes you there when clicked.
-                    var started = panes.LastOrDefault(p => p.TaskId == t.Id);
-                    AddAlert(started, "started", $"Scheduled agent started on {t.Key} · {t.Title}");
+                    var pane = panes.LastOrDefault(p => p.TaskId == t.Id);
+                    AddAlert(pane, "started", $"Scheduled agent started on {t.Key} · {t.Title}");
+                    if (TaskDependencies.ScheduleNote(t) is string note) AddAlert(pane, "early", note);
                     continue;
                 }
                 if (problem != null) { AddAlert(null, "error", $"{t.Key}'s scheduled agent couldn't start: {problem}"); continue; }

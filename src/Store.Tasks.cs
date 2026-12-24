@@ -29,9 +29,10 @@ namespace SkreetOs
         public string Branch { get; init; }           // "skreetos/AGE-012"
         public string BaseBranch { get; init; }       // the branch it came from and merges back into
         public string BaseCommit { get; init; }       // the commit it came from: Review diffs against this
-        public string WorkFolder => Worktree != null && System.IO.Directory.Exists(Worktree) ? Worktree : ProjectFolder;
+        public string WorkFolder => string.IsNullOrEmpty(Worktree) ? ProjectFolder : Worktree;   // may be gone (TaskWorktrees.cs): never the project folder instead
         public List<AgentItem> Agents { get; init; } = new();
         public ScheduleItem NextSchedule { get; set; }
+        public List<TaskLink> WaitsOn { get; init; } = new();   // every task it depends on, also resolved ones (TaskDependencies.cs)
         public bool IsClosed => Domain.IsClosed(Status);
     }
 
@@ -102,6 +103,7 @@ namespace SkreetOs
                 if (byId.TryGetValue((long)r["task_id"], out var t)) t.Agents.Add(Agent(r));
             foreach (var r in Db.Query($"SELECT * FROM schedules WHERE enabled = 1 AND task_id IN ({ids}) ORDER BY fire_at"))
                 if (byId.TryGetValue((long)r["task_id"], out var t) && t.NextSchedule == null) t.NextSchedule = Schedule(r);
+            LoadDependencies(byId, ids);
             return tasks;
         }
 
@@ -167,8 +169,22 @@ namespace SkreetOs
 
         // For a restored worktree: false (and nothing changed) if the task has one already.
         public bool SetWorktreeIfNone(long task, string worktree, string branch, string baseBranch, string baseCommit) =>
-            Db.Exec("UPDATE tasks SET worktree=?, branch=?, base_branch=?, base_commit=?, updated_at=? WHERE id=? AND worktree IS NULL",
-                    worktree, branch, baseBranch, baseCommit, DateTime.UtcNow, task) > 0;
+            SwapWorktree(task, null, worktree, branch, baseBranch, baseCommit);
+
+        // After removing this one: a worktree restored or made meanwhile stays on the task.
+        public bool ClearWorktree(long task, string was) => SwapWorktree(task, was, null, null, null, null);
+
+        // Only if its worktree is still this one (null = none).
+        public bool SwapWorktree(long task, string was, string worktree, string branch, string baseBranch, string baseCommit) =>
+            Db.Exec("UPDATE tasks SET worktree=?, branch=?, base_branch=?, base_commit=?, updated_at=? WHERE id=? AND worktree IS ?",
+                    worktree, branch, baseBranch, baseCommit, DateTime.UtcNow, task, was) > 0;
+
+        // Whether its agent has to get a worktree first (TaskLaunchQueue.cs). Once it has one, it isn't owed any more.
+        public bool OwesWorktree(long task) =>
+            Db.Scalar("SELECT 1 FROM owed_worktrees o JOIN tasks t ON t.id = o.task_id WHERE o.task_id=? AND t.worktree IS NULL", task) != null;
+
+        public void OweWorktree(long task, bool owed) =>
+            Db.Exec(owed ? "INSERT OR IGNORE INTO owed_worktrees(task_id) VALUES(?)" : "DELETE FROM owed_worktrees WHERE task_id=?", task);
 
         // Tasks with a worktree, open ones first (the Review page's list).
         public List<TaskItem> TasksWithWorktrees() =>

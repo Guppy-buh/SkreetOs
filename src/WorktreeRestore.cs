@@ -57,14 +57,14 @@ namespace SkreetOs
         }
 
         // Restores an archive for a task and records the worktree on it (blocking: call it off the UI thread). A task that
-        // has a worktree by then keeps it, and nothing is left of this one.
+        // has a worktree by then (one whose folder is there) keeps it, and nothing is left of this one.
         public static RestoreResult RestoreTask(SkreetStore store, TaskItem task, string archive, Action<string> step = null)
         {
             if (store.GetTask(task.Id) is not TaskItem now) return Failed("That task isn't in the database any more.");
-            if (now.Worktree != null) return Failed($"{now.Key} already has a worktree: {now.Worktree}");
+            if (now.Worktree != null && !TaskWorktrees.IsMissing(now)) return Failed($"{now.Key} already has a worktree: {now.Worktree}");
             return Restore(archive, Git.RepoRoot(now.ProjectFolder), r =>
             {
-                if (!store.SetWorktreeIfNone(now.Id, r.Worktree, r.Branch, r.BaseBranch, r.BaseCommit))
+                if (!store.SwapWorktree(now.Id, now.Worktree, r.Worktree, r.Branch, r.BaseBranch, r.BaseCommit))
                     throw new InvalidOperationException($"{now.Key} was given another worktree meanwhile");
             }, step);
         }

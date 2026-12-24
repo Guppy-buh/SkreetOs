@@ -24,10 +24,15 @@ namespace SkreetOs
         public DateTime? StartUtc { get; init; }    // null = now
         public string Repeat { get; init; } = "none";
         public bool Worktree { get; init; }         // give the task its own git worktree (if it hasn't one)
+        public bool WorktreeLater { get; init; }    // filed without an agent: its first one gets the worktree then
+        public bool OwedWorktree { get; init; }     // not started from the sheet, so nobody chose: it makes the worktree the task is owed, looked up when its turn comes
         public System.Collections.Generic.IReadOnlyList<string> Files { get; init; }   // photos and files for its first message; null = none
         public DateTime? PhoneUtc { get; init; }    // asked for from the phone, then; null = here
         public string PcName { get; init; }         // not from the phone but from this PC (only on a hub)
         internal Func<string> Halted { get; init; }  // asked before each step: why it may not go on, null = it may. A retry is yours, so it isn't asked
+        public bool UseProjectFolder { get; init; } // you chose the project folder for a task whose worktree is gone (TaskWorktrees.cs)
+        public IReadOnlyList<long> WaitsOn { get; init; }   // a new task: the tasks it waits for (TaskDependencies.cs); null = none
+        public bool StartWaiting { get; init; }     // you were told that the task still waits on others, and start it anyway
         public string RestoreArchive { get; init; } // restore this archived worktree instead (WorktreeRestore.cs); null = none
     }
 
@@ -40,7 +45,7 @@ namespace SkreetOs
         public string Folder { get; set; }
         public string Priority { get; set; }
         public bool Launch { get; set; } = true;
-        public bool Worktree { get; set; }
+        public bool? OwnWorktree { get; set; }     // what you picked yourself for the worktree box; null = it follows the folder
         public bool SkipRestore { get; set; }      // you unticked "Restore its archived worktree"
         public string Provider { get; set; }
         public string Model { get; set; }          // the model box's text; null = Default
@@ -51,6 +56,7 @@ namespace SkreetOs
         public string Time { get; set; }
         public string Repeat { get; set; }
         public bool Advanced { get; set; }
+        public List<long> WaitsOn { get; set; }    // the tasks a new task waits for; null = none
         public long? ForTaskId { get; set; }       // "Start an agent on" this task; null = a new task
         [JsonIgnore] public long? JobId { get; set; }   // the launch job it came back from (this session only)
 

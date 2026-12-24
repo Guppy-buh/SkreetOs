@@ -86,6 +86,9 @@ namespace SkreetOs
         public static string RepoRoot(string folder) =>
             Directory.Exists(folder ?? "") && Line(Run(folder, "rev-parse", "--show-toplevel")) is string top && top != "" ? Norm(top) : null;
 
+        // Whether the folder is part of the last commit, so a new worktree would have it. null: git couldn't say.
+        public static bool? InLastCommit(string folder) => Run(folder, "ls-tree", "-d", "HEAD", "./") is { Ok: true } ? Run(folder, "rev-parse", "--verify", "--quiet", "HEAD:./").Code switch { 0 => true, 1 => false, _ => null } : null;
+
         public static string CurrentBranch(string repo) => Line(Run(repo, "symbolic-ref", "--short", "-q", "HEAD")) is string b && b != "" ? b : null;
         public static string Head(string repo) => Line(Run(repo, "rev-parse", "HEAD"));
         public static bool BranchExists(string repo, string branch) => Run(repo, "show-ref", "--verify", "--quiet", "refs/heads/" + branch).Ok;
@@ -249,6 +252,27 @@ namespace SkreetOs
                 if (l.StartsWith("diff ", StringComparison.Ordinal)) inHeader = true;
                 yield return new DiffLine(l, inHeader || l.StartsWith('\\') ? "meta" : l.StartsWith('+') ? "add" : l.StartsWith('-') ? "del" : "ctx");
             }
+        }
+
+        // Where line of the new file is in its diff: that row, the next one the diff shows, or its last. -1 when it shows none.
+        public static int DiffRow(IReadOnlyList<DiffLine> rows, int line)
+        {
+            int at = 0, last = -1;
+            bool counting = false;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].Kind == "hunk")
+                {
+                    var m = System.Text.RegularExpressions.Regex.Match(rows[i].Text, @"^@@ -\S+ \+(\d+)");
+                    counting = m.Success && int.TryParse(m.Groups[1].Value, out at) && at > 0;   // +0,0: the file is gone
+                }
+                else if (counting && rows[i].Kind is "add" or "ctx")
+                {
+                    last = i;
+                    if (at++ >= line) return i;
+                }
+            }
+            return last;
         }
 
         // Commits everything in a worktree (new files too). Returns null when done or there was nothing to commit.

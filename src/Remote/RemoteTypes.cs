@@ -8,11 +8,18 @@ namespace SkreetOs
 {
     // What the phone web app sees and does (RemoteServer.cs serves it, src\Web draws it). Records go out as camelCase
     // JSON. Nothing here may carry a secret: no hook tokens, pairing codes or device tokens.
+    // A task that waits on others (TaskDependencies.cs), in words: "Waits on SKR-041". Attention: one of them was cancelled.
+    public sealed record RemoteWaits(string Text, bool Attention);
     public sealed record RemoteTaskAgent(string Text, string Tone, string AgentId);   // AgentId: its open pane, or null
     public sealed record RemoteTask(long Id, string Key, string Title, string Status, string Priority, bool Pinned, string Project,
                                     string Branch, string Schedule, IReadOnlyList<string> Moves, IReadOnlyList<RemoteTaskAgent> Agents,
-                                    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string Uid = null);   // Uid: only on a hub, where /api/v2 knows it by that
-    public sealed record RemoteTaskDetail(long Id, string Prompt, string Summary, string Folder);
+                                    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string Uid = null,   // Uid: only on a hub, where /api/v2 knows it by that
+                                    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RemoteWaits Waits = null);
+    public sealed record RemoteTaskDetail(long Id, string Prompt, string Summary, string Folder, RemoteLostWorktree Lost = null);
+    // The task's worktree folder is gone, so no agent starts on it. Archive: what's in the archive that can be restored, or null.
+    public sealed record RemoteLostWorktree(string Archive);
+    // Whether a new task in a folder can have its own worktree, else why not.
+    public sealed record RemoteWorktreeChoice(bool Can, string Problem);
     // What a task's agent changed in its worktree (RemoteDiffs.cs). Id stands for the file when asking for its diff.
     // Kind: added · modified · deleted · renamed (from OldPath). Note: "binary" or "large" when there's no text to show.
     public sealed record RemoteChange(string Id, string Path, string OldPath, string Kind, int Added, int Removed, string Note);
@@ -57,15 +64,19 @@ namespace SkreetOs
     // none (an older SkreetOs, or no scan yet) has Available false and says why. The hub's own usage is its GET /api/usage.
     public sealed record RemoteComputerUsage(string Computer, string Name, bool Online, DateTime? LastSeenUtc, RemoteUsage Usage);
 
-    public sealed record RemoteState(IReadOnlyList<RemoteTask> Tasks, IReadOnlyList<RemoteAgent> Agents, IReadOnlyList<RemoteNeed> Needs,
-                                     IReadOnlyList<RemoteApproval> Approvals, RemoteOrchestrator Orchestrator, RemoteOptions Options);
+    // The running version and its automatic updates (UpdateStatus.cs). Label and Detail are fixed sentences, never a tool's output.
+    public sealed record RemoteUpdate(string Version, string State, string Label, string Detail, DateTime? CheckedUtc);
 
-    public sealed record RemoteNewTask(string Title, string Prompt, string Folder, string Priority, string Provider, bool Launch, bool Worktree,
+    public sealed record RemoteState(IReadOnlyList<RemoteTask> Tasks, IReadOnlyList<RemoteAgent> Agents, IReadOnlyList<RemoteNeed> Needs,
+                                     IReadOnlyList<RemoteApproval> Approvals, RemoteOrchestrator Orchestrator, RemoteOptions Options,
+                                     RemoteUpdate Update = null);   // null = this host doesn't say
+
+    public sealed record RemoteNewTask(string Title, string Prompt, string Folder, string Priority, string Provider, bool Launch, bool? Worktree,   // Worktree: null = its own, if the folder can have one
                                        IReadOnlyList<string> Files = null);   // Files: full paths of what the phone uploaded for its agent
 
     // Message is for the person: what happened, or why it couldn't. AgentId: the agent that was started, if it's open already.
-    // Folder: the project folder that was made.
-    public sealed record RemoteResult(bool Ok, string Message, string AgentId = null, string Folder = null);
+    // Folder: the project folder that was made. Waiting: nothing was started because the task waits on others; asking again with startWaiting starts it.
+    public sealed record RemoteResult(bool Ok, string Message, string AgentId = null, string Folder = null, bool Waiting = false);
 
     // The phone's second interface, /api/v2 (docs/SYNC.md 7.8): the other computers of a hub's profile. Everything is named by its uid, and
     // changed by a command (RemoteOrder). The hub's own tasks and agents are in the types above too; there they carry their uid as well.
@@ -79,7 +90,9 @@ namespace SkreetOs
     public sealed record RemoteProject(string Uid, string Name);
     public sealed record RemoteOtherAgent(string Text, string Tone, string ChatUid);
     public sealed record RemoteOtherTask(string Uid, string Owner, string Key, string Title, string Status, string Priority, bool Pinned, string Project,
-                                         string Branch, string Schedule, IReadOnlyList<RemoteOtherAgent> Agents, IReadOnlyList<string> Moves = null, bool Worktree = false);
+                                         string Branch, string Schedule, IReadOnlyList<RemoteOtherAgent> Agents, IReadOnlyList<string> Moves = null, bool Worktree = false,
+                                         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RemoteWaits Waits = null,
+                                         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RemoteWaits WaitsIfReopened = null);   // of a closed one: not shown, but asked about before an agent reopens it
     public sealed record RemoteOtherTaskDetail(string Uid, string Prompt, string Summary, string Folder);
     // Rev: null = there are no messages of it here. Tone: null = its computer isn't connected, or the chat isn't open there.
     public sealed record RemoteOtherChat(string Uid, string Owner, string Name, string Tool, string Title, string Tone, string State, string Activity,
@@ -129,13 +142,16 @@ namespace SkreetOs
         Task<RemoteChanges> TaskChanges(long taskId);                         // null = no such task, or no worktree
         Task<RemoteDiff> TaskDiff(long taskId, string fileId);                // null = not one of that task's changed files
         Task<IReadOnlyList<RemoteMessage>> AgentMessages(string agentId);     // null = no such agent
+        Task<RemoteFolders> AgentFolders(string agentId) => Task.FromResult<RemoteFolders>(null);   // null = no such agent. Its files: RemoteFiles.cs
         Task<IReadOnlyList<RemotePastChat>> TaskChats(long taskId) => Task.FromResult<IReadOnlyList<RemotePastChat>>(null);   // null = no such task. The last used first
         Task<RemoteTranscript> TaskTranscript(long taskId, string chatId) => Task.FromResult<RemoteTranscript>(null);            // null = not one of that task's chats
         Task<RemoteUsage> Usage() => Task.FromResult(RemoteUsage.None("Usage is not available on this computer"));   // a host that measures none
         Task<RemoteResult> CreateTask(RemoteNewTask task);
         Task<RemoteResult> CreateProject(string name);                        // a new, empty project folder
         Task<RemoteResult> MoveTask(long taskId, string to);
-        Task<RemoteResult> LaunchTask(long taskId, string provider, string prompt);
+        Task<RemoteWorktreeChoice> WorktreeFor(string folder) => Task.FromResult(new RemoteWorktreeChoice(false, "Worktrees aren't available on this computer."));
+        Task<RemoteResult> FixWorktree(long taskId, string use) => Task.FromResult(new RemoteResult(false, "Worktrees aren't available on this computer."));   // its folder is gone. use: archive · project
+        Task<RemoteResult> LaunchTask(long taskId, string provider, string prompt, bool startWaiting = false);   // startWaiting: also when it waits on other tasks
         Task<RemoteResult> SendToAgent(string agentId, string text, IReadOnlyList<string> files);   // files: full paths of what the phone uploaded
         Task<RemoteResult> StopAgent(string agentId);
         Task<RemoteResult> SendToOrchestrator(string text);

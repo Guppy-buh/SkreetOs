@@ -15,14 +15,14 @@ namespace SkreetOs
     // follow-up messages resume the same CLI session by its id, so the CLI keeps the context.
     public class ChatSession
     {
-        public string Tool { get; set; }                 // a provider id (Providers.cs): "claude", "codex", "gemini"
+        public string Tool { get; set; }                 // a provider id (Providers.cs): "claude", "codex", "gemini", "opencode"
         public string AgentName { get; set; }            // Claude agent name or Codex delegation target
         public string SessionId { get; set; }            // set after the first reply
         public ObservableCollection<ChatMessage> Messages { get; } = new ObservableCollection<ChatMessage>();
         public double CostUsd { get; set; }
         public long TokensIn { get; set; }
         public long TokensOut { get; set; }
-        public long ContextTokens { get; set; }          // context held at the latest model call this run (Claude; 0 = unknown)
+        public long ContextTokens { get; set; }          // context held at the latest model call this run (Claude, OpenCode; 0 = unknown)
         internal Action<string> PendingAlert;            // where permission refusals are reported during a turn
         // The latest turn's refusals: Rule is a Claude --allowedTools rule for exactly that call, What says what it wanted.
         internal List<(string Rule, string What)> Denials = new();
@@ -40,12 +40,12 @@ namespace SkreetOs
     public class TurnOptions
     {
         public string Folder { get; set; }
-        public string Permission { get; set; }   // Claude: manual/plan/acceptEdits/auto · Codex: read-only/workspace-write
+        public string Permission { get; set; }   // Claude: manual/plan/acceptEdits/auto · Codex: read-only/workspace-write · OpenCode: read-only/edit/full
         public string Model { get; set; }        // null or "" = the CLI's default
         public bool Fork { get; set; }           // continue a copy of SessionId instead of the original
         public string Effort { get; set; }       // null = the CLI's default · Claude --effort · Codex model_reasoning_effort
         public List<string> AddDirs { get; set; } = new();  // more folders the agent may use (--add-dir, both CLIs)
-        public List<string> Images { get; set; } = new();   // Codex only: images attached to this prompt (-i)
+        public List<string> Images { get; set; } = new();   // images attached to this prompt (Codex -i, OpenCode --file)
         public string Context { get; set; }      // your saved facts (ContextStore.cs); null or "" = none
         public bool Unattended { get; set; }
         public List<string> AllowTools { get; set; } = new();  // Claude: calls you approved from an alert (--allowedTools)
@@ -61,7 +61,7 @@ namespace SkreetOs
         static readonly Regex SafeModel = new Regex(@"^[A-Za-z0-9._:\-\[\]/]{1,80}$");
 
         static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        static readonly Regex SafeId = new Regex(@"^[0-9a-zA-Z-]{8,80}$");
+        static readonly Regex SafeId = new Regex(@"^[0-9a-zA-Z][0-9a-zA-Z_-]{7,79}$");
         static readonly Regex SafeEffort = new Regex(@"^[a-z]{2,16}$");
         static readonly Regex SafeAgent = new Regex(@"\A[A-Za-z0-9_][A-Za-z0-9._:-]{0,159}\z");
 
@@ -155,7 +155,7 @@ namespace SkreetOs
             {
                 Chat = chat, Options = o, Prompt = prompt, Speaker = provider.Speaker,
                 Resume = IsSessionId(chat.SessionId) ? chat.SessionId : null,
-                Model = !string.IsNullOrWhiteSpace(o.Model) && SafeModel.IsMatch(o.Model.Trim()) ? o.Model.Trim() : null,
+                Model = !string.IsNullOrWhiteSpace(o.Model) && provider.AcceptsModel(o.Model.Trim()) ? o.Model.Trim() : null,
                 Effort = !string.IsNullOrWhiteSpace(o.Effort) && SafeEffort.IsMatch(o.Effort.Trim()) ? o.Effort.Trim() : null,
                 Dirs = (o.AddDirs ?? new List<string>()).Where(d => Path.IsPathFullyQualified(d ?? "") && Directory.Exists(d)).ToList(),
                 Context = AgentRules.With(o.Context)   // SecretWarning.cs: every agent gets the rule about secrets

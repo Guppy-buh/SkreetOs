@@ -77,7 +77,7 @@
                                     <TextBlock Text="Project folder" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
                                     <DockPanel>
                                         <Button DockPanel.Dock="Right" Content="Browse…" Padding="10,4" Margin="6,0,0,0" Click="Browse_Click"/>
-                                        <TextBox x:Name="FolderBox" AutomationProperties.Name="Project folder"/>
+                                        <TextBox x:Name="FolderBox" TextChanged="Folder_Changed" AutomationProperties.Name="Project folder"/>
                                     </DockPanel>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
@@ -96,6 +96,15 @@
                                 <WrapPanel x:Name="PriorityChips"/>
                             </StackPanel>
 
+                            <!-- other tasks of this project that have to be resolved first (WaitsOnPicker.cs) -->
+                            <StackPanel x:Name="WaitsRow" Margin="0,8,0,0">
+                                <TextBlock Text="Waits on" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                <Button x:Name="WaitsBtn" HorizontalAlignment="Left" Padding="10,4" Click="Waits_Click"
+                                        ToolTip="Tasks in this project that have to be resolved before an agent starts on this one">
+                                    <TextBlock x:Name="WaitsText" Text="Nothing" TextTrimming="CharacterEllipsis" MaxWidth="540"/>
+                                </Button>
+                            </StackPanel>
+
                             <!-- agent -->
                             <Border Height="1" Background="{StaticResource Line}" Margin="0,14,0,10"/>
                             <CheckBox x:Name="LaunchCheck" Content="Launch an agent now" IsChecked="True"
@@ -103,7 +112,7 @@
                             <!-- on the hub: which agent, or the one set there. Its model and permission mode are the hub's own. -->
                             <StackPanel x:Name="HubLaunch" Margin="0,8,0,0" Visibility="Collapsed">
                                 <WrapPanel x:Name="HubProviders"/>
-                                <CheckBox x:Name="HubWorktree" Margin="0,8,0,0" ToolTip="The agent works on its own branch in a separate folder on the hub.">
+                                <CheckBox x:Name="HubWorktree" Margin="0,8,0,0" ToolTip="The agent works on its own branch in a separate folder on the hub. This PC can't see whether that project is a git repository; if it isn't, the hub says so and files nothing.">
                                     <TextBlock Text="Work in its own git worktree (review and merge it on the hub)" TextWrapping="Wrap"/>
                                 </CheckBox>
                             </StackPanel>
@@ -113,7 +122,11 @@
                                           ToolTip="Puts the work saved when its worktree was removed into a new folder, and the agent carries on there. The archive is kept.">
                                     <TextBlock x:Name="RestoreText" TextWrapping="Wrap"/>
                                 </CheckBox>
-                                <CheckBox x:Name="WorktreeCheck" Margin="0,8,0,0"
+                                <CheckBox x:Name="ProjectCheck" Margin="0,8,0,0" Visibility="Collapsed" Checked="Project_Checked"
+                                          ToolTip="Its worktree folder is missing. The agent then works in your real project folder, and the task forgets the worktree. Its branch and any archive are kept.">
+                                    <TextBlock Text="Use the project folder instead (the agent changes your own checkout)" TextWrapping="Wrap"/>
+                                </CheckBox>
+                                <CheckBox x:Name="WorktreeCheck" Margin="0,8,0,0" Click="Worktree_Click"
                                           ToolTip="The agent works on its own branch in a separate folder, so your checkout isn't touched. Check and merge its changes on the Review page.">
                                     <TextBlock x:Name="WorktreeText" Text="Work in its own git worktree (review and merge it after)" TextWrapping="Wrap"/>
                                 </CheckBox>

@@ -372,7 +372,7 @@ namespace SkreetOs
         static readonly Regex CredentialName = Rx(@"^(\.env(\..+)?|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(\.json)?|.+\.(pem|pfx|p12|key|keystore))$");
         static readonly Regex CredentialFolder = Rx(@"[\\/]\.(ssh|aws|azure|kube|gnupg|docker)[\\/]");
 
-        static bool Credential(string path) =>
+        internal static bool Credential(string path) =>
             CredentialName.IsMatch(Path.GetFileName(path.TrimEnd('\\', '/'))) || CredentialFolder.IsMatch(path);
 
         // A path outside the turn's folder (relative paths count from the folder).

@@ -277,6 +277,14 @@ namespace SkreetOs
                     using var d = JsonDocument.Parse(File.ReadAllText(p));
                     return d.RootElement.ValueKind == JsonValueKind.Object ? Util.Str(d.RootElement, key == "effort" ? "effortLevel" : key) : null;
                 }
+                if (tool == "opencode" && key == "model")
+                    foreach (var name in new[] { "opencode.json", "opencode.jsonc" })
+                    {
+                        var p = Path.Combine(Accounts.OpenCodeConfig, name);
+                        if (!File.Exists(p)) continue;
+                        using var d = JsonDocument.Parse(File.ReadAllText(p), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+                        if (Util.Str(d.RootElement, "model") is string m) return m;
+                    }
             }
             catch { }
             return null;
@@ -331,10 +339,10 @@ namespace SkreetOs
         {
             if (s == null) return;
             if (Providers.IsChat(s.Tool)) SelectFramework(s.Tool);
-            if (!string.IsNullOrEmpty(s.Permission) && Perms.Any(p => p.Id == s.Permission)) perm = s.Permission;
+            if (!string.IsNullOrEmpty(s.Permission) && s.Tool == Tool) perm = Provider.SavedPermission(s.Permission);
             if (!string.IsNullOrWhiteSpace(s.Model)) modelPick = s.Model;
             if (!string.IsNullOrWhiteSpace(s.Effort)) effort = s.Effort;
-            if (Directory.Exists(s.Folder ?? "")) folder = s.Folder;
+            if (TaskWorktrees.KeepsFolder(s.Folder)) folder = s.Folder;
             foreach (var d in s.ExtraDirs ?? new List<string>()) if (Directory.Exists(d)) AddChip(d, true);
             if (s.ChatId != null || s.SessionId != null) SwitchChat(SkreetStore.ChatUidOf(s));   // neither: a new pane, or a chat it already shows
             pendingSessionId = s.SessionId;
@@ -372,6 +380,10 @@ namespace SkreetOs
         }
 
         public string CurrentFolder => Folder;
+
+        // Why nothing can be sent from here, or null. The task's worktree counts, also when this pane is in another folder: it may have
+        // ended up in the project folder when the worktree went.
+        internal string FolderProblem => TaskWorktrees.Problem(TaskId, Folder) ?? (Directory.Exists(Folder) ? null : "Its folder doesn't exist any more.");
 
         public void SelectFramework(string newTool)
         {
@@ -585,6 +597,7 @@ namespace SkreetOs
             var moreItem = Item("More models", enabled: !Busy);
             foreach (var (id, label, tip) in more)
                 moreItem.Items.Add(Item(label, () => PickModel(id), check: string.Equals(current, id, StringComparison.OrdinalIgnoreCase), tip: tip ?? id));
+            if (Tool == "opencode") AddOpenCodeModels(m, moreItem, current);
             if (moreItem.Items.Count > 0) moreItem.Items.Add(new Separator());
             var box = new TextBox { Width = 180, Text = current ?? "", ToolTip = "Type a model name and press Enter" };
             var typed = new MenuItem { Header = box, StaysOpenOnClick = true };
@@ -599,6 +612,33 @@ namespace SkreetOs
             moreItem.Items.Add(typed);
             m.Items.Add(moreItem);
             Show(ModelBtn, m);
+        }
+
+        // OpenCode's own model list, one submenu per provider connected in it (OpenRouter alone has hundreds).
+        void AddOpenCodeModels(ContextMenu menu, MenuItem more, string current)
+        {
+            void Fill(int at)
+            {
+                foreach (var provider in OpenCodeProvider.KnownModels.GroupBy(x => x.Split('/')[0]).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+                {
+                    var sub = Item(provider.Key, tip: provider.Count() + " models");
+                    foreach (var id in provider)
+                        sub.Items.Add(Item(id.Substring(provider.Key.Length + 1), () => PickModel(id), check: string.Equals(current, id, StringComparison.Ordinal), tip: id));
+                    more.Items.Insert(at++, sub);
+                }
+                if (OpenCodeProvider.KnownModels.Count == 0) more.Items.Insert(at, Item("OpenCode didn't list its models. Type one below.", enabled: false));
+            }
+            var start = more.Items.Count;
+            var asked = OpenCodeProvider.Models();
+            if (asked.IsCompleted || OpenCodeProvider.KnownModels.Count > 0) { Fill(start); return; }
+            var waiting = Item("Asking OpenCode for its models…", enabled: false);
+            more.Items.Add(waiting);
+            asked.ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            {
+                if (!menu.IsOpen) return;
+                more.Items.Remove(waiting);
+                Fill(start);
+            }), TaskScheduler.Default);
         }
 
         string[] EffortChoices()
@@ -809,7 +849,7 @@ namespace SkreetOs
             if (matches.Count == 0)
                 slashList.Items.Add(new ListBoxItem
                 {
-                    Content = all.Count == 0 ? (Tool == "claude" ? "No skills or commands installed" : "No Codex skills installed") : "No match",
+                    Content = all.Count == 0 ? (Tool == "claude" ? "No skills or commands installed" : Tool == "codex" ? "No Codex skills installed" : "SkreetOs doesn't list " + ToolName + "'s commands") : "No match",
                     IsEnabled = false
                 });
             foreach (var c in matches)
@@ -890,7 +930,7 @@ namespace SkreetOs
             Chat = new ChatSession { Tool = s.Source, SessionId = s.Id, AgentName = Chat.Tool == s.Source ? Chat.AgentName : null };
             Messages.ItemsSource = Chat.Messages;
             grantDirs.Clear();
-            if (Directory.Exists(s.Project ?? "")) folder = s.Project;
+            if (TaskWorktrees.KeepsFolder(s.Project)) folder = s.Project;
             chatFolder = Folder;
             // A chat that is open somewhere else right now is continued as a copy, so the two never write over each other.
             forkNext = s.Active && !own;
@@ -1089,7 +1129,7 @@ namespace SkreetOs
         {
             if (stopping) return PaneName + " is stopping. Try again in a moment.";
             if (!Busy && ChatRunner.Availability(Tool) is string problem) return problem;
-            if (!Busy && !Directory.Exists(Folder)) return "Its folder doesn't exist any more.";
+            if (!Busy && FolderProblem is string gone) return gone;
             if (!Busy && from?.Begin() == false) return null;   // too late, and it has said so
             var (draft, caret) = (Input.Text, Input.CaretIndex);
             var files = chips.Where(c => !c.IsFolder).ToList();
@@ -1119,11 +1159,11 @@ namespace SkreetOs
                 return;
             }
             if (ChatRunner.Availability(Tool) is string problem) { StatusText.Text = problem; return; }
-            if (!Directory.Exists(Folder)) { StatusText.Text = "That folder doesn't exist."; return; }
+            if (FolderProblem is string gone) { StatusText.Text = gone; return; }
             var prompt = WithAttachments(raw, images);
             if (typed) CaptureFacts(raw);
 
-            // Claude and Gemini store chats per folder, so continuing a chat from another folder isn't possible.
+            // Claude, Gemini and OpenCode keep a chat in its folder, so continuing a chat from another folder isn't possible.
             if (Provider.ChatsPerFolder && Chat.SessionId != null && chatFolder != null &&
                 !string.Equals(chatFolder.TrimEnd('\\'), Folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
             {
@@ -1293,13 +1333,14 @@ namespace SkreetOs
             PillLabel.Text = Tones.Pill(tone, ToneSinceUtc);
             PillLabel.Foreground = Tones.Brush(tone);
             Pill.Background = Tones.Brush(tone, soft: true);
+            System.Windows.Automation.AutomationProperties.SetName(Pill, "Status: " + Tones.Label(tone));   // no age: it changes every second
             Pill.ToolTip = tone switch
             {
-                AgentTone.NeedsYou => RunDetail ?? "Asking for permission",
-                AgentTone.Review => "New reply. Click the pane to mark it read.",
-                AgentTone.Error => "The last turn stopped with an error.",
-                _ => null
-            };
+                AgentTone.NeedsYou => (RunDetail ?? "Asking for permission") + "\n",
+                AgentTone.Review => "New reply. Click the pane to mark it read.\n",
+                AgentTone.Error => "The last turn stopped with an error.\n",
+                _ => ""
+            } + "Click here for actions";
         }
 
         public void UpdateHeader()
@@ -1336,7 +1377,7 @@ namespace SkreetOs
         void UpdateUsage()
         {
             var info = Chat.SessionId == null ? null : sessions.FirstOrDefault(s => s.Id == Chat.SessionId && s.Source == Chat.Tool);
-            long used = Chat.Tool == "claude" && Chat.ContextTokens > 0 ? Chat.ContextTokens : info?.ContextTokens ?? 0;
+            long used = Chat.Tool is "claude" or "opencode" && Chat.ContextTokens > 0 ? Chat.ContextTokens : info?.ContextTokens ?? 0;
             var model = Chat.Messages.LastOrDefault(x => !x.IsUser && !string.IsNullOrEmpty(x.Model))?.Model ?? info?.Model ?? Model ?? defaultModel ?? "";
             long window = info?.ContextWindow > 0 ? info.ContextWindow : Providers.Or(Chat.Tool).ContextWindow(model, used);
             double frac = Math.Clamp(used / (double)window, 0, 1);

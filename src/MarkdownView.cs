@@ -49,6 +49,7 @@ namespace SkreetOs
         {
             var doc = new FlowDocument { PagePadding = new Thickness(0) };
             var text = message?.Text ?? "";
+            looked.Clear();
             bool literal = message == null || message.IsUser || message.Speaker == "SkreetOs" || message.IsShellOutput;
             if (!literal && text.Length > 0 && text.Length <= 100000)
             {
@@ -151,17 +152,24 @@ namespace SkreetOs
 
         void RenderInlines(ContainerInline source, InlineCollection output, bool insideLink = false)
         {
+            var text = new System.Text.StringBuilder();   // Markdig cuts a_b.cs into pieces
+            var escapes = new System.Collections.Generic.HashSet<int>();   // where it took a backslash: src\.github\a.yml is a path all the same
             foreach (var token in source)
             {
+                if (token is LiteralInline literal)
+                {
+                    if (literal.IsFirstCharacterEscaped) { escapes.Add(text.Length); text.Append('\\'); }
+                    text.Append(literal.Content.ToString());
+                    if (token.NextSibling is not LiteralInline) { AddText(text.ToString(), escapes, output, insideLink); text.Clear(); escapes.Clear(); }
+                    continue;
+                }
                 switch (token)
                 {
-                    case LiteralInline literal: output.Add(new Run(literal.Content.ToString())); break;
                     case HtmlEntityInline entity: output.Add(new Run(entity.Transcoded.ToString())); break;
                     case CodeInline code:
                         var run = new Run(code.Content) { FontFamily = Mono, Background = Code, Foreground = LinkColor };
-                        if (!insideLink && !Elsewhere && LocalLink.IsDrivePath(code.Content) &&
-                            LocalLink.Resolve(code.Content, null, literal: true) is string path)
-                            output.Add(LocalLink.Create(path, LinkColor, run));
+                        if (!insideLink && FileRefs.Parse(code.Content) is FileRef f && Existing(f) is string path)
+                            output.Add(LocalLink.Create(path, f.Line, Project, LinkColor, run));
                         else output.Add(run);
                         break;
                     case LineBreakInline: output.Add(new LineBreak()); break;
@@ -187,10 +195,39 @@ namespace SkreetOs
             }
         }
 
+        string Project => (DataContext as ChatMessage)?.ProjectFolder;
+
+        // Files that exist, looked up once per message, and not without end.
+        readonly System.Collections.Generic.Dictionary<string, string> looked = new(StringComparer.OrdinalIgnoreCase);
+        const int MaxLookups = 200;
+
+        string Existing(FileRef f)
+        {
+            if (Elsewhere) return null;
+            if (!looked.TryGetValue(f.Path, out var path) && looked.Count < MaxLookups) looked[f.Path] = path = LocalLink.Existing(f, Project);
+            return path;
+        }
+
+        // escapes: backslashes in text that Markdown means as an escape. They show only in a file's name.
+        void AddText(string text, System.Collections.Generic.HashSet<int> escapes, InlineCollection output, bool insideLink)
+        {
+            int at = 0;
+            void Plain(int to) { if (string.Concat(text.Substring(at, to - at).Where((_, i) => !escapes.Contains(at + i))) is { Length: > 0 } words) output.Add(new Run(words)); }
+            if (!insideLink && !Elsewhere)
+                foreach (var f in FileRefs.Find(text))
+                {
+                    if (Existing(f) is not string path) continue;
+                    Plain(f.Start);
+                    output.Add(LocalLink.Create(path, f.Line, Project, LinkColor, new Run(text.Substring(f.Start, f.Length))));
+                    at = f.Start + f.Length;
+                }
+            Plain(text.Length);
+        }
+
         Span MakeLink(string target)
         {
-            if (!Elsewhere && LocalLink.Resolve(target, (DataContext as ChatMessage)?.ProjectFolder) is string path)
-                return LocalLink.Create(path, LinkColor);
+            if (!Elsewhere && LocalLink.Linked(target, Project, out int line) is string path)
+                return LocalLink.Create(path, line, Project, LinkColor);
             if (!Uri.TryCreate(target, UriKind.Absolute, out var uri) ||
                 (uri.Scheme != "https" && uri.Scheme != "http") || string.IsNullOrEmpty(uri.Host))
                 return new Span { ToolTip = target };

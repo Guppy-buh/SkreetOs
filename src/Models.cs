@@ -87,6 +87,9 @@ namespace SkreetOs
         // Key for AppConfig.Viewed.
         public string ViewKey => Source + "|" + Id;
         public string KindText => Kind == "subagent" ? "Subagent" + (string.IsNullOrEmpty(AgentLabel) ? "" : " (" + AgentLabel + ")") : "Chat";
+        // Whether a chat pane can go on with it. OpenCode only knows what's in its database: given a chat from its older files,
+        // it would start an empty one under the same id.
+        public bool CanContinue => Kind != "subagent" && (Source is "claude" or "codex" || Source == "opencode" && (FilePath ?? "").EndsWith(".db", StringComparison.OrdinalIgnoreCase));
         public string ProjectShort
         {
             get

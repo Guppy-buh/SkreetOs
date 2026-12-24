@@ -79,7 +79,7 @@ namespace SkreetOs
         // A record compares its lists by which list it is, and State makes new ones each time.
         static bool Same(RemoteOtherTask a, RemoteOtherTask b) =>
             a.Uid == b.Uid && a.Title == b.Title && a.Status == b.Status && a.Priority == b.Priority && a.Pinned == b.Pinned && a.Key == b.Key && a.Owner == b.Owner && a.Project == b.Project &&
-            a.Branch == b.Branch && a.Schedule == b.Schedule && a.Worktree == b.Worktree && Equal(a.Agents, b.Agents) && Equal(a.Moves, b.Moves);
+            a.Branch == b.Branch && a.Schedule == b.Schedule && a.Waits == b.Waits && a.WaitsIfReopened == b.WaitsIfReopened && a.Worktree == b.Worktree && Equal(a.Agents, b.Agents) && Equal(a.Moves, b.Moves);
 
         static bool SameComputer(RemoteComputer a, RemoteComputer b) =>
             a with { Projects = null, Providers = null } == b with { Projects = null, Providers = null } && Equal(a.Projects, b.Projects) && Equal(a.Providers, b.Providers);

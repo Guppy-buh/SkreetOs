@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -146,7 +147,7 @@ namespace SkreetOs
     public static class WinSqlite
     {
         const string Dll = "winsqlite3.dll";
-        const int SQLITE_ROW = 100, SQLITE_OPEN_READONLY = 1, SQLITE_NULL = 5;
+        const int SQLITE_ROW = 100, SQLITE_DONE = 101, SQLITE_OPEN_READONLY = 1, SQLITE_OPEN_URI = 0x40, SQLITE_NULL = 5;
 
         [DllImport(Dll, CallingConvention = CallingConvention.StdCall)] static extern int sqlite3_open_v2(byte[] filename, out IntPtr db, int flags, IntPtr vfs);
         [DllImport(Dll, CallingConvention = CallingConvention.StdCall)] static extern int sqlite3_close_v2(IntPtr db);
@@ -158,16 +159,48 @@ namespace SkreetOs
         [DllImport(Dll, CallingConvention = CallingConvention.StdCall)] static extern int sqlite3_column_type(IntPtr stmt, int i);
         [DllImport(Dll, CallingConvention = CallingConvention.StdCall)] static extern int sqlite3_finalize(IntPtr stmt);
         [DllImport(Dll, CallingConvention = CallingConvention.StdCall)] static extern IntPtr sqlite3_errmsg(IntPtr db);
+        [DllImport(Dll, CallingConvention = CallingConvention.StdCall)] static extern int sqlite3_busy_timeout(IntPtr db, int ms);
 
         static byte[] Z(string s) => Encoding.UTF8.GetBytes(s + "\0");
 
         public static string Quote(string s) => "'" + (s ?? "").Replace("'", "''") + "'";
         public static string QuoteName(string s) => "\"" + (s ?? "").Replace("\"", "\"\"") + "\"";
 
-        public static List<Dictionary<string, string>> Query(string file, string sql)
+        // For a database another program owns and may be using: waits a moment while it's locked, and fails rather than return
+        // only part of the rows. A read-only connection still creates the -wal and -shm files when they aren't there (nobody
+        // has the database open), so it's read as a plain unchanging file then. That takes no locks, so only a database in WAL
+        // mode is read that way (another kind has no such files), and it's read again if its owner began to write meanwhile.
+        internal static Action ReadAsFile;   // tests: right after such a read
+        public static List<Dictionary<string, string>> QueryForeign(string file, string sql)
+        {
+            var full = Path.GetFullPath(file);
+            var alone = !File.Exists(full + "-wal") && !full.StartsWith(@"\\", StringComparison.Ordinal) && IsWal(full);
+            if (!alone) return Query(full, sql, SQLITE_OPEN_READONLY, waitMs: 2000);
+            var before = Look();
+            var name = "file:///" + string.Join("/", full.Replace(Path.DirectorySeparatorChar, '/').TrimStart('/').Split('/').Select(Uri.EscapeDataString)) + "?immutable=1";
+            List<Dictionary<string, string>> rows = null;
+            try { rows = Query(name, sql, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, waitMs: 2000); }
+            catch (Exception) when (Look() != before) { }
+            ReadAsFile?.Invoke();
+            return rows != null && Look() == before ? rows : Query(full, sql, SQLITE_OPEN_READONLY, waitMs: 2000);
+
+            (bool, long, DateTime) Look() => new FileInfo(full) is { Exists: true } f ? (File.Exists(full + "-wal"), f.Length, f.LastWriteTimeUtc) : default;
+        }
+
+        // Byte 18 of a database's header: 2 = WAL.
+        static bool IsWal(string file)
+        {
+            using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            f.Position = 18;
+            return f.ReadByte() == 2;
+        }
+
+        public static List<Dictionary<string, string>> Query(string file, string sql) => Query(file, sql, SQLITE_OPEN_READONLY, waitMs: 0);
+
+        static List<Dictionary<string, string>> Query(string file, string sql, int flags, int waitMs)
         {
             var rows = new List<Dictionary<string, string>>();
-            if (sqlite3_open_v2(Z(file), out var db, SQLITE_OPEN_READONLY, IntPtr.Zero) != 0)
+            if (sqlite3_open_v2(Z(file), out var db, flags, IntPtr.Zero) != 0)
             {
                 var msg = db != IntPtr.Zero ? Marshal.PtrToStringUTF8(sqlite3_errmsg(db)) : "cannot open";
                 if (db != IntPtr.Zero) sqlite3_close_v2(db);
@@ -175,12 +208,14 @@ namespace SkreetOs
             }
             try
             {
+                if (waitMs > 0) sqlite3_busy_timeout(db, waitMs);
                 if (sqlite3_prepare_v2(db, Z(sql), -1, out var stmt, IntPtr.Zero) != 0)
                     throw new Exception(Marshal.PtrToStringUTF8(sqlite3_errmsg(db)));
                 try
                 {
                     int n = sqlite3_column_count(stmt);
-                    while (sqlite3_step(stmt) == SQLITE_ROW)
+                    int step;
+                    while ((step = sqlite3_step(stmt)) == SQLITE_ROW)
                     {
                         var row = new Dictionary<string, string>();
                         for (int i = 0; i < n; i++)
@@ -190,6 +225,7 @@ namespace SkreetOs
                         }
                         rows.Add(row);
                     }
+                    if (waitMs > 0 && step != SQLITE_DONE) throw new Exception(Marshal.PtrToStringUTF8(sqlite3_errmsg(db)));
                 }
                 finally { sqlite3_finalize(stmt); }
             }

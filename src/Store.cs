@@ -422,6 +422,21 @@ namespace SkreetOs
             ALTER TABLE sync_computers ADD COLUMN shares_text INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE sync_computers ADD COLUMN allowed TEXT;
             ALTER TABLE sync_commands ADD COLUMN pc TEXT
+            """,
+            // 11: tasks that are to have their own worktree and don't yet: it couldn't be made, or the task was filed for later
+            // (TaskLaunchQueue.OwesWorktree). Only this computer's business, so it isn't copied to a hub.
+            """
+            CREATE TABLE owed_worktrees(task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE)
+            """,
+            // 12: which tasks a task waits for (Store.Dependencies.cs), copied to a hub as part of the task.
+            """
+            CREATE TABLE task_dependencies(
+              task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+              depends_on INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+              created_at TEXT NOT NULL,
+              PRIMARY KEY(task_id, depends_on),
+              CHECK(task_id <> depends_on));
+            CREATE INDEX task_dependencies_on ON task_dependencies(depends_on)
             """
         };
 

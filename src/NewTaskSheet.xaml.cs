@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -64,14 +66,13 @@ namespace SkreetOs
             DetailsRow.Visibility = PriorityRow.Visibility = task == null ? Visibility.Visible : Visibility.Collapsed;
             LaunchCheck.Visibility = task == null ? Visibility.Visible : Visibility.Collapsed;
             LaunchCheck.IsChecked = task != null || cfg.LaunchNow;
-            WorktreeCheck.IsChecked = cfg.Worktree;
+            OpenWorktree();
+            OpenWaits();   // NewTaskWaits.cs
             // A task whose worktree was archived can have it back (ticked: without it the agent starts over).
-            archive = task != null && task.Worktree == null ? WorktreeArchive.Find(task.Key, task.ProjectFolder) : null;
+            archive = task != null && (task.Worktree == null || TaskWorktrees.IsMissing(task)) ? WorktreeArchive.Find(task.Key, task.ProjectFolder) : null;
             RestoreCheck.Visibility = archive != null ? Visibility.Visible : Visibility.Collapsed;
             RestoreText.Text = archive != null ? $"Restore its archived worktree ({archive.Contents})" : "";
             RestoreCheck.IsChecked = archive != null;
-            WorktreeCheck.IsEnabled = task?.Worktree == null && archive == null;
-            WorktreeText.Text = task?.Worktree != null ? "Works in its worktree on " + task.Branch : "Work in its own git worktree (review and merge it after)";
             PromptBox.Text = prompt ?? task?.Prompt ?? "";
             TitleBox.Text = "";
             FolderBox.Text = task?.ProjectFolder ?? (Directory.Exists(cfg.Folder ?? "") ? cfg.Folder : App.Config.ChatFolder) ?? "";
@@ -130,14 +131,14 @@ namespace SkreetOs
         {
             Prompt = PromptBox.Text ?? "", Title = TitleBox.Text ?? "", Folder = FolderBox.Text ?? "",
             Priority = PriorityChips.Children.OfType<RadioButton>().FirstOrDefault(c => c.IsChecked == true)?.Tag as string,
-            Launch = LaunchCheck.IsChecked == true, Worktree = WorktreeCheck.IsChecked == true,
+            Launch = LaunchCheck.IsChecked == true, OwnWorktree = ownWorktree,
             SkipRestore = archive != null && RestoreCheck.IsChecked != true,
             Provider = provider, Model = PickedModel(),
             Effort = (EffortBox.SelectedItem as ComboBoxItem)?.Tag as string,
             Permission = (PermissionBox.SelectedItem as ComboBoxItem)?.Tag as string,
             Later = WhenBox.SelectedIndex == 1, Day = DateBox.SelectedDate, Time = TimeBox.Text,
             Repeat = (RepeatBox.SelectedItem as ComboBoxItem)?.Tag as string,
-            Advanced = Advanced.IsExpanded, ForTaskId = forTask?.Id, JobId = draftJobId
+            Advanced = Advanced.IsExpanded, WaitsOn = waitsOn.Count > 0 ? waitsOn.ToList() : null, ForTaskId = forTask?.Id, JobId = draftJobId
         };
 
         void ApplyDraft(NewTaskDraft d)
@@ -150,8 +151,9 @@ namespace SkreetOs
                 if (!string.IsNullOrWhiteSpace(d.Folder)) FolderBox.Text = d.Folder;
                 foreach (RadioButton c in PriorityChips.Children) c.IsChecked = (string)c.Tag == d.Priority;
                 LaunchCheck.IsChecked = d.Launch;
+                waitsOn = d.WaitsOn?.ToList() ?? new();
             }
-            if (WorktreeCheck.IsEnabled) WorktreeCheck.IsChecked = d.Worktree;
+            ownWorktree = d.OwnWorktree;
             if (d.Provider != null && Providers.Get(d.Provider)?.Availability() == null)
             {
                 FillProviders(d.Provider);
@@ -200,6 +202,7 @@ namespace SkreetOs
             if (savedModel != null) ModelBox.SelectedItem = savedModel;
             else if (!string.IsNullOrWhiteSpace(saved.Model)) ModelBox.Text = saved.Model;
             else ModelBox.SelectedIndex = 0;
+            if (id == "opencode") _ = AddOpenCodeModels();
 
             EffortBox.Items.Clear();
             EffortBox.Items.Add(new ComboBoxItem { Content = "Default", Tag = null });
@@ -209,8 +212,17 @@ namespace SkreetOs
 
             PermissionBox.Items.Clear();
             foreach (var (pid, label, _) in p.Permissions) PermissionBox.Items.Add(new ComboBoxItem { Content = label, Tag = pid });
-            var want = p.Permissions.Any(x => x.Id == saved.Permission) ? saved.Permission : p.DefaultPermission;
+            var want = p.SavedPermission(saved.Permission);
             PermissionBox.SelectedItem = PermissionBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == want);
+        }
+
+        // OpenCode's own list, once it has answered. What you picked or typed meanwhile stays.
+        async Task AddOpenCodeModels()
+        {
+            var models = await OpenCodeProvider.Models();
+            if (provider != "opencode") return;
+            var have = ModelBox.Items.Cast<ComboBoxItem>().Select(i => (string)i.Tag).ToHashSet();
+            foreach (var m in models.Where(m => !have.Contains(m))) ModelBox.Items.Add(new ComboBoxItem { Content = m, Tag = m });
         }
 
         string PickedModel()
@@ -247,7 +259,12 @@ namespace SkreetOs
 
         void Route_Changed(object sender, RoutedEventArgs e) => UpdateLaunch();
         void Launch_Changed(object sender, RoutedEventArgs e) => UpdateLaunch();
-        void Restore_Changed(object sender, RoutedEventArgs e) { if (ready) WorktreeCheck.IsEnabled = forTask?.Worktree == null && RestoreCheck.IsChecked != true; }
+        void Restore_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!ready) return;
+            if (RestoreCheck.IsChecked == true) ProjectCheck.IsChecked = false;
+            UpdateWorktree();
+        }
         void When_Changed(object sender, SelectionChangedEventArgs e) => UpdateLaunch();
 
         void UpdateLaunch()
@@ -257,7 +274,9 @@ namespace SkreetOs
             LaunchPanel.Visibility = launch ? Visibility.Visible : Visibility.Collapsed;
             bool later = WhenBox.SelectedIndex == 1;
             LaterDate.Visibility = LaterTime.Visibility = RepeatPanel.Visibility = later ? Visibility.Visible : Visibility.Collapsed;
-            DetailsRow.IsEnabled = PriorityRow.IsEnabled = !Routing;
+            DetailsRow.IsEnabled = PriorityRow.IsEnabled = WaitsRow.IsEnabled = !Routing;
+            UpdateWaits();
+            UpdateWorktree();   // NewTaskWorktree.cs
             if (UpdateHub()) return;
             SubmitBtn.Content = forTask != null || Routing ? (later ? "Schedule agent" : "Start agent")
                               : !launch ? "Create task" : later ? "Create and schedule" : "Create and launch";
@@ -275,6 +294,9 @@ namespace SkreetOs
             var folder = target?.ProjectFolder ?? (FolderBox.Text ?? "").Trim().Trim('"');
             if (!Directory.Exists(folder)) { ShowProblem("Pick a project folder that exists."); FolderBox.Focus(); return; }
             bool launch = LaunchCheck.IsChecked == true || target != null;
+            if (MissingWorktree(target) is string gone) { ShowProblem(gone); return; }
+            if (launch && !KnowsWorktree()) { ShowProblem("Still checking whether that folder can have a worktree. Try again in a moment."); return; }
+            if (!launch) KnowsWorktree();   // for its first agent, later
             DateTime? start = null;
             if (launch && WhenBox.SelectedIndex == 1)
             {
@@ -289,6 +311,13 @@ namespace SkreetOs
             if (launch && Providers.Get(provider)?.Availability() is string missing) { ShowProblem(missing); return; }
             if (forHub && target == null) TitleBox.Text = Util.OneLine(TitleBox.Text ?? "", int.MaxValue);   // looked at as the hub would have got it (MayKeep)
             if (!SecretWarning.MaySend(PromptBox) || target == null && !SecretWarning.MaySend(TitleBox)) return;
+            // Also when the hub was picked for a moment: what counts is what the sheet shows now. And a list that can't be read isn't an empty one.
+            List<long> waits;
+            try { waits = target == null ? WaitsHere(orThrow: true) : null; }
+            catch (InvalidOperationException ex) { ShowProblem("SkreetOs couldn't read the tasks this one waits on, so nothing was created. Try again. " + ex.Message); return; }
+            // Asked here, not when its turn comes in the queue: by then the sheet is gone.
+            bool anyway = false;
+            if (launch && start == null && WaitingProblem(target, waits) is string waiting && !(anyway = WaitingWarning.Ask(Window.GetWindow(this), waiting))) return;
 
             var request = new NewTaskRequest
             {
@@ -300,10 +329,12 @@ namespace SkreetOs
                 Permission = (PermissionBox.SelectedItem as ComboBoxItem)?.Tag as string,
                 StartUtc = start, Repeat = start != null ? (RepeatBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "none" : "none",
                 Worktree = launch && WorktreeCheck.IsChecked == true && target?.Worktree == null,
-                RestoreArchive = RestoreCheck.IsChecked == true ? archive?.Path : null
+                WorktreeLater = !launch && WorktreeCheck.IsChecked == true,
+                UseProjectFolder = forTask != null && ProjectCheck.IsChecked == true,
+                RestoreArchive = RestoreCheck.IsChecked == true ? archive?.Path : null,
+                WaitsOn = waits, StartWaiting = anyway
             };
             if (forTask == null) App.Config.Tasks.LaunchNow = LaunchCheck.IsChecked == true;
-            if (forTask == null && target == null) App.Config.Tasks.Worktree = WorktreeCheck.IsChecked == true;
             if (Submitted == null) return;
             // Queued: the sheet closes now and the rail shows the launch. The draft is held until it succeeds.
             if (Submitted(request, ForHere(CaptureDraft(), titled: target == null))) Close(keepDraft: false);
@@ -332,6 +363,6 @@ namespace SkreetOs
             else if (e.Key == Key.Escape && !DateBoxOpen) { e.Handled = true; Close(); }
         }
 
-        bool DateBoxOpen => DateBox.IsDropDownOpen || ModelBox.IsDropDownOpen || EffortBox.IsDropDownOpen || PermissionBox.IsDropDownOpen || WhenBox.IsDropDownOpen || RepeatBox.IsDropDownOpen;
+        bool DateBoxOpen => waitsPopup != null || DateBox.IsDropDownOpen || ModelBox.IsDropDownOpen || EffortBox.IsDropDownOpen || PermissionBox.IsDropDownOpen || WhenBox.IsDropDownOpen || RepeatBox.IsDropDownOpen;
     }
 }

@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using SkreetOs;
 
+if (OpenCodeTests.IsFakeCli) return OpenCodeTests.FakeCli(args);   // started by OpenCodeTests as its OpenCode
+
 // Everything goes in a throwaway folder, set before anything else in SkreetOs is used. No real agent CLI is started.
 var temp = Path.Combine(Path.GetTempPath(), "skreetos-linux-tests-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(temp);
@@ -14,6 +16,14 @@ int skipped = 0;
 
 try
 {
+    if (args.Contains("--worktrees"))   // only these
+    {
+        TaskWorktreeTests.Run(temp);
+        Database();
+        await Worktrees();
+        Group("Task worktrees");
+        return 0;
+    }
     Check(SkreetOs.Program.HubPort("personal", "skreetos-personal", "/home/skreetos-personal") == 8377 &&
           SkreetOs.Program.HubPort("work", "skreetos-work", "/home/skreetos-work") == 8378 &&
           SkreetOs.Program.HubPort("work", "skreetos-personal", "/home/skreetos-personal") == 0 &&
@@ -55,12 +65,19 @@ try
     nextPoll.SetResult(false);
     Check(await supervisor == null, "No release pending when the worker eventually exits");
     Group("Hub update fetch");
+    UpdateStatusTests.Run(temp);
+    await UpdateStates();
+    Group("Update status");
     Paths();
     Group("Path");
+    FileLinkTests.Run(temp);
+    Group("Files named in chats");
     ProfileDefaults();
     Group("Profile defaults");
     await ServerChecks.Run(temp);   // a Codex turn: cards, or none when it can edit in folder (PRO-5012)
     Group("Codex requests");
+    await OpenCodeTests.Run(temp);
+    Group("OpenCode");
     SyncTests.Run();
     await ProfileTests.Run(temp);
     Group("Profile");
@@ -71,6 +88,10 @@ try
     Group("Orchestrator");
     TaskLaunchTests.Run(temp);
     Group("New task launch queue");
+    TaskWorktreeTests.Run(temp);
+    Group("Task worktrees");
+    DependencyTests.Run(temp);
+    Group("Task dependencies");
     Database();
     Group("Database");
     TaskMoveTests.Run();
@@ -104,6 +125,10 @@ try
     Group("Agent");
     await HubCommands();
     Group("The hub's own commands");
+    await Dependencies();
+    Group("The hub's waiting tasks");
+    await Worktrees();
+    Group("The hub's worktrees");
     await Permission();
     Group("Live approval");
     await Web();
@@ -136,6 +161,45 @@ static async Task Until(Func<bool> done, string what)
 {
     for (var sw = Stopwatch.StartNew(); !done(); await Task.Delay(20))
         if (sw.Elapsed > TimeSpan.FromSeconds(20)) throw new Exception("Timed out: " + what);
+}
+// What the hub's updater reports on its way, with fake Git and build steps.
+async Task UpdateStates()
+{
+    const string sha = "0123456789abcdef0123456789abcdef01234567";
+    // idle: the hub's answers in order. The poll ends after `polls` rounds.
+    async Task<(string Seen, string Candidate)> Poll(string name, int polls, Func<string, Task<string>> fetch, Exception build = null, params bool[] idle)
+    {
+        var root = Folder(name);
+        var seen = new List<UpdateStatus>();
+        var answers = new Queue<bool>(idle);
+        int rounds = 0;
+        var candidate = await HubUpdates.Poll(root, () => Task.FromResult(rounds++ < polls), _ => Task.FromResult(answers.Count == 0 || answers.Dequeue()), fetch, CancellationToken.None,
+            new UpdateReporter(seen.Add), (source, _) =>
+            {
+                if (build != null) return Task.FromException(build);
+                Directory.CreateDirectory(Path.Combine(source, "linux", "dist"));
+                return Task.CompletedTask;
+            });
+        Check(seen.All(s => !s.Detail.Contains("ghp_")), "No tool output");
+        return (string.Join(",", seen.Select(s => s.State + (s.Problem == UpdateProblem.None ? "" : ":" + s.Problem))), candidate);
+    }
+    Task<string> New(string source)
+    {
+        Directory.CreateDirectory(Path.Combine(source, "linux", "app"));
+        File.WriteAllText(Path.Combine(source, "linux", "app", "HubUpdates.cs"), "");
+        return Task.FromResult(sha);
+    }
+    Task<string> Fails(Exception ex) => Task.FromException<string>(ex);
+    var leak = new UpdateException(UpdateProblem.None, UpdateStatusTests.Leak);
+
+    Check(await Poll("same", 1, _ => Task.FromResult<string>(null)) is ("UpToDate", null), "Up to date");
+    Check(await Poll("busy", 1, New, null, false) is ("Waiting", null), "Busy: nothing is checked yet");
+    Check(await Poll("busy-after", 1, New, null, true, false) is ("Waiting", null), "Busy after the check: not built yet");
+    Check(await Poll("built", 2, New, null, true, true, false, false) is ("Building,Waiting,Waiting", sha), "Built, then waits for idle");
+    Check(await Poll("broken", 2, New, leak, true, true, false) is ("Building,Failed:Build", null), "A failed build stays on show while busy");
+    Check(await Poll("offline", 1, _ => Fails(leak)) is ("Failed:GitHub", null), "GitHub can't be read");
+    Check(await Poll("rejected", 1, _ => Fails(new UpdateException(UpdateProblem.DidNotStart, ""))) is ("Failed:DidNotStart", null), "A version that didn't start isn't up to date");
+    Check(await Poll("other", 1, source => { Directory.CreateDirectory(source); return Task.FromResult(sha); }) is ("Failed:Incompatible", null), "Main without a hub");
 }
 
 string Folder(string name) => Directory.CreateDirectory(Path.Combine(temp, name)).FullName;
@@ -570,6 +634,323 @@ async Task HubCommands()
     stop.Cancel();
 }
 
+// A task that waits on another, with the real WebHost and a pretend CLI: every way of starting an agent on it.
+async Task Dependencies()
+{
+    using var stop = new CancellationTokenSource();
+    try
+    {
+        var folder = Folder("hub-waits");
+        var loop = StartLoop(stop.Token);
+        App.Config = new AppConfig();
+        App.Config.Tasks.Folder = folder;
+        var turns = new BlockingCollection<TaskCompletionSource<int>>();
+        var services = new AgentServices
+        {
+            Loop = loop, Helpers = false, Availability = tool => tool == "claude" ? null : "Not installed.",
+            Run = (chat, _, _, _, _, _, started, _, _) =>
+            {
+                var end = new TaskCompletionSource<int>();
+                chat.SessionId = Guid.NewGuid().ToString();
+                started(null);
+                turns.Add(end);
+                return end.Task;
+            }
+        };
+        var store = SkreetStore.Shared;
+        var host = await loop.Do(() => new WebHost(services));
+        IRemoteHost remote = host;
+        Task<string> Do(OrchestratorAction a) => loop.Do(() => ((IOrchestratorHost)host).Execute(a));
+        async Task Ends(string what)
+        {
+            Check(turns.TryTake(out var turn, 30_000), "An agent starts: " + what);
+            turn.SetResult(0);
+            await Until(() => loop.Do(() => host.Agents.All(a => !a.Busy)).Result, "the agent to finish");
+        }
+        async Task<RemoteTask> Card(long id)
+        {
+            RemoteTask card = null;
+            await loop.Do(() => { typeof(WebHost).GetMethod("Refresh", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(host, null); return 0; });
+            card = (await remote.State()).Tasks.Single(t => t.Id == id);
+            return card;
+        }
+        var project = store.ProjectFor(folder);
+        var (first, firstKey) = store.CreateTask(project, "Comes first");
+        var (then, thenKey) = store.CreateTask(project, "Comes then");
+        store.SetPrompt(then, "Do the second part");
+
+        // Set by the orchestrator, shown on the page and in its snapshot.
+        var said = await Do(new(OrchestratorActions.SetDependencies, thenKey, WaitsOn: new[] { firstKey }));
+        Check(said == $"✓ {thenKey} depends on {firstKey}" && (await Card(then)).Waits is { Attention: false } line && line.Text == "Waits on " + firstKey && (await Card(first)).Waits == null, "Set, and on its card: " + said);
+        Check(((IOrchestratorHost)host).Snapshot().Contains($"waits on {firstKey} [Backlog]"), "The orchestrator sees it");
+
+        // Refused by the orchestrator and on the page, until you say so.
+        said = await Do(new(OrchestratorActions.LaunchAgent, thenKey, Prompt: "Go"));
+        Check(said == $"✗ Not started: {thenKey} still waits on {firstKey} (Backlog)." && turns.Count == 0, "The orchestrator's launch: " + said);
+        var asked = await remote.LaunchTask(then, "claude", null);
+        Check(asked is { Ok: false, Waiting: true } && asked.Message.Contains(firstKey) && turns.Count == 0 && store.GetTask(then).Status == TaskState.Backlog, "The page's launch: " + asked.Message);
+        Check((await remote.LaunchTask(then, "claude", null, startWaiting: true)).Ok, "Start anyway on the page");
+        await Ends("from the page");
+        said = await Do(new(OrchestratorActions.LaunchAgent, thenKey, Prompt: "Go", StartAnyway: true));
+        Check(said.StartsWith("✓"), "Start anyway through the orchestrator: " + said);
+        await Ends("from the orchestrator");
+
+        // A schedule runs, and says so on a card; twice it's still one card.
+        var due = typeof(WebHost).GetMethod("RunDueSchedules", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        for (int i = 0; i < 2; i++)
+        {
+            store.AddSchedule(then, DateTime.UtcNow.AddMinutes(-1), "none", "claude", null, null, null);
+            await loop.Do(() => { due.Invoke(host, null); return 0; });
+            await Ends("from the schedule");
+        }
+        Check(store.OpenNeedsYou().Single(n => n.TaskId == then).Text == $"{thenKey}'s schedule started its agent while it still waits on {firstKey}.", "One card about it");
+
+        // Cancelled needs attention. Resolved: nothing starts by itself, and then it starts like any other.
+        store.MoveTask(first, TaskState.Cancelled, byUser: true);
+        Check((await Card(then)).Waits is { Attention: true }, "Cancelled needs attention");
+        store.MoveTask(first, TaskState.InProgress, byUser: true);
+        store.MoveTask(first, TaskState.Resolved, byUser: true);
+        Check((await Card(then)).Waits == null, "Resolved: the line is gone");
+        await Task.Delay(300);
+        Check(turns.Count == 0 && await loop.Do(() => host.Agents.All(a => !a.Busy)), "Nothing starts by itself");
+        store.AddSchedule(then, DateTime.UtcNow.AddMinutes(-1), "none", "claude", null, null, null);
+        await loop.Do(() => { due.Invoke(host, null); return 0; });
+        await Ends("from the schedule");
+        Check(store.OpenNeedsYou().Count(n => n.TaskId == then) == 1, "No new card when it doesn't wait");
+        Check((await remote.LaunchTask(then, "claude", null)).Ok, "and without a question");
+        await Ends("from the page");
+        // Reopened after the page's own look, while the launch is under way: still the question, not just an error.
+        store.Db.Exec($"CREATE TRIGGER reopen AFTER UPDATE ON tasks WHEN NEW.id = {then} BEGIN UPDATE tasks SET status = 'InProgress' WHERE id = {first}; END");
+        var late = await remote.LaunchTask(then, "claude", null);
+        store.Db.Exec("DROP TRIGGER reopen");
+        Check(late is { Ok: false, Waiting: true } && late.Message.Contains(firstKey) && turns.Count == 0, "Refused late, with Start anyway: " + late.Message);
+        Check(await Do(new(OrchestratorActions.SetDependencies, thenKey, WaitsOn: Array.Empty<string>())) == $"✓ {thenKey} doesn't wait on anything now" && store.GetTask(then).WaitsOn.Count == 0, "Cleared");
+    }
+    finally { stop.Cancel(); }
+}
+
+// Safe worktrees on the hub, with the real WebHost, git and orchestrator, a pretend model and a pretend CLI: a task whose worktree is
+// gone starts nothing by any way in, the two ways out of that, and the orchestrator's tasks in worktrees of their own.
+async Task Worktrees()
+{
+    if (!Git.Available) { Console.WriteLine("  (skipped: git isn't installed)"); return; }
+    var (oldRoot, oldTrees) = (WorktreeArchive.Root, Git.WorktreeRoot);
+    using var stop = new CancellationTokenSource();
+    try
+    {
+        WorktreeArchive.Root = Path.Combine(temp, "hub-archives");
+        Git.WorktreeRoot = Path.Combine(temp, "hub-trees");
+        var repo = TaskWorktreeTests.MakeRepo(Path.Combine(temp, "hub-repo"));
+        var plain = Folder("hub-plain");
+        var empty = TaskWorktreeTests.MakeRepo(Path.Combine(temp, "hub-no-commits"), commit: false);
+        var loop = StartLoop(stop.Token);
+        App.Config = new AppConfig();
+        App.Config.Tasks.Folder = repo;
+        App.Config.Tasks.Projects.AddRange(new[] { repo, plain, empty });
+        var turns = new BlockingCollection<(string Prompt, string Folder, TaskCompletionSource<int> End)>();
+        var services = new AgentServices
+        {
+            Loop = loop, Helpers = false, Availability = tool => tool == "claude" ? null : "Not installed.",
+            Run = (chat, prompt, o, onMessage, _, _, started, _, _) =>
+            {
+                var end = new TaskCompletionSource<int>();
+                chat.SessionId = Guid.NewGuid().ToString();
+                started(null);
+                turns.Add((prompt, o.Folder, end));
+                return end.Task;
+            }
+        };
+        (string Prompt, string Folder, TaskCompletionSource<int> End) Next() => turns.TryTake(out var t, 30_000) ? t : throw new Exception("No turn started");
+        var store = SkreetStore.Shared;
+        string answer = null;
+        var host = await loop.Do(() => new WebHost(services, (_, _, _, _, _) => Task.FromResult<JsonElement?>(JsonDocument.Parse(answer).RootElement.Clone())));
+        IRemoteHost remote = host;
+        Task<string> Do(OrchestratorAction a) => loop.Do(() => ((IOrchestratorHost)host).Execute(a));
+        TaskItem Titled(string title) => store.GetTask(store.ListTasks(false).Single(t => t.Title == title).Id);
+        Task Idle() => Until(() => loop.Do(() => host.Agents.All(a => !a.Busy)).Result, "the agents to finish");
+        bool Under(string path, string folder) => path != null && Git.IsSameOrUnder(path, folder);
+
+        // Two launched together, in one answer of the model: each its own worktree and branch, and your checkout isn't touched.
+        answer = """{"reply":"Two agents.","actions":[{"type":"create_task","title":"Left one","prompt":"Left","status":"launch"},{"type":"create_task","title":"Right one","prompt":"Right","status":"launch","worktree":null}]}""";
+        Check((await remote.SendToOrchestrator("Do both")).Ok, "The orchestrator takes it");
+        var (one, two) = (Next(), Next());
+        var (left, right) = (Titled("Left one"), Titled("Right one"));
+        Check(left.Worktree != null && right.Worktree != null && left.Worktree != right.Worktree && left.Branch != right.Branch && Under(left.Worktree, Git.WorktreeRoot), "Each has its own worktree: " + left.Worktree + " " + right.Worktree);
+        Check(new[] { one.Folder, two.Folder }.Order().SequenceEqual(new[] { left.Worktree, right.Worktree }.Order()), "and its agent works there: " + one.Folder + " " + two.Folder);
+        foreach (var t in new[] { one, two }) File.WriteAllText(Path.Combine(t.Folder, "a.txt"), t.Prompt);
+        one.End.SetResult(0);
+        two.End.SetResult(0);
+        await Idle();
+        Check(File.ReadAllText(Path.Combine(repo, "a.txt")) == "one\n", "Your checkout isn't touched");
+        left = Titled("Left one");
+        Check(left.Status == TaskState.Qa && store.TasksWithWorktrees().Count(t => t.Id == left.Id || t.Id == right.Id) == 2 && (await remote.TaskChanges(left.Id)).Changes.Any(f => f.Path == "a.txt"), "Finished, they're there to review, with their changes");
+
+        // An agent on it again goes on in the same worktree.
+        Check((await Do(new(OrchestratorActions.LaunchAgent, left.Key, Prompt: "Go on"))).StartsWith("✓"), "Launched again");
+        var turn = Next();
+        Check(turn.Folder == left.Worktree && Titled("Left one").Worktree == left.Worktree, "in the worktree it had: " + turn.Folder);
+        turn.End.SetResult(0);
+        await Idle();
+
+        // The other kinds of folder, and what you ask for.
+        var said = await Do(new(OrchestratorActions.CreateTask, Title: "Shared", Prompt: "p", Folder: repo, Worktree: false));
+        Check(said.StartsWith("✓") && said.Contains("shared") && Titled("Shared").Worktree == null, "The shared folder when you ask for it: " + said);
+        said = await Do(new(OrchestratorActions.CreateTask, Title: "Later", Prompt: "p", Folder: repo));
+        Check(said.StartsWith("✓") && Titled("Later").Worktree != null && turns.Count == 0, "One for later has its worktree too: " + said);
+        said = await Do(new(OrchestratorActions.CreateTask, Title: "Part", Prompt: "p", Folder: Titled("Later").Worktree));
+        Check(said.StartsWith("✓") && Titled("Part").ProjectFolder == Titled("Later").ProjectFolder, "Filed in the project, not in another task's worktree: " + said);
+        foreach (var (folder, title) in new[] { (plain, "Plain"), (empty, "Empty") })
+        {
+            said = await Do(new(OrchestratorActions.CreateTask, Title: title, Prompt: "p", Folder: folder));
+            Check(said.StartsWith("✓") && Titled(title).Worktree == null && Titled(title).ProjectFolder == folder, "Filed without one: " + said);
+            said = await Do(new(OrchestratorActions.CreateTask, Title: title + " no", Prompt: "p", Folder: folder, Worktree: true));
+            Check(said.StartsWith("✗ Not filed") && store.ListTasks(false).All(t => t.Title != title + " no"), "Insisted on, nothing is filed: " + said);
+        }
+
+        // New task on the page: what it's told about a folder, and what it gets when it doesn't say.
+        await loop.Do(() => host.LocalOnly = false);
+        Check(await remote.WorktreeFor(repo) is { Can: true, Problem: null } && await remote.WorktreeFor(plain) is { Can: false } no && no.Problem.Contains("git repository") && await remote.WorktreeFor(empty) is { Can: false } none && none.Problem.Contains("no commits"), "The page hears which folders can");
+        Check(await remote.WorktreeFor(temp) is { Can: false } unknown && unknown.Problem.Contains("Pick a project folder"), "and nothing about folders SkreetOs doesn't know");
+        async Task<RemoteResult> New(string title, string folder, bool? own) => await remote.CreateTask(new RemoteNewTask(title, "p", folder, null, "claude", false, own));
+        Check((await New("Unsaid", repo, null)).Ok && Titled("Unsaid").Worktree != null, "Not said, in a git folder: its own");
+        Check((await New("Unsaid plain", plain, null)).Ok && Titled("Unsaid plain").Worktree == null, "Not said, elsewhere: none");
+        Check((await New("Unticked", repo, false)).Ok && Titled("Unticked").Worktree == null, "Unticked: none");
+        Check(!(await New("Ticked plain", plain, true)).Ok && store.ListTasks(false).All(t => t.Title != "Ticked plain"), "Ticked where it can't be: nothing is filed");
+
+        // The folder of a worktree is gone. No way in starts an agent, and the project folder isn't used.
+        TaskWorktreeTests.Delete(left.Worktree);
+        string missing = left.Worktree;
+        async Task Refused(string what)
+        {
+            Check(turns.Count == 0 && Titled("Left one").Worktree == missing && await loop.Do(() => host.Agents.All(a => !a.Busy)), "Nothing starts and nothing changes: " + what);
+        }
+        int count = await loop.Do(() => host.Agents.Count);
+        said = await Do(new(OrchestratorActions.LaunchAgent, left.Key, Prompt: "Go on"));
+        Check(said.StartsWith("✗") && said.Contains("missing"), "The orchestrator's launch: " + said);
+        said = await Do(new(OrchestratorActions.MessageAgent, left.Key, Text: "Go on"));
+        Check(said.StartsWith("✗") && said.Contains("missing"), "Its message to the open agent: " + said);
+        said = await Do(new(OrchestratorActions.Schedule, left.Key, When: DateTime.Now.AddHours(1).ToString("s")));
+        Check(said.StartsWith("✗") && said.Contains("missing") && Titled("Left one").NextSchedule == null, "Its schedule: " + said);
+        var asked = await remote.LaunchTask(left.Id, "claude", null);
+        Check(!asked.Ok && asked.Message.Contains("missing"), "The page's launch: " + asked.Message);
+        asked = await remote.SendToAgent((await remote.State()).Agents.Last(a => a.TaskId == left.Id).Id, "Go on", Array.Empty<string>());
+        Check(!asked.Ok && asked.Message.Contains("missing"), "A message on the page: " + asked.Message);
+        // From the phone or another PC of the profile, the way it really comes in.
+        store.StartTracking();
+        string me = SkreetStore.NewUid(), yes = SkreetStore.NewUid();
+        var commands = new SyncCommands(store, host, me, () => yes, Folder("hub phone files"));
+        var ends = new ConcurrentDictionary<string, CommandEnd>();
+        commands.Ended += (id, end) => ends[id] = end;
+        foreach (var (command, wants) in new (string, object)[]
+        {
+            ("task.launch", new { task = (string)store.Db.Scalar("SELECT uid FROM tasks WHERE id=?", left.Id) }),
+            ("chat.send", new { chat = await loop.Do(() => host.Agents.Last(a => a.TaskId == left.Id).ChatUid), text = "Go on" })
+        })
+        {
+            var row = new CommandRow(0, SkreetStore.NewUid(), me, command, null, null, false, yes, CommandState.Delivered, null, DateTime.UtcNow, DateTime.UtcNow.AddHours(1), null);
+            commands.Take(JsonSerializer.SerializeToElement(SyncCommand.Wire("p", row, JsonSerializer.Serialize(wants), null, Array.Empty<SyncFile>(), TimeSpan.FromHours(1)), JsonSerializerOptions.Web), new CommandLine((_, _) => throw new FileNotFoundException(), default));
+            await Until(() => ends.ContainsKey(row.Id), command);
+            Check(ends[row.Id].State == CommandState.Refused && ends[row.Id].Message.Contains("missing"), $"The phone's {command}: {ends[row.Id]}");
+        }
+        await Refused("every way of asking");
+        Check(await loop.Do(() => host.Agents.Count) == count && ((IOrchestratorHost)host).Snapshot().Contains("worktree folder missing"), "No agent was made, and the orchestrator is told");
+
+        // Schedules made before it went: a one-off is kept, a repeating one has its next time, and there's one card however often.
+        store.AddSchedule(left.Id, DateTime.UtcNow.AddMinutes(-1), "none", "claude", null, null, null);
+        var due = typeof(WebHost).GetMethod("RunDueSchedules", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        long On() => (long)store.Db.Scalar("SELECT COUNT(*) FROM schedules WHERE enabled=1 AND task_id=?", left.Id);
+        for (int i = 0; i < 3; i++)
+        {
+            await loop.Do(() => { due.Invoke(host, null); return 0; });
+            Check(On() == 1 && Titled("Left one").NextSchedule.FireUtc > DateTime.UtcNow.AddMinutes(3), "Tried again later: " + On());
+            store.Db.Exec("UPDATE schedules SET fire_at=? WHERE enabled=1 AND task_id=?", SqliteDb.Iso(DateTime.UtcNow.AddMinutes(-1)), left.Id);
+        }
+        store.CancelSchedules(left.Id);
+        store.AddSchedule(left.Id, DateTime.UtcNow.AddMinutes(-1), "daily", "claude", null, null, null);
+        await loop.Do(() => { due.Invoke(host, null); return 0; });
+        Check(On() == 1, "A repeating one only has its next time: " + On());
+        store.CancelSchedules(left.Id);
+        Check(store.OpenNeedsYou().Count(n => n.TaskId == left.Id && n.Text.Contains("missing")) == 1, "One card");
+        await Refused("schedules");
+
+        // The ways out.
+        Check((await remote.TaskDetail(left.Id)).Lost is { Archive: null } && (await remote.TaskDetail(right.Id)).Lost == null, "The page is told there's no archive");
+        Check(!(await remote.FixWorktree(left.Id, "archive")).Ok && !(await remote.FixWorktree(left.Id, "whatever")).Ok && !(await remote.FixWorktree(right.Id, "project")).Ok && Titled("Right one").Worktree != null, "Nothing to restore, no such choice, and a worktree that's there is kept");
+        await Refused("no choice made");
+        Check((await remote.FixWorktree(left.Id, "project")).Ok && Titled("Left one").Worktree == null, "You choose the project folder");
+        Check((await remote.LaunchTask(left.Id, "claude", "In the open")).Ok, "and an agent starts");
+        turn = Next();
+        Check(turn.Folder == left.ProjectFolder, "there: " + turn.Folder);
+        turn.End.SetResult(0);
+        await Idle();
+
+        right = Titled("Right one");
+        var removed = Git.RemoveWorktree(repo, right.Worktree, right.Branch, right.BaseBranch, deleteBranch: false, label: right.Key);
+        Check(removed.Removed && removed.Archive != null, "Archived: " + removed.Problem);
+        Check((await remote.TaskDetail(right.Id)).Lost?.Archive?.Contains("uncommitted edits") == true && !(await remote.LaunchTask(right.Id, "claude", "x")).Ok, "An archive is offered, not used by itself");
+        var fixedIt = await remote.FixWorktree(right.Id, "archive");
+        right = Titled("Right one");
+        Check(fixedIt.Ok && Directory.Exists(right.Worktree) && File.ReadAllText(Path.Combine(right.Worktree, "a.txt")) != "one\n", "Restored: " + fixedIt.Message);
+        Check((await remote.LaunchTask(right.Id, "claude", "Carry on")).Ok, "and an agent starts");
+        turn = Next();
+        Check(turn.Folder == right.Worktree, "in it: " + turn.Folder);
+
+        // It goes while an agent works, with a message waiting: that one isn't sent somewhere else.
+        Check((await remote.SendToAgent((await remote.State()).Agents.Last(a => a.TaskId == right.Id && a.Tone == "Working").Id, "And then", Array.Empty<string>())).Ok, "A message waits");
+        TaskWorktreeTests.Delete(right.Worktree);
+        turn.End.SetResult(0);
+        await Idle();
+        Check(turns.Count == 0 && await loop.Do(() => host.Agents.Any(a => a.Chat.Messages[^1].Text.Contains("And then"))), "It never went out, and says so");
+
+        // A worktree that can't be made is still owed after a restart, whoever starts the agent, and for a schedule that was there already.
+        var good = Git.WorktreeRoot;
+        Git.WorktreeRoot = Path.Combine(repo, "a.txt", "trees");   // a file is in the way
+        Check(!(await New("Owed", repo, true)).Ok && Titled("Owed").Worktree == null, "It can't be made");
+        host = await loop.Do(() => new WebHost(services));   // SkreetOs started again
+        remote = host;
+        var owed = Titled("Owed");
+        Check(!(await remote.LaunchTask(owed.Id, "claude", null)).Ok && turns.Count == 0, "No agent in the project folder");
+        said = await Do(new(OrchestratorActions.LaunchAgent, owed.Key, Prompt: "Go"));
+        Check(said.StartsWith("✗") && turns.Count == 0, "nor from the orchestrator: " + said);
+        store.AddSchedule(owed.Id, DateTime.UtcNow.AddMinutes(-1), "none", "claude", null, null, null);
+        await loop.Do(() => { due.Invoke(host, null); return 0; });
+        Check(turns.Count == 0 && Titled("Owed").NextSchedule?.FireUtc > DateTime.UtcNow.AddMinutes(3), "nor from a schedule, which is kept");
+        store.CancelSchedules(owed.Id);
+        Git.WorktreeRoot = good;
+        Check((await remote.LaunchTask(owed.Id, "claude", null)).Ok, "Now it can");
+        turn = Next();
+        Check(turn.Folder == Titled("Owed").Worktree && Under(turn.Folder, Git.WorktreeRoot), "and its agent works in it: " + turn.Folder);
+        turn.End.SetResult(0);
+        await Idle();
+
+        // Asked for from another computer, for later: the first agent gets it.
+        var orders = new SyncCommands(store, host, me, () => yes, Folder("hub phone files 2"));
+        orders.Ended += (id, end) => ends[id] = end;
+        async Task<CommandEnd> Order(string command, object wants)
+        {
+            var row = new CommandRow(0, SkreetStore.NewUid(), me, command, null, null, false, yes, CommandState.Delivered, null, DateTime.UtcNow, DateTime.UtcNow.AddHours(1), null);
+            orders.Take(JsonSerializer.SerializeToElement(SyncCommand.Wire("p", row, JsonSerializer.Serialize(wants), null, Array.Empty<SyncFile>(), TimeSpan.FromHours(1)), JsonSerializerOptions.Web), new CommandLine((_, _) => throw new FileNotFoundException(), default));
+            await Until(() => ends.ContainsKey(row.Id), command);
+            return ends[row.Id];
+        }
+        string UidOf(string table, long id) => (string)store.Db.Scalar($"SELECT uid FROM {table} WHERE id=?", id);
+        var inRepo = UidOf("projects", store.ProjectFor(repo));
+        foreach (var own in new[] { true, false })
+        {
+            var title = "From afar " + own;
+            Check((await Order("task.create", new { project = inRepo, prompt = "p", title, worktree = own })).State == CommandState.Done && Titled(title).Worktree == null, "Filed for later");
+            var begun = Order("task.launch", new { task = UidOf("tasks", Titled(title).Id) });
+            turn = Next();
+            Check(own ? turn.Folder == Titled(title).Worktree && turn.Folder != repo : turn.Folder == Titled(title).ProjectFolder && Titled(title).Worktree == null, $"Asked for: {own}, works in {turn.Folder}");
+            turn.End.SetResult(0);
+            Check((await begun).State == CommandState.Done, "started");
+            await Idle();
+        }
+        Check(File.ReadAllText(Path.Combine(repo, "a.txt")) == "one\n", "Your checkout isn't touched");
+    }
+    finally { stop.Cancel(); (WorktreeArchive.Root, Git.WorktreeRoot) = (oldRoot, oldTrees); }
+}
+
 // The real hook program asks over the real pipe (a Unix socket on Linux), and gets your answer.
 async Task Permission()
 {
@@ -661,6 +1042,15 @@ async Task Web()
         await Ask("state", expect: 401);
         await Ask("usage", expect: 401);
         await Ask("pair", new { code = auth.NewCode(), name = "Test" });
+        // The version and its updates: off here, and whatever the updater last wrote on a hub.
+        var update = (await State()).GetProperty("update");
+        Check(update.GetProperty("state").GetString() == "Off" && update.GetProperty("version").GetString() == MainUpdates.InstalledVersion, "Updates: " + update);
+        var updateFile = Path.Combine(Folder("update-page"), "status.json");
+        new UpdateStatus(UpdateState.Failed, DateTime.UtcNow, UpdateProblem.Build).Save(updateFile);
+        host.Updates = () => UpdateStatus.Load(updateFile);
+        for (int i = 0; i < 50 && update.GetProperty("state").GetString() == "Off"; i++) { await Task.Delay(100); update = (await State()).GetProperty("update"); }   // the state is read once a second
+        Check(update.GetProperty("state").GetString() == "Failed" && update.GetProperty("label").GetString() == "Update failed" &&
+              update.GetProperty("detail").GetString().Contains("didn't build") && update.GetProperty("checkedUtc").GetDateTime() > DateTime.UtcNow.AddMinutes(-5), "Failed update: " + update);
         var usage = await Ask("usage");   // this app measures none (docs/LINUX.md), and says so
         Check(!usage.GetProperty("available").GetBoolean() && usage.GetProperty("reason").GetString() == "Usage is not available on this computer" && usage.GetProperty("plan").GetArrayLength() == 0, "Usage: " + usage);
         // P9: one browser, three independent sign-ins on the same host. Ports don't scope cookies, so a hub sets none and takes none.
@@ -854,7 +1244,39 @@ async Task Web()
         await Until(() => loop.Do(() => host.Agents.All(a => !a.Busy)).Result, "the worktree's agent to finish");
         var changes = await Ask($"tasks/{Task0(await State(), "Tree").GetProperty("id").GetInt64()}/changes");
         Check(changes.GetRawText().Contains("a.txt"), "Its changes are listed");
+
+        // The files its chat names (src/Remote/RemoteFiles.cs): this chat's own worktree only, and only for a paired page.
+        var ids = (await State()).GetProperty("agents").EnumerateArray().Select(a => (Id: a.GetProperty("id").GetString(), Folder: a.GetProperty("folder").GetString())).ToList();
+        string mine = ids.Single(a => a.Folder == turn.Folder).Id, other = ids.First(a => a.Folder != turn.Folder).Id;
+        File.WriteAllText(Path.Combine(turn.Folder, ".env"), "KEY=TOP-SECRET");
+        var shown = await Ask($"agents/{mine}/file?path=a.txt&line=1");
+        Check(shown.GetProperty("lines")[0].GetString() == "two" && shown.GetProperty("line").GetInt32() == 1, "A file of its worktree: " + shown);
+        await Ask($"agents/{mine}/file?path=" + Uri.EscapeDataString(Path.Combine(turn.Folder, "a.txt")));
+        await Ask($"agents/{mine}/file?path=" + Uri.EscapeDataString(Path.Combine(repo, "a.txt")), expect: 403);
+        await Ask($"agents/{mine}/file?path=.env", expect: 403);
+        await Ask($"agents/{mine}/file?path=.git", expect: 403);
+        await Ask($"agents/{other}/file?path=" + Uri.EscapeDataString(Path.Combine(turn.Folder, "a.txt")), expect: 403);
+        await Ask("agents/0123456789abcdef0123456789abcdef/file?path=a.txt", expect: 404);   // as another computer's chat is named
+        var links = await Ask($"agents/{mine}/links", new { paths = new[] { "a.txt", ".env", "../a.txt", "gone.txt" } });
+        Check(links.GetProperty("paths").EnumerateArray().Select(p => p.GetString()).SequenceEqual(new[] { "a.txt" }), "Only what can be shown is linked: " + links);
+        using (var stranger = new HttpClient { BaseAddress = new Uri(site) })
+            Check((int)(await stranger.GetAsync($"/api/agents/{mine}/file?path=a.txt")).StatusCode == 401, "Not without pairing");
         Check(File.ReadAllText(Path.Combine(repo, "a.txt")).Trim() == "one", "Your own checkout isn't touched");
+
+        // The page's worktree box, a task that doesn't say, and a worktree that's gone (more in Worktrees()).
+        await loop.Do(() => host.LocalOnly = true);
+        Check((await Ask("worktree?folder=" + Uri.EscapeDataString(repo))).GetProperty("can").GetBoolean() && !(await Ask("worktree?folder=" + Uri.EscapeDataString(folder))).GetProperty("can").GetBoolean(), "Which folders can have one");
+        await Ask("tasks", new { title = "Page unsaid", prompt = "p", folder = repo, launch = false });
+        await Ask("tasks", new { title = "Page unticked", prompt = "p", folder = repo, launch = false, worktree = false });
+        SkreetOs.TaskItem Kept(string title) => SkreetStore.Shared.GetTask(Task0(State().Result, title).GetProperty("id").GetInt64());
+        Check(Kept("Page unsaid").Worktree != null && Kept("Page unticked").Worktree == null, "Not said: its own worktree; unticked: none");
+        var tree = Kept("Tree");
+        TaskWorktreeTests.Delete(tree.Worktree);
+        Check((await Ask($"tasks/{tree.Id}/launch", new { prompt = "Again" }, 409)).GetRawText().Contains("missing") && turns.Count == 0, "Its worktree is gone, so nothing starts");
+        Check((await Ask($"tasks/{tree.Id}")).GetProperty("lost").ValueKind == JsonValueKind.Object, "The page is told");
+        await Ask($"tasks/{tree.Id}/worktree", new { use = "archive" }, 409);
+        await Ask($"tasks/{tree.Id}/worktree", new { use = "project" });
+        Check(Kept("Tree").Worktree == null && (await Ask($"tasks/{tree.Id}")).GetProperty("lost").ValueKind == JsonValueKind.Null, "You chose the project folder");
     }
     finally { await server.StopAsync(); stop.Cancel(); }
 

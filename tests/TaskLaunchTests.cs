@@ -139,9 +139,9 @@ static class TaskLaunchTests
         Check(store.Get(null) == null, "No draft to start with");
 
         // Esc keeps it; an emptied sheet clears it.
-        store.Put(new NewTaskDraft { Prompt = "Fix the tab order", Title = "Tabs", Priority = "high", Worktree = true, Model = "opus" });
+        store.Put(new NewTaskDraft { Prompt = "Fix the tab order", Title = "Tabs", Priority = "high", OwnWorktree = true, Model = "opus" });
         var back = new NewTaskDraftStore(path).Get(null);
-        Check(back is { Prompt: "Fix the tab order", Title: "Tabs", Priority: "high", Worktree: true, Model: "opus" }, "Draft is saved to disk and read back");
+        Check(back is { Prompt: "Fix the tab order", Title: "Tabs", Priority: "high", OwnWorktree: true, Model: "opus" }, "Draft is saved to disk and read back");
         store.Put(new NewTaskDraft { Prompt = " " });
         Check(store.Get(null) == null && !File.Exists(path), "Emptied sheet clears the draft");
 

@@ -24,17 +24,21 @@ namespace SkreetOs
         string reviewTasksSig = "", reviewFilesSig = "", reviewDiffSig = "";
         bool reviewBusy;                    // a git call for the page is running
         bool reviewActing;                  // a merge or discard is running
+        bool reviewAgain;                   // a file was picked from a chat while a refresh ran
+        int reviewLine;                     // the line to show of it, once
         readonly Dictionary<long, (int Files, int Added, int Removed)> reviewTotals = new();
         DateTime mergeArmed, discardArmed;  // the first click of a two-click action
 
         void NavReview_Click(object sender, RoutedEventArgs e) => OpenReview(null);
 
-        // Opens the Review page, on a task if given.
-        void OpenReview(TaskItem task)
+        // Opens the Review page, on a task if given, and on one of its changed files (a chat's link: MainWindow.FileLinks.cs).
+        void OpenReview(TaskItem task, string file = null, int line = 0)
         {
             CloseDrawer();
             if (task != null) CloseReviewPlan();
-            if (task != null && reviewTaskId != task.Id) { reviewTaskId = task.Id; reviewFile = null; reviewFilesSig = reviewDiffSig = ""; }
+            reviewLine = 0;
+            if (task != null && reviewTaskId != task.Id) { reviewTaskId = task.Id; reviewFile = null; ShowDiff(null, null); reviewFilesSig = reviewDiffSig = ""; mergeArmed = discardArmed = default; }   // a first click on another task doesn't count
+            if (file != null) { reviewFile = file; reviewLine = line; reviewFilesSig = reviewDiffSig = ""; reviewAgain = reviewBusy; }
             Tabs.SelectedItem = ReviewTab;
             reviewTasksSig = "";
             RefreshReview();
@@ -56,16 +60,16 @@ namespace SkreetOs
                 if (reviewTaskId == null || ReviewTask == null)
                 {
                     reviewTaskId = tasks.FirstOrDefault()?.Id;
-                    reviewFile = null; reviewFilesSig = reviewDiffSig = "";
+                    reviewFile = null; reviewFilesSig = reviewDiffSig = ""; reviewLine = 0; mergeArmed = discardArmed = default;
                 }
                 var task = ReviewTask;
                 if (task != null && Directory.Exists(task.Worktree ?? "") && task.BaseCommit != null)
                 {
                     var changes = await Task.Run(() => Git.Changes(task.Worktree, task.BaseCommit));
-                    if (task.Id != reviewTaskId) return;   // you picked another task meanwhile
+                    if (task.Id != reviewTaskId || reviewAgain) return;   // you picked another task or file meanwhile
                     reviewChanges = changes;
                     reviewTotals[task.Id] = (changes.Count, changes.Sum(c => c.Added), changes.Sum(c => c.Removed));
-                    if (reviewFile == null || !changes.Any(c => c.Path == reviewFile)) { reviewFile = changes.FirstOrDefault()?.Path; reviewDiffSig = ""; }
+                    if (reviewFile == null || !changes.Any(c => c.Path == reviewFile)) { reviewFile = changes.FirstOrDefault()?.Path; reviewDiffSig = ""; reviewLine = 0; }
                     var file = changes.FirstOrDefault(c => c.Path == reviewFile);
                     if (file != null)
                     {
@@ -78,7 +82,11 @@ namespace SkreetOs
                 RenderReview();
             }
             catch (Exception ex) { ShowReviewMessage("Couldn't read the changes: " + ex.Message, error: true); }
-            finally { reviewBusy = false; }
+            finally
+            {
+                reviewBusy = false;
+                if (reviewAgain) { reviewAgain = false; RefreshReview(); }
+            }
         }
 
         void RenderReview()
@@ -113,7 +121,7 @@ namespace SkreetOs
             reviewFilesSig = filesSig;
             ReviewFiles.Children.Clear();
             if (task != null && !Directory.Exists(task.Worktree ?? ""))
-                ReviewFiles.Children.Add(new TextBlock { Text = "The worktree folder is gone. Discard clears it from the task.", Foreground = Res("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6) });
+                ReviewFiles.Children.Add(new TextBlock { Text = "The worktree folder is gone. Discard clears it from the task, whose agents then work in the project folder. To restore it, right-click the task.", Foreground = Res("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6) });
             else if (task != null && reviewChanges.Count == 0)
                 ReviewFiles.Children.Add(new TextBlock { Text = "No changes yet.", Foreground = Res("Muted"), FontSize = 12, Margin = new Thickness(6) });
             foreach (var c in reviewChanges) ReviewFiles.Children.Add(ReviewFileRow(c, c.Path == reviewFile));
@@ -145,7 +153,7 @@ namespace SkreetOs
             {
                 CloseReviewPlan();
                 if (reviewTaskId == t.Id) return;
-                reviewTaskId = t.Id; reviewFile = null; reviewFilesSig = reviewDiffSig = ""; mergeArmed = discardArmed = default;
+                reviewTaskId = t.Id; reviewFile = null; reviewLine = 0; reviewFilesSig = reviewDiffSig = ""; mergeArmed = discardArmed = default;
                 ShowReviewMessage(null);
                 ShowDiff(null, null);
                 RefreshReview();
@@ -188,7 +196,7 @@ namespace SkreetOs
             {
                 CloseReviewPlan();
                 if (reviewFile == c.Path) return;
-                reviewFile = c.Path; reviewDiffSig = ""; reviewFilesSig = "";
+                reviewFile = c.Path; reviewDiffSig = ""; reviewFilesSig = ""; reviewLine = 0;
                 RefreshReview();
             };
             return border;
@@ -206,7 +214,16 @@ namespace SkreetOs
             if (lines.Length > MaxDiffLines) items.Add(new DiffLine($"… {lines.Length - MaxDiffLines} more lines not shown", "meta"));
             var offset = FindScroll(ReviewDiff)?.VerticalOffset ?? 0;
             ReviewDiff.ItemsSource = items;
-            if (offset > 0) Dispatcher.BeginInvoke(new Action(() => FindScroll(ReviewDiff)?.ScrollToVerticalOffset(offset)), System.Windows.Threading.DispatcherPriority.Loaded);
+            if (reviewLine > 0)
+            {
+                int row = Git.DiffRow(items, reviewLine);
+                reviewLine = 0;
+                if (row >= 0) Dispatcher.BeginInvoke(new Action(() =>   // every row is as high as the next
+                {
+                    if (FindScroll(ReviewDiff) is ScrollViewer sv) sv.ScrollToVerticalOffset(Math.Max(0, sv.ExtentHeight * row / items.Count - sv.ViewportHeight / 3));
+                }), System.Windows.Threading.DispatcherPriority.Loaded);
+            }
+            else if (offset > 0) Dispatcher.BeginInvoke(new Action(() => FindScroll(ReviewDiff)?.ScrollToVerticalOffset(offset)), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         void ShowReviewMessage(string text, bool error = false)
@@ -252,7 +269,7 @@ namespace SkreetOs
             if (result.Merged && result.Removed)
             {
                 TaskUndo undo = null;
-                SkreetStore.Try(s => { s.ClearWorktree(task.Id); undo = s.CloseTask(task.Id, TaskState.Resolved, byUser: true); });
+                SkreetStore.Try(s => { s.ClearWorktree(task.Id, task.Worktree); undo = s.CloseTask(task.Id, TaskState.Resolved, byUser: true); });
                 OfferUndo(undo, "Undo reopens the task; the merge stays");
                 AddAlert(null, "info", $"{task.Key} merged into {task.BaseBranch}.");
                 ShowReviewMessage($"Merged into {task.BaseBranch}." + (result.Problem != null ? " " + result.Problem : ""), error: result.Problem != null);
@@ -281,7 +298,7 @@ namespace SkreetOs
             reviewActing = false;
             if (result.Removed)
             {
-                SkreetStore.Try(s => s.ClearWorktree(task.Id));
+                SkreetStore.Try(s => s.ClearWorktree(task.Id, task.Worktree));
                 ShowReviewMessage($"Discarded {task.Branch}." + (result.Archive != null ? $" A copy of its work is saved in {result.Archive}." : "")
                     + (result.Problem != null ? " " + result.Problem : ""), error: result.Problem != null);
                 reviewTaskId = null;
@@ -300,6 +317,9 @@ namespace SkreetOs
         bool autoCleaning;
         static readonly TimeSpan AutoCleanEvery = TimeSpan.FromMinutes(15);
 
+        internal bool MayAutoClean(TaskItem due, TaskItem now) =>
+            now is { IsClosed: true } && now.Worktree == due.Worktree && !Launching(now.Id) && WorktreeBusy(now.Id) == null && WorktreeUser(now) == null;
+
         async void MaybeAutoCleanWorktrees()
         {
             if (App.Snapshot || autoCleaning || reviewActing || DateTime.UtcNow < nextAutoClean || !Git.Available) return;
@@ -316,23 +336,28 @@ namespace SkreetOs
                     due = due.Where(t => WorktreeUser(t) == null).ToList();
                 }
                 var retention = settings.ArchiveRetentionDays;
-                var outcomes = await Task.Run(() =>
+                bool any = false;
+                foreach (var t in due)
                 {
-                    var list = due.Select(t => janitor.Clean(t, now)).ToList();
-                    try { WorktreeArchive.Prune(retention, now); } catch { }
-                    return list;
-                });
-                foreach (var o in outcomes)
-                {
+                    // Looked at again: you may have reopened it, or started an agent on it, while the ones before it were cleaned.
+                    TaskItem still = null;
+                    SkreetStore.Try(s => still = s.GetTask(t.Id));
+                    if (!MayAutoClean(t, still)) continue;
+                    WorktreeJanitor.Outcome o;
+                    cleaningTask = t.Id;   // no agent starts on it until this is done
+                    try { o = await Task.Run(() => janitor.Clean(still, now)); }
+                    finally { cleaningTask = null; }
+                    any = true;
                     if (o.Result.Removed)
                     {
-                        SkreetStore.Try(s => s.ClearWorktree(o.Task.Id));
+                        SkreetStore.Try(s => s.ClearWorktree(o.Task.Id, o.Task.Worktree));
                         OfferRestore(o.Task.Id);   // only if you reopened it while this ran
                         if (o.Result.Problem != null) AddAlert(null, "info", $"{o.Task.Key}: worktree cleaned up. {o.Result.Problem}");
                     }
                     else AddAlert(null, "warn", $"{o.Task.Key}: couldn't clean up its worktree. {o.Result.Problem}");
                 }
-                if (outcomes.Count > 0) { reviewTasksSig = reviewFilesSig = reviewDiffSig = ""; RefreshTasks(); RefreshReview(); }
+                await Task.Run(() => { try { WorktreeArchive.Prune(retention, now); } catch { } });
+                if (any) { reviewTasksSig = reviewFilesSig = reviewDiffSig = ""; RefreshTasks(); RefreshReview(); }
             }
             catch { }
             finally { autoCleaning = false; }

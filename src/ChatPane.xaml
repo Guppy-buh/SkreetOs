@@ -18,6 +18,27 @@
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
+        <!-- The status label: a tone-filled button that opens a menu (ChatPane.StatusMenu.cs). The edge shows hover and keyboard focus. -->
+        <Style x:Key="StatusPill" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource ToneIdleSoft}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="B" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="2"
+                                CornerRadius="{StaticResource RadiusPill}" Padding="6,0,6,1">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{StaticResource LineStrong}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{StaticResource AccentText}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
 
     <Border x:Name="Frame" Background="{StaticResource Card}" BorderBrush="{StaticResource SurfaceLine}" BorderThickness="1" CornerRadius="8">
@@ -49,11 +70,12 @@
                         <Button x:Name="CloseBtn" Style="{StaticResource Icon}" Content="&#xE711;" Click="Close_Click"
                                 ToolTip="Close this pane" AutomationProperties.Name="Close pane"/>
                     </StackPanel>
-                    <!-- status pill: soft tone fill, tone-coloured text, e.g. "Working · 12s" -->
-                    <Border x:Name="Pill" local:CatSpots.Kind="Character" CornerRadius="{StaticResource RadiusPill}" Padding="8,2,8,3" Margin="0,0,8,0" VerticalAlignment="Center"
-                            Background="{StaticResource ToneIdleSoft}">
+                    <!-- status pill: soft tone fill, tone-coloured text, e.g. "Working · 12s"; opens the status menu -->
+                    <Button x:Name="Pill" local:CatSpots.Kind="Character" Style="{StaticResource StatusPill}" Margin="0,0,8,0"
+                            Click="Pill_Click" ContextMenuOpening="Pill_ContextMenuOpening"
+                            AutomationProperties.Name="Status: Idle" AutomationProperties.HelpText="Opens a menu of actions for this chat">
                         <TextBlock x:Name="PillLabel" Text="Idle" FontSize="11" Foreground="{StaticResource ToneIdle}"/>
-                    </Border>
+                    </Button>
                     <Grid VerticalAlignment="Center">
                         <TextBlock x:Name="TitleText" Text="Chat" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         <!-- inline rename box (shown while renaming). Header mouse handlers skip anything inside a TextBox. -->

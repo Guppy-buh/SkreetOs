@@ -179,7 +179,7 @@ namespace SkreetOs
             var args = new Dictionary<string, object> { ["project"] = t.Project, ["prompt"] = t.Prompt, ["launch"] = t.Launch };
             if (t.Title != "") args["title"] = t.Title;
             if (t.Priority != null) args["priority"] = t.Priority;
-            if (t.Launch) args["worktree"] = t.Worktree;
+            if (t.Launch) { args["worktree"] = t.Worktree; App.Config.Tasks.Worktree = t.Worktree; }   // the next one there starts from it
             if (t.Launch && t.Provider != null) args["provider"] = t.Provider;
             var order = new OtherOrder(c.Uid, "task.create", args);
 
@@ -260,7 +260,7 @@ namespace SkreetOs
         internal void OpenFor(HubTask t)
         {
             if (IsOpen) Close();
-            Open(restore: new NewTaskDraft { Prompt = t.Prompt, Title = t.Title, Priority = t.Priority, Launch = t.Launch, Worktree = App.Config.Tasks.Worktree });
+            Open(restore: new NewTaskDraft { Prompt = t.Prompt, Title = t.Title, Priority = t.Priority, Launch = t.Launch });
             (hubProject, hubProvider) = (t.Project ?? hubProject, t.Provider);
             HubWorktree.IsChecked = t.Worktree;
             PickWhere(Hub?.Uid ?? "");   // also when it can't be used right now: then the sheet says why, and never sends it to this PC instead

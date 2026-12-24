@@ -197,7 +197,7 @@ internal static class RemoteTests
         try
         {
             // The app's own files: no pairing needed, and nothing private in them.
-            foreach (var (path, type) in new[] { ("/", "text/html"), ("/app.js", "text/javascript"), ("/uploads.js", "text/javascript"), ("/usage.js", "text/javascript"), ("/style.css", "text/css"), ("/sw.js", "text/javascript"),
+            foreach (var (path, type) in new[] { ("/", "text/html"), ("/app.js", "text/javascript"), ("/uploads.js", "text/javascript"), ("/usage.js", "text/javascript"), ("/files.js", "text/javascript"), ("/style.css", "text/css"), ("/sw.js", "text/javascript"),
                                                  ("/manifest.webmanifest", "application/manifest+json"), ("/apple-touch-icon.png", "image/png"), ("/icon-512.png", "image/png") })
             {
                 var a = await Ask(path);
@@ -213,8 +213,8 @@ internal static class RemoteTests
                     await Expect(200, "Manifest icon", icon.GetProperty("src").GetString());
 
             // Nothing without pairing.
-            foreach (var path in new[] { "state", "events", "usage", "tasks/1", "tasks/1/changes", "tasks/1/diff?file=0123456789abcdef", "agents/a-1/messages", "nonsense" }) await Expect(401, "Unpaired GET " + path, "/api/" + path);
-            foreach (var path in new[] { "tasks", "projects", "tasks/1/move", "tasks/1/launch", "agents/a-1/messages", "agents/a-1/files", "agents/a-1/discard", "agents/a-1/stop", "orchestrator", "orchestrator/clear", "needs/5/done", "approvals/ap1", "unpair" })
+            foreach (var path in new[] { "state", "events", "usage", "tasks/1", "tasks/1/changes", "tasks/1/diff?file=0123456789abcdef", "agents/a-1/messages", "agents/a-1/file?path=a.txt", "nonsense" }) await Expect(401, "Unpaired GET " + path, "/api/" + path);
+            foreach (var path in new[] { "tasks", "projects", "tasks/1/move", "tasks/1/launch", "agents/a-1/messages", "agents/a-1/files", "agents/a-1/links", "agents/a-1/discard", "agents/a-1/stop", "orchestrator", "orchestrator/clear", "needs/5/done", "approvals/ap1", "unpair" })
                 await Expect(401, "Unpaired POST " + path, "/api/" + path, new { text = "hi" }, r => { if (path.EndsWith("/files")) r.Content = Bytes(new byte[10]); });
             Check(!Directory.Exists(folder), "An unpaired phone writes nothing");
             Check((await Ask("/api/session")).Body.Contains("false") && host.Calls.Count == 0, "Nothing reached SkreetOs");
@@ -418,9 +418,17 @@ internal static class RemoteTests
             await Expect(200, "Launch anyway", "/api/tasks/1/launch", new { provider = "codex", sendAnyway = true });
             host.Prompt = "Do it";
             host.Calls.Clear();
+            // A task that waits on others: the page is told, and may ask again with your word for it.
+            host.Waits = "SKR-001 still waits on SKR-002 (Backlog).";
+            var waits = await Ask("/api/tasks/1/launch", new { provider = "codex" });
+            Check(waits.Status == 409 && waits.Body.Contains("\"waiting\":true") && waits.Body.Contains("SKR-002") && host.Calls.Count == 0, "A task that waits isn't started: " + waits.Body);
+            await Expect(200, "Start anyway", "/api/tasks/1/launch", new { provider = "codex", startWaiting = true });
+            Check(host.Calls.Single() == "launch 1 codex anyway", "with your word for it");
+            host.Waits = null;
+            host.Calls.Clear();
             host.Refuse = "Not now";
             var refused = await Ask("/api/tasks/1/move", new { to = "Qa" });
-            Check(refused.Status == 409 && refused.Body.Contains("Not now"), "SkreetOs's reason is passed on");
+            Check(refused.Status == 409 && refused.Body.Contains("Not now") && !refused.Body.Contains("waiting"), "SkreetOs's reason is passed on");
             host.Refuse = null;
             host.Break = true;
             var broken = await Ask("/api/tasks/1");
@@ -445,8 +453,8 @@ internal static class RemoteTests
             }
             Check(stream.Content.Headers.ContentType.MediaType == "text/event-stream", "Event stream");
             var first = new List<string>();
-            for (int i = 0; i < 6; i++) first.Add((await Event()).Name);
-            Check(first.SequenceEqual(new[] { "tasks", "agents", "needs", "approvals", "orchestrator", "options" }), "First batch: " + string.Join(",", first));
+            for (int i = 0; i < 7; i++) first.Add((await Event()).Name);
+            Check(first.SequenceEqual(new[] { "tasks", "agents", "needs", "approvals", "orchestrator", "update", "options" }), "First batch: " + string.Join(",", first));
             host.Title = "Renamed";
             var next = await Event();
             Check(next.Name == "tasks" && next.Data.Contains("Renamed"), "Only the changed part is sent: " + next.Name);
@@ -540,6 +548,7 @@ internal static class RemoteTests
         public IReadOnlyList<string> Files = Array.Empty<string>();   // what the last message came with
         public readonly List<string> Calls = new();
         public string Refuse;
+        public string Waits;   // why a launch needs Start anyway
         public volatile string Title = "First task";
         public bool Break;
         public string Prompt = "Do it";
@@ -565,12 +574,14 @@ internal static class RemoteTests
             : Task.FromResult(id == 1 ? new RemoteTaskDetail(1, Prompt, null, "C:\\x") : null);
         public Task<RemoteChanges> TaskChanges(long id) => Task.FromResult(RemoteDiffs.List(Reviewed.FirstOrDefault(t => t.Id == id)));
         public Task<RemoteDiff> TaskDiff(long id, string file) => Task.FromResult(RemoteDiffs.Diff(Reviewed.FirstOrDefault(t => t.Id == id), file));
+        public readonly Dictionary<string, RemoteFolders> Folders = new();   // agents whose files can be asked for (FileLinkViewTests)
+        public Task<RemoteFolders> AgentFolders(string id) => Task.FromResult(Folders.GetValueOrDefault(id));
         public Task<IReadOnlyList<RemoteMessage>> AgentMessages(string id) =>
             Task.FromResult<IReadOnlyList<RemoteMessage>>(id == "a-1" ? new[] { new RemoteMessage("agent", "Claude", "Hello", null, null) } : null);
         public Task<RemoteResult> CreateTask(RemoteNewTask t) { Files = t.Files; return Did($"create {t.Title}|{t.Prompt}|{t.Folder}|{t.Priority}|{t.Provider}|{t.Launch}|{t.Worktree}"); }
         public Task<RemoteResult> CreateProject(string name) => Did("project " + name);
         public Task<RemoteResult> MoveTask(long id, string to) => Did($"move {id} {to}");
-        public Task<RemoteResult> LaunchTask(long id, string provider, string prompt) => Did($"launch {id} {provider}");
+        public Task<RemoteResult> LaunchTask(long id, string provider, string prompt, bool startWaiting = false) => Waits != null && !startWaiting ? Task.FromResult(new RemoteResult(false, Waits, Waiting: true)) : Did($"launch {id} {provider}" + (startWaiting ? " anyway" : ""));
         public Task<RemoteResult> SendToAgent(string id, string text, IReadOnlyList<string> files) { Files = files; return Did($"send {id} {text}"); }
         public Task<RemoteResult> StopAgent(string id) => Did("stop " + id);
         public Task<RemoteResult> SendToOrchestrator(string text) => Did("orchestrator " + text);

@@ -151,6 +151,7 @@
                 </ItemsControl>
                 <TextBlock Text="{Binding More}" Style="{StaticResource SmallIfAny}"/>
                 <TextBlock Text="{Binding Branch}" Style="{StaticResource SmallIfAny}"/>
+                <TextBlock Text="{Binding Waits}" Foreground="{Binding WaitsInk}" Style="{StaticResource SmallIfAny}"/>
                 <TextBlock Text="{Binding Schedule}" Style="{StaticResource SmallIfAny}"/>
             </StackPanel>
         </DataTemplate>

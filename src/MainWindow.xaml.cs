@@ -41,6 +41,7 @@ namespace SkreetOs
             InitVoiceSettings();   // MainWindow.Voice.cs
             InitSync();   // MainWindow.Sync.cs: pairing with the hub
             InitBackupSettings();   // MainWindow.Backup.cs
+            ConnectionsScroll.IsVisibleChanged += (s, e) => ShowUpdateStatus();   // MainWindow.Updates.cs
             AgentSearch.TextChanged += (s, e) => AgentSearchHint.Visibility = AgentSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             BuildEccButtons();
@@ -68,6 +69,7 @@ namespace SkreetOs
                 MaybeBackUpDatabase();   // once a day, if turned on (MainWindow.Backup.cs)
                 SavePanes();
                 if (IsVisible) RestartUpdate.Visibility = App.UpdateAvailable() ? Visibility.Visible : Visibility.Collapsed;
+                ShowUpdateStatus();
             };
             timer.Start();
         }
@@ -259,7 +261,7 @@ namespace SkreetOs
             OpenFolderBtn.IsEnabled = Directory.Exists(s.Project ?? "");
             OpenFileBtn.IsEnabled = File.Exists(s.FilePath ?? "");
             ParentBtn.Visibility = s.Kind == "subagent" && s.ParentId != null && last.Sessions.Any(x => x.Source == s.Source && x.Id == s.ParentId) ? Visibility.Visible : Visibility.Collapsed;
-            ContinueBtn.Visibility = s.Kind == "chat" && (s.Source == "claude" || s.Source == "codex") ? Visibility.Visible : Visibility.Collapsed;
+            ContinueBtn.Visibility = s.CanContinue ? Visibility.Visible : Visibility.Collapsed;
 
             var sv = FindScroll(MessagesList);
             bool atBottom = sv == null || sv.VerticalOffset >= sv.ScrollableHeight - 4;
@@ -979,7 +981,7 @@ namespace SkreetOs
             SavePanes();
         }
 
-        // kind: done (pane replied) · finished (chat elsewhere) · subagent · started · waiting · permission · error · info
+        // kind: done (pane replied) · finished (chat elsewhere) · subagent · started · early (a schedule started a task that waits on others) · waiting · permission · error · info
         void AddAlert(ChatPane pane, string kind, string text, SessionInfo session = null, string who = null, string approvalId = null)
         {
             // Permission alerts are live requests only (Approvals.cs, approvalId), and only while they still wait
@@ -995,6 +997,7 @@ namespace SkreetOs
                 "finished" => (AgentTone.Review, "Chat finished"),
                 "subagent" => (AgentTone.Review, "Subagent finished"),
                 "started" => (AgentTone.Working, "New chat"),
+                "early" => (AgentTone.Working, "Started early"),
                 "info" => (AgentTone.Working, "Done"),
                 "waiting" => (AgentTone.Working, "Still running"),
                 "permission" => (AgentTone.NeedsYou, "Needs you"),
@@ -1020,7 +1023,7 @@ namespace SkreetOs
             var cfg = App.Config.Alerts;
             if (cfg.Sound)
             {
-                if (kind == "error" || kind == "permission") Chime.Attention();
+                if (kind is "error" or "permission" or "early") Chime.Attention();
                 else if (kind == "started" || kind == "info" || kind == "waiting" || kind == "needs") Chime.Soft();
                 else Chime.Done();
             }

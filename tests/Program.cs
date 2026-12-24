@@ -1,6 +1,16 @@
 using SkreetOs;
 
+if (OpenCodeTests.IsFakeCli) Environment.Exit(OpenCodeTests.FakeCli(args));   // started by OpenCodeTests as its OpenCode
+
 Profiles.UseForTests(Profile.Personal);   // ProfileTests.cs tries both; everything else just needs one
+
+if (args.Contains("--opencode") || args.Contains("--opencode-live"))
+{
+    using var scratch = new ScratchFolder();
+    if (args.Contains("--opencode-live")) await OpenCodeLive.Run(scratch.Path); else await OpenCodeTests.Run(scratch.Path, ProviderStatusTests.OpenCode);
+    Console.WriteLine("OpenCode checks passed.");
+    return;
+}
 
 if (args.Contains("--profiles"))
 {
@@ -40,6 +50,12 @@ if (args.Contains("--profiles"))
             throw new InvalidOperationException("Update credential reading failed");
         Console.WriteLine("Update credential checks passed.");
     }
+    using (var scratch = new ScratchFolder())
+    {
+        UpdateStatusTests.Run(scratch.Path);
+        await WindowsUpdateTests.Run(scratch.Path);
+        Console.WriteLine("Update status and running terminal checks passed.");
+    }
     if (args.Contains("--main-updates")) return;
 }
 
@@ -56,6 +72,22 @@ if (args.Contains("--cat"))
     Console.WriteLine("Cat checks passed.");
     // --live <folder>: the real window, off-screen, with pictures saved in the folder (CatLive.cs)
     if (Array.IndexOf(args, "--live") is int at && at >= 0 && at + 1 < args.Length) CatLive.Run(args[at + 1]);
+    return;
+}
+
+if (args.Contains("--status-menu"))
+{
+    StatusMenuTests.Run();
+    Console.WriteLine("Status menu rule checks passed.");
+    // One application per process, so it's either the real window or the pane checks.
+    // --live <folder>: the real window, off-screen, with pictures saved in the folder (StatusMenuLive.cs)
+    if (Array.IndexOf(args, "--live") is int at && at >= 0 && at + 1 < args.Length) StatusMenuLive.Run(args[at + 1]);
+    else
+    {
+        using var scratch = new ScratchFolder();
+        ChatPaneIdTests.Run(scratch.Path);
+        Console.WriteLine("Status menu pane checks passed.");
+    }
     return;
 }
 
@@ -155,6 +187,35 @@ if (args.Contains("--others"))
     OthersTests.Run();
     // --live <folder>: with pictures of the window, which is off-screen (OthersLive.cs)
     OthersLive.Run(Array.IndexOf(args, "--live") is int at && at >= 0 && at + 1 < args.Length ? args[at + 1] : null);
+    return;
+}
+
+if (args.Contains("--dependencies"))
+{
+    using var scratch = new ScratchFolder();
+    DependencyTests.Run(scratch.Path);
+    WaitsOnPickerTests.Run(scratch.Path);
+    Console.WriteLine("Task dependency checks passed.");
+    return;
+}
+
+if (args.Contains("--worktrees"))
+{
+    using var scratch = new ScratchFolder();
+    TaskWorktreeTests.Run(scratch.Path);
+    // --live <folder>: with pictures of the window, which is off-screen (WorktreeLive.cs)
+    WorktreeLive.Run(Array.IndexOf(args, "--live") is int at && at >= 0 && at + 1 < args.Length ? args[at + 1] : null);
+    Console.WriteLine("Task worktree checks passed.");
+    return;
+}
+
+if (args.Contains("--file-links"))
+{
+    using var scratch = new ScratchFolder();
+    FileLinkTests.Run(scratch.Path);
+    await FileLinkViewTests.Run(scratch.Path);
+    ChatPaneIdTests.Run(scratch.Path, () => FileLinkViewTests.Messages(scratch.Path));
+    Console.WriteLine("File link checks passed.");
     return;
 }
 
@@ -317,6 +378,7 @@ TaskMoveTests.Run();   // the whole task transition table and its messages
 Console.WriteLine("Domain checks passed.");
 
 // ---------------- Phase 1: history database (Store.cs) ----------------
+int tasksKept;
 using (var store = new SkreetStore(Path.Combine(temp.Path, "db", "skreetos.db")))
 {
     Check(store.Version == SkreetStore.Migrations.Length, "Migrated");
@@ -328,6 +390,7 @@ using (var store = new SkreetStore(Path.Combine(temp.Path, "db", "skreetos.db"))
     Check(store.MoveTask(a.Id, TaskState.InProgress, byUser: false) && store.MoveTask(a.Id, TaskState.Resolved, byUser: false), "Task moves");
     Check(!store.MoveTask(a.Id, TaskState.InProgress, byUser: false) && store.MoveTask(a.Id, TaskState.InProgress, byUser: true), "Reopen rules");
     TaskMoveTests.RunStore(store, store.ProjectFor(Path.Combine(temp.Path, "moves")));
+    tasksKept = store.Db.Query("SELECT 1 FROM tasks").Count + 1;   // and one more below
     var orders = store.Db.Query("SELECT order_key FROM tasks ORDER BY id").Select(r => (string)r["order_key"]).ToList();
     Check(string.CompareOrdinal(orders[0], orders[1]) < 0, "New tasks go last");
     var runId = store.StartRun(1, "claude", null);
@@ -342,7 +405,7 @@ using (var store = new SkreetStore(Path.Combine(temp.Path, "db", "skreetos.db"))
     Check(SkreetStore.PrefixFor(@"C:\x\1-2") == "TSK" && SkreetStore.PrefixFor(@"C:\x\kairos-ide") == "KAI", "Prefixes");
 }
 using (var reopened = new SkreetStore(Path.Combine(temp.Path, "db", "skreetos.db")))
-    Check(reopened.Db.Query("SELECT 1 FROM tasks").Count == 3, "Data survives reopening");
+    Check(reopened.Db.Query("SELECT 1 FROM tasks").Count == tasksKept, "Data survives reopening");
 Console.WriteLine("Store checks passed.");
 
 // ---------------- Phase 2: task queue (Store.Tasks.cs) ----------------
@@ -417,8 +480,10 @@ Console.WriteLine("Task queue checks passed.");
 
 TurnProbeTests.Run(temp.Path); Console.WriteLine("Turn probe checks passed.");
 ThemeTests.Run(); Console.WriteLine("Theme checks passed.");
+StatusMenuTests.Run(); Console.WriteLine("Status menu checks passed.");
 UiExtrasTests.Run(temp.Path); Console.WriteLine("Interface extras checks passed.");
 VoiceTests.Run(); Console.WriteLine("Voice checks passed.");
+FileLinkTests.Run(temp.Path); Console.WriteLine("File link checks passed.");
 CatTests.Run(); Console.WriteLine("Cat checks passed.");
 ConPtyTests.Run(temp.Path); Console.WriteLine("ConPTY checks passed.");
 TerminalTests.Run(); Console.WriteLine("Terminal emulator checks passed.");
@@ -437,6 +502,7 @@ SecretTests.Run(); Console.WriteLine("Secret warning checks passed.");
 OthersTests.Run();
 ContextTests.Run(temp.Path); Console.WriteLine("Context engine checks passed.");
 TaskLaunchTests.Run(temp.Path); Console.WriteLine("New task launch queue checks passed.");
+DependencyTests.Run(temp.Path); WaitsOnPickerTests.Run(temp.Path); Console.WriteLine("Task dependency checks passed.");
 
 // ---------------- Phase 3: worktrees and review (Git.cs) ----------------
 if (Git.Available)
@@ -550,13 +616,14 @@ if (Git.Available)
 
     WorktreeArchiveTests.Run(temp.Path); Console.WriteLine("Worktree archive and auto-clean checks passed.");
     WorktreeRestoreTests.Run(temp.Path); Console.WriteLine("Worktree restore, undo and task cleaner checks passed.");
+    TaskWorktreeTests.Run(temp.Path); Console.WriteLine("Task worktree checks passed.");
     foreach (var f in Directory.EnumerateFiles(temp.Path, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);   // git's read-only objects
     Console.WriteLine("Git checks passed.");
 }
 else Console.WriteLine("Git not installed: worktree checks skipped.");
 
 // ---------------- Phase 1: providers (Providers.cs) ----------------
-Check(Providers.All.Select(p => p.Id).SequenceEqual(new[] { "claude", "codex", "gemini" }), "Provider list");
+Check(Providers.All.Select(p => p.Id).SequenceEqual(new[] { "claude", "codex", "gemini", "opencode" }), "Provider list");
 Check(ChatRunner.Availability("nope") != null && Providers.All.All(p => ChatRunner.Availability(p.Id) == p.Availability()), "Availability passes through (null = ready)");
 if (ChatRunner.ClaudeExe() != null) Check(ChatRunner.Availability("claude") == null, "Claude ready");
 foreach (var p in Providers.All)
@@ -609,6 +676,7 @@ if (ChatRunner.Availability("gemini") == null)
     Check(unattended.StartInfo.ArgumentList.Contains("plan") && !unattended.StartInfo.ArgumentList.Contains("yolo"), "Unattended Gemini is plan-only");
 }
 else Console.WriteLine("Gemini CLI not installed: " + ChatRunner.Availability("gemini"));
+await OpenCodeTests.Run(temp.Path, ProviderStatusTests.OpenCode);
 Console.WriteLine("Provider checks passed.");
 
 // ---------------- Phase 1: status hooks and helper models ----------------
@@ -730,7 +798,8 @@ if (args.Contains("--live-hooks"))
 // Live: Phase 5 approvals and the orchestrator's schema against the real CLIs (tests\LiveApprovals.cs).
 if (args.Contains("--live-approvals")) await LiveApprovals.Run(temp.Path, args.Contains("--orchestrator-only"));
 
-ChatPaneIdTests.Run(temp.Path); Console.WriteLine("Chat pane id checks passed.");
+await FileLinkViewTests.Run(temp.Path);
+ChatPaneIdTests.Run(temp.Path, () => FileLinkViewTests.Messages(temp.Path)); Console.WriteLine("Chat pane id and file link view checks passed.");
 
 // part: owner, copies, records1, records2, chats, commands, peers or usage, which don't depend on each other. Null: all of them.
 static async Task RecordChecks(string folder, string part = null)

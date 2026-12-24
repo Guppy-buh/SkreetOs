@@ -4,7 +4,7 @@
 
 const $ = id => document.getElementById(id);
 const main = $('main'), composer = $('composer'), box = $('text');
-const state = { tasks: [], agents: [], needs: [], approvals: [], orchestrator: { messages: [] }, options: { folders: [], providers: [] },
+const state = { tasks: [], agents: [], needs: [], approvals: [], orchestrator: { messages: [] }, options: { folders: [], providers: [] }, update: null,
   computers: [], otherTasks: [], otherChats: [], otherNeeds: [], otherApprovals: [], commands: [] };
 const columns = { Backlog: 'Backlog', InProgress: 'In progress', Qa: 'QA', Resolved: 'Resolved', Cancelled: 'Cancelled' };
 const attached = {};          // files added to the unsent message per view (`new` for a new agent), uploading or uploaded
@@ -15,6 +15,7 @@ let chat = null, detail = null;   // the open agent's messages, the open task's 
 let copy = null, copyDetail = null, planning = null;   // the same of another computer, and its orchestrator's messages
 let hub = false;                  // the page of a hub: signs in with a header
 let changes = null, diff = null;  // a task's changed files, one file's diff
+let file = null, place = null;    // a file of a chat, and where you were in that chat when you opened it
 const tabKeys = [...$('tabs').querySelectorAll('a')];   // the sections, in order
 const sections = mobileNav($('tabs'), $('fab'), $('fab-backdrop'), composer);   // a phone's way between the sections, instead of the sidebar
 sideBar($('tabs'));   // a computer's: icons that slide in from the right edge
@@ -54,7 +55,7 @@ async function api(path, body, most = 60000) {
     throw Object.assign(new Error(body ? "Couldn't reach SkreetOs, so this may not have gone through. Check before trying again." : "Couldn't reach SkreetOs."), { lost: true });
   } finally { clearTimeout(timer); }
   if (r.status === 401) signedOut(token);
-  if (!r.ok) throw Object.assign(new Error(data.error || 'SkreetOs answered with an error (' + r.status + ').'), { secret: data.secret });
+  if (!r.ok) throw Object.assign(new Error(data.error || 'SkreetOs answered with an error (' + r.status + ').'), { secret: data.secret, waiting: data.waiting });
   return data;
 }
 
@@ -67,16 +68,21 @@ function busy(b, on) {
 }
 
 // Runs a change with its button busy, and says how it went. The answer when it worked, else false.
-const act = (button, path, body) => attempt(button, { ...body }, b => api(path, b), r => { toast(r.message || 'Done'); return r; });
+const act = (button, path, body, most) => attempt(button, { ...body }, b => api(path, b, most), r => { toast(r.message || 'Done'); return r; });
 
 // body: what was checked is what Send anyway sends, even if you keep typing.
 async function attempt(button, body, send, done) {
   busy(button, true);
   try {
-    const r = await send(body).catch(async e => {
-      if (!e.secret) throw e;
-      return await sendAnyway(e.secret) ? send({ ...body, sendAnyway: true }) : null;
+    // Each is asked once: a prompt with a key in it, on a task that waits, takes both.
+    const go = () => send(body).catch(async e => {
+      const [say, ask] = e.waiting ? ['startWaiting', () => startAnyway(e.message)] : e.secret ? ['sendAnyway', () => sendAnyway(e.secret)] : [];
+      if (!say || body[say]) throw e;
+      if (!await ask()) return null;
+      body = { ...body, [say]: true };
+      return go();
     });
+    const r = await go();
     return r ? done(r) : false;   // null: Edit, and the text is still in its box
   }
   catch (e) { toast(e.message, true); return false; }
@@ -99,6 +105,19 @@ function sendAnyway(secret) {
     document.body.append(ask);
     ask.showModal();
     edit.focus();
+  });
+}
+
+// The task still waits on others, so no agent was started. True for Start anyway.
+function startAnyway(message) {
+  return new Promise(answer => {
+    const cancel = h('button.main', { type: 'button', onclick: () => ask.close() }, 'Cancel');
+    const ask = h('dialog', { 'aria-label': 'Start anyway?' }, h('h2', null, 'Start anyway?'), h('p', null, message),
+      h('div.row', null, cancel, h('button', { type: 'button', onclick: () => ask.close('start') }, 'Start anyway')));
+    ask.addEventListener('close', () => { ask.remove(); answer(ask.returnValue === 'start'); });
+    document.body.append(ask);
+    ask.showModal();
+    cancel.focus();
   });
 }
 
@@ -165,25 +184,47 @@ const agoText = at => { const e = h('span', { title: time(at) }, ago(at)); e.dat
 const folderName = f => (f || '').split(/[\\/]/).filter(Boolean).pop() || f;
 
 // ---------------- markdown, as far as chats need it ----------------
-function inline(text) {
-  const out = [], re = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>")\]]+)/g;
+// link: for a file (files.js), its page's address, or null when it can't be shown. Without it files stay text.
+function inline(text, link) {
+  const out = [], re = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>")\]]+)|\[([^\[\]\n]+)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/g;
   let at = 0, m;
   while ((m = re.exec(text))) {
-    out.push(text.slice(at, m.index));
-    if (m[1]) out.push(h('code', null, m[1]));
-    else if (m[2]) out.push(h('strong', null, m[2]));
+    out.push(...withFiles(text.slice(at, m.index), link));
+    if (m[1]) out.push(fileLink(link, fileRef(m[1]), h('code', null, m[1])) || h('code', null, m[1]));
+    else if (m[2]) out.push(h('strong', null, withFiles(m[2], link)));
+    else if (m[7]) {
+      const a = fileLink(link, linkedFile(m[7]), m[6].replace(/`/g, ''));
+      if (!a) { out.push('['); at = re.lastIndex = m.index + 1; continue; }   // no file: read on inside it, as any other text
+      out.push(a);
+    }
     else out.push(h('a', { href: m[4] || m[5], target: '_blank', rel: 'noopener noreferrer' }, m[3] || m[5]));
     at = re.lastIndex;
   }
-  out.push(text.slice(at));
+  out.push(...withFiles(text.slice(at), link));
   return out;
 }
 
-function markdown(text) {
+function fileLink(link, f, label) {
+  const href = link && f && link(f);
+  return href ? h('a.file-link', { href, onclick: () => { place = { key: view.key, top: main.scrollTop }; } }, label) : null;
+}
+
+function withFiles(text, link) {
+  if (!link) return [text];
+  const out = [];
+  let at = 0;
+  for (const f of fileRefs(text)) {
+    const a = fileLink(link, f, text.substr(f.at, f.length));
+    if (a) { out.push(text.slice(at, f.at), a); at = f.at + f.length; }
+  }
+  return [...out, text.slice(at)];
+}
+
+function markdown(text, link) {
   const root = h('div.md'), lines = (text || '').replace(/\r/g, '').split('\n');
   let para = [], list = null;
   const flush = () => {
-    if (para.length) root.append(h('p', null, para.flatMap((l, i) => i ? [h('br'), ...inline(l)] : inline(l))));
+    if (para.length) root.append(h('p', null, para.flatMap((l, i) => i ? [h('br'), ...inline(l, link)] : inline(l, link))));
     para = []; list = null;
   };
   for (let i = 0; i < lines.length; i++) {
@@ -199,11 +240,11 @@ function markdown(text) {
       const rows = [l];
       while (i + 1 < lines.length && /^\s*\|/.test(lines[i + 1])) rows.push(lines[++i]);
       root.append(h('pre', null, rows.join('\n')));
-    } else if ((m = l.match(/^#{1,6}\s+(.*)/))) { flush(); root.append(h('h3', null, inline(m[1]))); }
+    } else if ((m = l.match(/^#{1,6}\s+(.*)/))) { flush(); root.append(h('h3', null, inline(m[1], link))); }
     else if ((m = l.match(/^\s*(?:[-*+]|(\d+)[.)])\s+(.*)/))) {
       const tag = m[1] ? 'ol' : 'ul';
       if (!list || list.localName !== tag) { flush(); list = h(tag, m[1] ? { start: +m[1] } : null); root.append(list); }
-      list.append(h('li', null, inline(m[2])));
+      list.append(h('li', null, inline(m[2], link)));
     } else if (!l.trim()) { if (para.length) flush(); }
     else { if (list) flush(); para.push(l); }
   }
@@ -217,9 +258,12 @@ const taskMeta = t => h('div.meta', null, h('span.mono', null, t.key), t.pinned 
   h('span' + (t.priority === 'critical' ? '.critical' : t.priority === 'high' ? '.p-high' : ''), null, t.priority),
   h('span', null, t.project), h('span.end', null, columns[t.status]));
 
+// Read-only here: which tasks one waits on is set in SkreetOs on its computer, or by the orchestrator.
+const waitsLine = t => t.waits && h('p.meta' + (t.waits.attention ? '.p-high' : ''), null, t.waits.text);
+
 const taskCard = t => h('a.card', { href: '#task/' + t.id }, taskMeta(t), h('h2', null, t.title),
   t.agents.slice(-2).map(a => h('p.meta', null, h('span.dot.' + (a.tone || 'Idle'), null, a.text))),
-  t.schedule && h('p.meta', null, t.schedule));
+  waitsLine(t), t.schedule && h('p.meta', null, t.schedule));
 
 function approvalCard(p) {
   const left = h('span.end.countdown');
@@ -236,7 +280,7 @@ function approvalCard(p) {
       p.canStop && button('.bad', 'Deny and stop', answer('stop'))));
 }
 
-function message(m) {
+function message(m, link) {
   if (m.role === 'action') return h('p.msg.action' + (m.text.startsWith('✗') ? '.failed' : ''), null, m.text);
   if (m.role === 'user') {   // attached files show as names: their folder on the PC means nothing here
     const [, text, files] = m.text.match(/^([^]*?)\n\nAttached files:\n((?:- .+(?:\n|$))+)$/) || [null, m.text, ''];
@@ -244,7 +288,7 @@ function message(m) {
       files.split('\n').filter(Boolean).map(f => h('div.sent', null, '📎 ' + folderName(f.slice(2)))));
   }
   const who = m.who || (m.role === 'watch' ? 'Watching' : 'Orchestrator');
-  return h('div.msg', null, h('div.meta', null, h('span', null, who), h('span', null, time(m.atUtc))), m.text && markdown(m.text),
+  return h('div.msg', null, h('div.meta', null, h('span', null, who), h('span', null, time(m.atUtc))), m.text && markdown(m.text, link),
     m.tools?.length > 0 && h('details.tools', null, h('summary', null, m.tools.length === 1 ? m.tools[0].slice(0, 80) : m.tools.length + ' tool calls'), h('pre.wrap', null, m.tools.join('\n'))));
 }
 
@@ -265,6 +309,9 @@ async function loadDetail(id) {
   if (detail === want && view.name === 'task') redraw();
 }
 
+// Its worktree folder is gone: restores it, or gives it up for the project folder. Then the page looks at the task again.
+const fixWorktree = async (b, id, use) => { if (await act(b, `tasks/${id}/worktree`, { use }, 600000)) loadDetail(id); };
+
 // A task's prompt and folder on their way, or why they couldn't be read.
 const detailState = d => d?.problem ? h('p.problem', { role: 'alert' }, "Couldn't load its prompt: " + d.problem) : spinner('Loading its prompt…');
 
@@ -284,6 +331,29 @@ async function loadDiff(id, file) {
   const want = diff = { id, file };
   try { want.data = await api(`${taskPath(id)}/diff?file=${encodeURIComponent(file)}`); } catch (e) { want.problem = e.message; }
   if (diff === want && view.name === 'diff') redraw();
+}
+
+// The version this SkreetOs runs and how its automatic updates are doing (UpdateStatus.cs). Part of the live state.
+function updateCard(u) {
+  return u && h('div.card', null, h('h3', null, hub ? "This hub's SkreetOs" : 'SkreetOs here'),
+    h('div.usage-row', null, h('span', null, 'Version'), h('span', null, u.version)),
+    h('div.usage-row', null, h('span', null, 'Last update check'), u.checkedUtc ? agoText(u.checkedUtc) : h('span', null, 'none yet')),
+    h('div.usage-row', null, h('span', null, 'Updates'), h('span' + ({ Failed: '.dot.Error', Building: '.dot.Working' }[u.state] || ''), null, u.label)),
+    u.detail && h('p.usage-note', null, u.detail));
+}
+
+// ---------------- a file an agent named ----------------
+// The page of its chat's links: which can be shown is asked once the messages are drawn (fileBook).
+function chatFiles(a) {
+  const want = chat;
+  want.files ||= fileBook(paths => api(`agents/${a.id}/links`, { paths }), () => chat === want && view.name === 'agent' && redraw());
+  return f => want.files.has(f.path) ? fileHash(a.id, f) : null;
+}
+
+async function loadFile(arg) {
+  const want = file = { arg }, f = fileAt(arg);
+  try { want.data = await api(`agents/${encodeURIComponent(f.chat)}/file?path=${encodeURIComponent(f.path)}&line=${f.line}`); } catch (e) { want.problem = e.message; }
+  if (file === want && view.name === 'file') redraw();
 }
 
 // ---------------- usage ----------------
@@ -498,7 +568,7 @@ function renameTask(t) {
 
 const copiedTaskCard = t => h('a.card', { href: '#ptask/' + t.uid }, taskMeta(t), h('h2', null, t.title),
   t.agents.slice(-2).map(a => h('p.meta', null, h('span.dot.' + (a.tone || 'Idle'), null, a.text))),
-  t.schedule && h('p.meta', null, t.schedule), askedLine(t.uid));
+  waitsLine(t), t.schedule && h('p.meta', null, t.schedule), askedLine(t.uid));
 
 const copiedChatCard = c => h('a.card', { href: '#pchat/' + c.uid },
   h('div.meta', null, h('span.dot.' + (c.tone || 'Idle'), null, c.state), c.taskKey && h('span.mono', null, c.taskKey), h('span.end', null, c.tool)),
@@ -664,7 +734,7 @@ const views = {
       title: t.key, tab: 'tasks', back: 'tasks', parts: ['tasks'],
       nodes: [
         h('h2', null, t.title),
-        taskMeta(t),
+        taskMeta(t), waitsLine(t),
         d?.summary && h('p.lead', null, d.summary),
         t.agents.length > 0 && h('p.section', null, 'Agents'),
         t.agents.map(a => h(a.agentId ? 'a.card' : 'div.card', { href: a.agentId && '#agent/' + a.agentId },
@@ -676,8 +746,15 @@ const views = {
           const go = b => act(b, `tasks/${t.id}/move`, { to });
           return to === 'Cancelled' ? confirmButton('cancel ' + t.id, '.bad', 'Cancelled', 'Tap again to cancel the task', go) : button('', columns[to], go);
         })),
-        !running && h('p.section', null, closed(t) ? 'Reopen it with a new agent' : 'Start an agent on its prompt'),
-        !running && h('div.row', null, state.options.providers.map(p =>
+        d?.lost && h('p.section', null, 'Its worktree is missing'),
+        d?.lost && h('div.card', null,
+          h('p', null, "The task's own worktree folder is gone, so no agent starts on it: it would change your real project folder."),
+          h('p.meta', null, d.lost.archive ? 'Its archive has ' + d.lost.archive + '.' : "There's no archive of it to restore."),
+          h('div.row', null,
+            d.lost.archive && button('.main', 'Restore its worktree', b => fixWorktree(b, t.id, 'archive')),
+            confirmButton('project ' + t.id, '', 'Use the project folder', 'Tap again to use the project folder', b => fixWorktree(b, t.id, 'project')))),
+        !running && !d?.lost && h('p.section', null, closed(t) ? 'Reopen it with a new agent' : 'Start an agent on its prompt'),
+        !running && !d?.lost && h('div.row', null, state.options.providers.map(p =>
           confirmButton('launch ' + t.id + p.id, '', p.name, 'Tap again to start ' + p.name, b => act(b, `tasks/${t.id}/launch`, { provider: p.id })))),
         d?.prompt && h('p.section', null, 'Prompt'), d?.prompt && h('pre.wrap', null, d.prompt),
         d?.folder && h('p.section', null, 'Folder'), d?.folder && h('p.mono.meta', null, d.folder),
@@ -693,10 +770,13 @@ const views = {
     if (copyDetail?.uid !== uid) loadCopiedDetail(uid);
     const d = copyDetail.data, on = usable(t.owner), running = t.agents.some(a => a.tone === 'Working' || a.tone === 'NeedsYou');
     const change = (command, args, expect) => b => order(b, t.owner, command, { task: uid, ...args }, expect == null ? {} : { expect });
+    // startWaiting only for a task whose computer said that it waits: an older version there doesn't know the word.
+    const waits = t.waits || t.waitsIfReopened;
+    const launch = provider => async b => { if (!waits || await startAnyway(t.key + ' ' + waits.text.replace('Waits', 'still waits') + '.')) change('task.launch', { provider, ...waits && { startWaiting: true } })(b); };
     return {
       title: t.key, tab: 'tasks', back: 'tasks', parts: ['otherTasks', 'computers', 'commands'],
       nodes: [
-        c && computerHead(c), h('h2', null, t.title), taskMeta(t), t.schedule && h('p.meta', null, t.schedule), controlNote(t.owner), asked(x => x.about === uid).map(commandCard),
+        c && computerHead(c), h('h2', null, t.title), taskMeta(t), waitsLine(t), t.schedule && h('p.meta', null, t.schedule), controlNote(t.owner), asked(x => x.about === uid).map(commandCard),
         d?.summary && h('p.lead', null, d.summary),
         t.agents.length > 0 && h('p.section', null, 'Agents'),
         t.agents.map(a => h(a.chatUid ? 'a.card' : 'div.card', { href: a.chatUid && '#pchat/' + a.chatUid }, h('span.dot.' + (a.tone || 'Idle'), null, a.text))),
@@ -709,7 +789,7 @@ const views = {
           return to === 'Cancelled' ? confirmButton('cancel ' + uid, '.bad', 'Cancelled', 'Tap again to cancel the task', go) : button('', columns[to], go);
         })),
         on && !running && h('p.section', null, closed(t) ? 'Reopen it with a new agent' : 'Start an agent on its prompt'),
-        on && !running && h('div.row', null, c.providers.map(p => confirmButton('launch ' + uid + p.id, '', p.name, 'Tap again to start ' + p.name, change('task.launch', { provider: p.id })))),
+        on && !running && h('div.row', null, c.providers.map(p => confirmButton('launch ' + uid + p.id, '', p.name, 'Tap again to start ' + p.name, launch(p.id)))),
         on && h('p.section', null, 'Task'),
         on && h('div.row', null, button('', t.pinned ? 'Unpin' : 'Pin', change('task.pin', { pinned: !t.pinned }, String(t.pinned))), button('', 'Rename', () => renameTask(t))),
         on && h('p.section', null, 'Priority'),
@@ -742,7 +822,8 @@ const views = {
         !a.rev && h('p.empty', null, !c?.chatText ? `${nameOf(a.owner)} doesn't copy its chat messages. To see them here, turn it on there: Settings → Connections → SkreetOs hub → Also copy chat messages.` : 'No messages of this chat were copied yet.'),
         a.rev && copy.earlier && h('div.row.middle', null, button('', 'Show earlier messages', loadEarlier)),
         a.rev && copy.first > 0 && !copy.earlier && h('p.none', null, 'Older messages are only on that computer.'),
-        a.rev && (copy.messages?.map(message) ?? (copy.problem ? h('p.empty', null, copy.problem) : spinner())),
+        a.rev && (copy.messages?.map(m => message(m)) ?? (copy.problem ? h('p.empty', null, copy.problem) : spinner())),
+        a.rev && copy.messages?.some(m => m.role !== 'user' && fileRefs(m.text).length) && h('p.note', null, `The files named here are on ${nameOf(a.owner)}. They can't be opened on this page.`),
         a.rev && copy.messages && copy.problem && h('p.note', null, 'The newest messages couldn’t be loaded: ' + copy.problem),
         state.otherApprovals.filter(p => p.chatUid === uid).map(copiedApproval),
         asked(x => x.about === uid).map(commandCard),
@@ -765,7 +846,7 @@ const views = {
       nodes: [
         planBar(uid, clearOther(c)),
         computerHead(c), controlNote(uid),
-        planning.messages?.map(message) ?? (planning.problem ? h('p.empty', null, planning.problem) : spinner()),
+        planning.messages?.map(m => message(m)) ?? (planning.problem ? h('p.empty', null, planning.problem) : spinner()),
         planning.messages?.length === 0 && !c.orchestratorBusy && h('p.empty', null, 'Nothing was said to it yet.'),
         c.online && c.orchestratorBusy && h('p.meta', null, h('span.dot.Working', null, 'Thinking…')),
         asked(x => x.owner === uid && x.command.startsWith('orchestrator.')).map(commandCard)
@@ -811,6 +892,28 @@ const views = {
     };
   },
 
+  // A text file of a chat's folder, read-only, at the line the agent named. A long one comes in parts.
+  file(arg) {
+    if (file?.arg !== arg) loadFile(arg);
+    const want = file, d = want.data, at = fileAt(arg), last = d && d.first + d.lines.length - 1;
+    const part = (label, line) => h('div.row.middle', null, button('', label, () => location.replace(fileHash(at.chat, { path: at.path, line }))));
+    const rows = d && h('div.diff.code', null, d.lines.map((l, i) => h('div' + (d.first + i === d.line ? '.at' : ''), { 'data-line': d.first + i }, l || ' ')));
+    rows?.style.setProperty('--digits', String(last).length);
+    return {
+      title: at.path.split(/[\\/]/).filter(Boolean).pop() || 'File', tab: 'agents', back: 'agent/' + at.chat, parts: [],
+      drawn: () => { if (d && !want.shown) { want.shown = true; main.querySelector('.code .at')?.scrollIntoView({ block: 'center' }); } },
+      nodes: [
+        h('p.meta.mono.path', null, d?.path || at.path),
+        d && h('p.meta', null, d.lines.length < d.total ? `Lines ${d.first}–${last} of ${d.total}` : d.total === 1 ? '1 line' : d.total + ' lines', ' · read-only'),
+        d?.first > 1 && part('Show earlier lines', d.first - 1),
+        d?.lines.length > 0 && rows,
+        d && last < d.total && part('Show later lines', last + 1),
+        d?.total === 0 && h('p.empty', null, 'This file is empty.'),
+        want.problem ? h('p.problem', { role: 'alert' }, want.problem) : !d && spinner()
+      ]
+    };
+  },
+
   // #new files a task and can start an agent on it.
   new() {
     const o = state.options, d = drafts.new ||= newDraft();
@@ -821,9 +924,10 @@ const views = {
     if (there ? !agents.some(p => p.id === d.provider) : !d.provider) d.provider = there ? '' : o.provider;
     if (there && !there.projects.some(p => p.uid === d.project)) d.project = there.projects[0]?.uid;
     const stored = there ? 'v2/chats/' : 'agents/';
+    const tree = there ? null : worktreeBox(d);
     const keep = k => e => { d[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; };
-    const pick = (k, items) => h('select', { onchange: keep(k) }, items.map(([v, text]) => h('option', { value: v, selected: v === d[k] }, text)));
-    const known = h('input', { value: d.folder || '', required: true, spellcheck: false, autocapitalize: 'off', placeholder: '~/projects/app', oninput: keep('folder') });
+    const pick = (k, items, then) => h('select', { onchange: e => { keep(k)(e); then?.(); } }, items.map(([v, text]) => h('option', { value: v, selected: v === d[k] }, text)));
+    const known = h('input', { value: d.folder || '', required: true, spellcheck: false, autocapitalize: 'off', placeholder: '~/projects/app', oninput: e => { d.folder = e.target.value; tree?.look(400); } });
     const files = h('div.files', { role: 'group', 'aria-label': 'Attached files', hidden: true });
     known.setAttribute('list', 'folders');   // the property is read-only
     const submit = h('button.main' + (sending.has('new') ? '.busy' : ''), { disabled: gone || !!there && !there.projects.length || sending.has('new'), 'aria-busy': sending.has('new') && 'true', title: pointer() && 'Create task (Ctrl+Enter)' }, 'Create task');
@@ -838,8 +942,8 @@ const views = {
         const send = e.target.querySelector('button.main'), { computer: at, project, ...own } = d, ids = sent.map(f => f.id);
         sending.add('new');   // the form may be drawn again meanwhile, with a button that works
         let r;
-        try { r = !there ? await act(send, 'tasks', { ...own, launch, files: ids })
-          : await order(send, there.uid, 'task.create', { project: d.project, prompt: d.prompt, title: d.title, priority: d.priority, provider: d.provider, launch, worktree: d.worktree },
+        try { r = !there ? await act(send, 'tasks', { ...own, worktree: tree.wanted(), launch, files: ids })
+          : await order(send, there.uid, 'task.create', { project: d.project, prompt: d.prompt, title: d.title, priority: d.priority, provider: d.provider, launch, worktree: !!d.worktree },
               { files: ids, ...ids.length && { draft: d.draft } }, 'new'); }
         finally { sending.delete('new'); }
         const again = () => { if (view.name === 'new' && !send.isConnected) draw(); };   // drawn meanwhile, with its button off
@@ -876,11 +980,12 @@ const views = {
         there ? h('label', null, 'Project', there.projects.length ? pick('project', there.projects.map(p => [p.uid, p.name])) : h('p.note', null, `${there.name} has no projects yet. Start one there first.`))
           : o.anyFolder
           ? h('label', null, 'Project folder', known, h('datalist', { id: 'folders' }, o.folders.map(f => h('option', { value: f }))))
-          : h('label', null, 'Project folder', pick('folder', o.folders.map(f => [f, folderName(f) + ' · ' + f]))),
+          : h('label', null, 'Project folder', pick('folder', o.folders.map(f => [f, folderName(f) + ' · ' + f]), () => tree.look())),
         h('label', null, 'Priority', pick('priority', [['', 'Automatic'], ['critical', 'Critical'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']])),
         h('label', null, 'Agent', pick('provider', agents.map(p => [p.id, p.name]))),
         h('label.check', null, h('input', { type: 'checkbox', checked: d.launch, onchange: keep('launch') }), 'Start the agent now'),
-        h('label.check', null, h('input', { type: 'checkbox', checked: d.worktree, onchange: keep('worktree') }), 'Work in its own git worktree'))]
+        tree ? tree.nodes : [h('label.check', null, h('input', { type: 'checkbox', checked: !!d.worktree, onchange: keep('worktree') }), 'Work in its own git worktree'),
+          d.launch && h('p.meta', null, `For a git repository only. This page can't see whether that project on ${there.name} is one.`)])]
     };
   },
 
@@ -908,7 +1013,8 @@ const views = {
     started = null;
     if (chat?.id !== id) chat = { id };
     if (chat.rev !== a.rev) loadChat(a);
-    const working = a.tone === 'Working' || a.tone === 'NeedsYou';
+    const working = a.tone === 'Working' || a.tone === 'NeedsYou', link = chatFiles(a), messages = chat.messages?.map(m => message(m, link));
+    chat.files.look();
     return {
       title: a.name, tab: 'agents', back: 'agents', parts: ['agents', 'approvals'], follow: true,
       composer: { hint: working ? 'Queue a message for after this turn' : 'Message ' + a.name, attach: id, send: (text, files) => act($('send'), `agents/${id}/messages`, { text, files }) },
@@ -916,7 +1022,7 @@ const views = {
         h('div.meta', null, h('span.dot.' + a.tone, null, a.state), h('span', null, a.tool), h('span', null, folderName(a.folder)),
           a.taskId && h('a.mono', { href: '#task/' + a.taskId }, a.taskKey || 'Task')),
         chat.messages?.length === 0 && h('p.empty', null, 'A new chat. Send the first message below.'),
-        chat.messages?.map(message) ?? (chat.problem ? h('p.problem', { role: 'alert' }, "Couldn't load this chat: " + chat.problem) : spinner()),
+        messages ?? (chat.problem ? h('p.problem', { role: 'alert' }, "Couldn't load this chat: " + chat.problem) : spinner()),
         chat.messages && chat.problem && h('p.note', null, 'The newest messages couldn’t be loaded: ' + chat.problem),
         state.approvals.filter(p => p.agentId === id).map(approvalCard),
         working && h('p.meta', null, h('span', null, a.activity), a.queued > 0 && h('span', null, a.queued + ' queued')),
@@ -960,7 +1066,7 @@ const views = {
       composer: { hint: 'What do you want done?', busy: o.busy, send: text => act($('send'), 'orchestrator', { text }) },
       nodes: [
         planBar(ownUid(), clearOwn(o)),
-        o.messages.map(message),
+        o.messages.map(m => message(m)),
         o.busy && h('p.meta', null, h('span.dot.Working', null, 'Thinking…')),
         !o.messages.length && !o.busy && (loaded ? h('p.empty', null, 'Describe what you want done. It files the tasks, starts the agents and keeps track.') : spinner())
       ]
@@ -971,14 +1077,15 @@ const views = {
     if (usageDue()) loadUsage();
     const u = usage, pcs = u.pcs || [], here = state.computers.find(c => c.here);
     return {
-      title: 'Usage', tab: 'usage', parts: ['computers'],
+      title: 'Usage', tab: 'usage', parts: ['computers', 'update'],
       action: { label: 'Refresh', busy: u.loading, run: () => { loadUsage(); redraw(); } },
       nodes: [
         pcs.length > 0 && h('h2.usage-group', null, h('span.dot.Online', null, here?.name || 'This computer'), h('span.end', null, hub ? 'This hub' : 'This PC')),
         u.own ? usageCards(u.own, !pcs.length) : u.ownProblem && h('p.problem', { role: 'alert' }, u.ownProblem),
         u.pcsProblem && h('p.problem', { role: 'alert' }, u.pcsProblem),
         pcs.map(p => [usageHead(computer(p.computer) || p), usageCards(p.usage || {}, false)]),
-        !u.own && !u.ownProblem && spinner('Reading usage…')
+        !u.own && !u.ownProblem && spinner('Reading usage…'),
+        updateCard(state.update)
       ]
     };
   },
@@ -1036,7 +1143,7 @@ function draw() {
   if (!paired) { if (name !== 'pair') [name, rest] = ['pair', []]; }
   else if (name === 'pair' || !Object.hasOwn(views, name)) name = 'agents';   // the page it opens on
   const arg = rest.join('/'), key = name + '/' + arg, same = view.key === key;
-  if (!same) { detail = diff = copyDetail = null; readNow = null; if (changes) changes.stale = true; if (usage) usage.stale = true; }   // read again each time they're opened
+  if (!same) { detail = diff = copyDetail = file = null; readNow = null; if (changes) changes.stale = true; if (usage) usage.stale = true; }   // read again each time they're opened
   const next = views[name](arg);
   const stick = next.follow && (!same || main.scrollHeight - main.scrollTop - main.clientHeight < 80), top = main.scrollTop;
   const open = same ? [...main.querySelectorAll('details')].map(d => d.open) : [];
@@ -1067,10 +1174,13 @@ function draw() {
     $('attach').hidden = !next.composer.attach;
     if (!same) { box.value = drafts[view.draft] || ''; grow(); }
   }
-  const to = stick ? main.scrollHeight - main.clientHeight : same ? top : 0;
+  const back = !same && place?.key === key ? place.top : null;   // from a file to where its link is
+  if (!same && name !== 'file') place = null;
+  const to = back ?? (stick ? main.scrollHeight - main.clientHeight : same ? top : 0);
   if (Math.abs(main.scrollTop - to) > 1) main.scrollTop = to;
   if (!same && paired) main.focus({ preventScroll: true });
   sections.place();   // above the composer, if it came
+  next.drawn?.();
   tick();
 }
 
@@ -1242,7 +1352,32 @@ const maxFile = 2 * 1024 ** 3, maxFiles = 20;   // as in RemoteUploads.cs
 const size = n => n < 1024 ** 2 ? Math.max(1, Math.round(n / 1024)) + ' KB' : n < 1024 ** 3 ? (n / 1024 ** 2).toFixed(1) + ' MB' : (n / 1024 ** 3).toFixed(1) + ' GB';
 
 // Unlike crypto.randomUUID, this also works without HTTPS. RemoteUploads.IsDraft knows the shape.
-const newDraft = () => ({ prompt: '', title: '', priority: '', launch: true, worktree: false, draft: draftId() });
+// The worktree box for a folder here: on for a git folder, off and disabled (with the reason) for one that can't have a worktree. What you
+// pick wins. It changes in place, so typing a folder isn't interrupted.
+function worktreeBox(d) {
+  let known = null, turn = 0, timer;   // known: the answer for the folder as it is now
+  const tick = h('input', { type: 'checkbox', onchange: e => { d.worktree = e.target.checked; } }), why = h('p.meta', { role: 'status' });
+  const show = () => {
+    tick.disabled = !!known && !known.can;
+    tick.checked = known ? known.can && (d.worktree ?? true) : !!d.worktree;
+    why.textContent = known?.problem || '';
+    why.hidden = !why.textContent;
+  };
+  const look = (wait = 0) => {
+    const mine = ++turn, folder = d.folder;
+    known = null; show();
+    clearTimeout(timer);
+    if (folder) timer = setTimeout(async () => {
+      const answer = await api('worktree?folder=' + encodeURIComponent(folder)).catch(() => null);   // no answer: SkreetOs decides when it's sent
+      if (mine === turn) { known = answer; show(); }
+    }, wait);
+  };
+  look();
+  // null: not known yet and nothing picked, so SkreetOs looks at the folder itself
+  return { nodes: [h('label.check', null, tick, 'Work in its own git worktree'), why], look, wanted: () => known && !known.can ? false : d.worktree ?? (known ? true : null) };
+}
+
+const newDraft = () => ({ prompt: '', title: '', priority: '', launch: true, worktree: null, draft: draftId() });   // worktree: what you picked, null = it follows the folder
 const draftId = () => 'new-' + [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 
 function showFiles() {

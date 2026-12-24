@@ -489,7 +489,7 @@ static class SyncCommandsTests
         await s.Pc.Sync.CopyChatText(true);
         await s.Away();
         var file = s.Pc.Store.FilePath;
-        foreach (var sql in new[] { "ALTER TABLE sync_binding DROP COLUMN chat_others", "ALTER TABLE sync_computers DROP COLUMN shares_text", "ALTER TABLE sync_computers DROP COLUMN allowed", "DROP TABLE sync_commands", "DROP TABLE sync_command_files", "DROP TABLE sync_command_results", "ALTER TABLE sync_binding DROP COLUMN control", "ALTER TABLE sync_computers DROP COLUMN control", "PRAGMA user_version=8" }) s.Pc.Store.Db.Exec(sql);
+        foreach (var sql in new[] { "ALTER TABLE sync_binding DROP COLUMN chat_others", "ALTER TABLE sync_computers DROP COLUMN shares_text", "ALTER TABLE sync_computers DROP COLUMN allowed", "DROP TABLE sync_commands", "DROP TABLE sync_command_files", "DROP TABLE sync_command_results", "ALTER TABLE sync_binding DROP COLUMN control", "ALTER TABLE sync_computers DROP COLUMN control", "DROP TABLE owed_worktrees", "DROP TABLE task_dependencies", "PRAGMA user_version=8" }) s.Pc.Store.Db.Exec(sql);
         s.Pc.Store.Dispose();
         s.Pc.Store = new SkreetStore(file);
         Check(s.Pc.Store.ControlReady && s.Pc.Store.ChatText() == ChatTextAnswer.Yes, "brought up to date, with its other answer");
@@ -555,6 +555,24 @@ static class SyncCommandsTests
         Check(s.Pc.Store.GetTask(s.TaskId) is { Status: TaskState.InProgress, Priority: "high", Pinned: true, Title: "Fix rounding" }, "the task is as asked");
         await s.Do(CommandState.Done, "task.launch", new { task = s.Task, provider = "codex" });
         Check(s.Desk.Launched.Single() is { Provider: "codex", Prompt: "It rounds wrong", Worktree: false } l && l.Task.Id == s.TaskId && l.Folder == s.Pc.Store.GetTask(s.TaskId).WorkFolder, "launched with its own prompt and folder");
+
+        // It waits on another task: refused with its name, and shown on the phone, until you say Start anyway there.
+        var till = s.Pc.Store.GetTask(s.TaskId);
+        var (needed, neededKey) = s.Pc.Store.CreateTask(till.ProjectId, "Order paper");
+        Check(s.Pc.Store.SetDependencies(s.TaskId, new[] { needed }) == null, "a dependency");
+        await Until(() => s.View.State().Tasks.Single(t => t.Uid == s.Task).Waits?.Text == "Waits on " + neededKey, "the phone's line");
+        var waiting = await s.Do(CommandState.Refused, "task.launch", new { task = s.Task });
+        Check(waiting.Message == $"{till.Key} still waits on {neededKey} (Backlog). Nothing was started." && s.Desk.Launched.Count == 1, "refused: " + waiting.Message);
+        await s.Do(CommandState.Done, "task.launch", new { task = s.Task, startWaiting = true });
+        Check(s.Desk.Launched[1].StartWaiting && s.Desk.Launched[1].Task.Id == s.TaskId, "Start anyway goes along to the launch queue");
+        // Closed: no line, but the phone still knows what to ask before an agent reopens it.
+        s.Pc.Store.MoveTask(s.TaskId, TaskState.Resolved, byUser: true);
+        await Until(() => s.View.State().Tasks.Single(t => t.Uid == s.Task) is { Waits: null, WaitsIfReopened: { } w } && w.Text == "Waits on " + neededKey, "a closed task's question");
+        await s.Do(CommandState.Refused, "task.launch", new { task = s.Task });
+        s.Pc.Store.MoveTask(s.TaskId, TaskState.InProgress, byUser: true);
+        s.Desk.Launched.RemoveAt(1);
+        s.Pc.Store.MoveTask(needed, TaskState.Resolved, byUser: true);
+        await Until(() => s.View.State().Tasks.Single(t => t.Uid == s.Task).Waits == null, "the line goes");
 
         await s.Do(CommandState.Done, "task.create", new { project = s.Project, prompt = "Print receipts\nin colour", priority = "low" });
         var made = s.Pc.Store.ListTasks(false).Single(t => t.Prompt == "Print receipts\nin colour");

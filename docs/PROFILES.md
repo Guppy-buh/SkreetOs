@@ -32,6 +32,7 @@ Without a terminal (a service, for example) it refuses until it's told.
 | Claude Code sign-in, settings, chats | `%USERPROFILE%\.claude\`, `.claude.json` | `.skreetos-work\accounts\claude\` |
 | Codex | `%USERPROFILE%\.codex\` | `.skreetos-work\accounts\codex\` |
 | Gemini CLI | `%USERPROFILE%\.gemini\` | `.skreetos-work\accounts\gemini\.gemini\` |
+| OpenCode sign-ins, settings, chats | `%USERPROFILE%\.local\share\opencode\`, `.config\opencode\` | `.skreetos-work\accounts\opencode\` |
 | Phone sign-in cookie (Windows; a hub uses none) | `skreetos` | `skreetos-work` |
 
 On Linux the data folders are `~/.local/share/skreetos[-work]` and `~/.config/skreetos[-work]`, and the install's own files
@@ -45,6 +46,10 @@ and this install's random `deviceId`. Sync uses it to tell a profile's computers
 For Work, SkreetOs sets `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME` on itself, so every agent, helper model and
 terminal it starts uses Work's account folders. Sign in to each CLI once, in a SkreetOs terminal on the Work install.
 SkreetOs never copies, syncs or writes a sign-in anywhere.
+
+OpenCode is the exception: it only follows the general `XDG_…` variables, which git and other programs read too, so SkreetOs
+sets those on OpenCode alone. A plain `opencode` typed in a Work terminal is therefore Personal's. To connect a provider for
+Work, use **Settings → Connections → Copy sign-in command** and paste that. See [OPENCODE.md](OPENCODE.md).
 
 ## Windows chat defaults
 

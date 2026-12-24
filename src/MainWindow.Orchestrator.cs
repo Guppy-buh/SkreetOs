@@ -93,7 +93,7 @@ namespace SkreetOs
             sb.AppendLine("Now: " + DateTime.Now.ToString("ddd d MMM yyyy HH:mm", CultureInfo.InvariantCulture));
             sb.AppendLine("Default project folder: " + (App.Config.Tasks.Folder ?? App.Config.ChatFolder ?? "(none)"));
             sb.AppendLine("Default framework: " + (App.Config.Tasks.Provider ?? "claude") + " (available: " + string.Join(", ", SkreetOs.Providers.All.Where(p => ChatRunner.Availability(p.Id) == null).Select(p => p.Id)) + ")");
-            var folders = openTasks.Select(t => t.WorkFolder).Concat(panes.Select(p => p.CurrentFolder)).Where(f => !string.IsNullOrEmpty(f)).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
+            var folders = openTasks.Select(t => t.ProjectFolder).Concat(panes.Select(p => TaskWorktrees.ProjectOf(p.CurrentFolder, openTasks))).Where(f => !string.IsNullOrEmpty(f)).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
             if (folders.Count > 0) sb.AppendLine("Known folders: " + string.Join(" | ", folders));
             sb.AppendLine();
             sb.AppendLine($"Open tasks ({openTasks.Count}):");
@@ -101,7 +101,7 @@ namespace SkreetOs
             {
                 var pane = panes.FirstOrDefault(p => p.TaskId == t.Id);
                 var agent = pane == null ? "no open agent" : $"agent {pane.PaneName}: {(pane.Busy ? "working" : pane.State)}" + (pane.RunDetail is string d ? " (" + d + ")" : "");
-                sb.AppendLine($"- {t.Key} [{StatusName(t.Status)}, {t.Priority}] {t.Title} · {t.ProjectName} · {agent}" + (t.Branch != null ? " · branch " + t.Branch : ""));
+                sb.AppendLine($"- {t.Key} [{StatusName(t.Status)}, {t.Priority}] {t.Title} · {t.ProjectName} · {agent}" + (t.Branch != null ? " · branch " + t.Branch : "") + (TaskWorktrees.IsMissing(t) ? " · worktree folder missing" : "") + TaskDependencies.ForOrchestrator(t));
                 if (!string.IsNullOrWhiteSpace(t.Summary)) sb.AppendLine("  " + Util.OneLine(t.Summary, 200));
             }
             var others = panes.Where(p => p.TaskId == null && p.Chat?.SessionId != null).Take(8).ToList();
@@ -137,17 +137,19 @@ namespace SkreetOs
                         var folder = known ?? fallback;
                         if (string.IsNullOrEmpty(folder)) return "✗ No project folder to file it in";
                         var folderNote = known == null && !string.IsNullOrWhiteSpace(a.Folder) ? $" · in {folder} ({a.Folder} isn't a folder SkreetOs knows)" : "";
-                        var before = SkreetStore.Shared?.ListTasks(false).Select(t => t.Id).ToHashSet() ?? new();
+                        folder = TaskWorktrees.ProjectOf(folder, openTasks);
+                        var own = await Task.Run(() => TaskWorktrees.ForOrchestrator(a.Worktree, folder));
+                        if (own.Refused != null) return "✗ Not filed: " + own.Refused;
                         bool launch = string.Equals(a.Status, "launch", StringComparison.OrdinalIgnoreCase);
-                        var ok = await SubmitTask(new NewTaskRequest
+                        // Also when it's for later: a launch or schedule on it then finds the worktree there.
+                        var job = await SubmitTask(new NewTaskRequest
                         {
                             Prompt = a.Prompt ?? a.Title, Folder = folder, Title = a.Title, Priority = NormalPriority(a.Priority),
                             Launch = launch, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission,
-                            Worktree = false
+                            Worktree = own.Own
                         });
-                        if (!ok) return "✗ Couldn't file the task";
-                        var made = SkreetStore.Shared?.ListTasks(false).FirstOrDefault(t => !before.Contains(t.Id));
-                        return $"✓ Created {made?.Key ?? "a task"} · {made?.Title ?? a.Title}" + (launch ? " · agent started" : "") + folderNote;
+                        if (job.State != LaunchState.Done) return job.TaskKey == null ? "✗ Couldn't file the task: " + job.Error : $"✗ {job.TaskKey} is filed, but no agent was started: {job.Error}";
+                        return $"✓ Created {job.TaskKey} · {Util.OneLine(a.Title ?? a.Prompt, 70)}" + (launch ? " · agent started" : "") + own.Note + folderNote;
                     }
                     case OrchestratorActions.LaunchAgent:
                     {
@@ -155,12 +157,14 @@ namespace SkreetOs
                         if (panes.FirstOrDefault(p => p.TaskId == t.Id) is ChatPane open && open.Busy) return $"✗ {t.Key}'s agent is still working";
                         var provider = ProviderOrDefault(a.Provider);
                         var prefs = App.Config.Tasks.For(provider);
-                        var ok = await SubmitTask(new NewTaskRequest
+                        if (TaskWorktrees.Problem(t) is string gone) return "✗ " + gone;
+                        if (a.StartAnyway != true && TaskDependencies.Problem(LaunchStore().GetTask(t.Id)) is string waits) return "✗ Not started: " + waits;
+                        var job = await SubmitTask(new NewTaskRequest
                         {
-                            TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder,
+                            TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder, OwedWorktree = true, StartWaiting = a.StartAnyway == true,
                             Launch = true, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
                         });
-                        return ok ? $"✓ Started an agent on {t.Key}" : "✗ Couldn't start an agent on " + t.Key;
+                        return job.State == LaunchState.Done ? $"✓ Started an agent on {t.Key}" : $"✗ Couldn't start an agent on {t.Key}: {job.Error}";
                     }
                     case OrchestratorActions.MessageAgent:
                     {
@@ -169,6 +173,7 @@ namespace SkreetOs
                         if (pane == null) return $"✗ {t.Key} has no open agent (launch one instead)";
                         if (pane.Busy) return $"✗ {t.Key}'s agent is busy; not sent";
                         if (string.IsNullOrWhiteSpace(a.Text)) return "✗ Nothing to send";
+                        if (pane.FolderProblem is string gone) return "✗ Not sent: " + gone;
                         var key = t.Key;
                         // not awaited (the agent's turn can take many minutes); a failure to start shows up in the chat
                         _ = pane.SendAsync(a.Text).ContinueWith(task =>
@@ -176,6 +181,12 @@ namespace SkreetOs
                             if (task.IsFaulted) orch?.Note("✗ Couldn't send to " + key + "'s agent: " + task.Exception?.GetBaseException().Message);
                         }, TaskScheduler.FromCurrentSynchronizationContext());
                         return $"✓ Sent to {t.Key}'s agent";
+                    }
+                    case OrchestratorActions.SetDependencies:
+                    {
+                        var set = TaskDependencies.Execute(SkreetStore.Shared, a);
+                        RefreshTasks();
+                        return set;
                     }
                     case OrchestratorActions.MoveTask:
                     {
@@ -196,6 +207,17 @@ namespace SkreetOs
                         var prefs = App.Config.Tasks.For(provider);
                         // Not SkreetStore.Try: that drops a failed write, and the orchestrator would then report ✓ for nothing.
                         if (SkreetStore.Shared is not SkreetStore store) return "✗ The task database is unavailable";
+                        if (TaskWorktrees.Problem(t) is string gone) return "✗ Not scheduled: " + gone;
+                        if (launches.OwesWorktree(t.Id))
+                        {
+                            // Its worktree is made first, then the schedule.
+                            var job = await SubmitTask(new NewTaskRequest
+                            {
+                                TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder, OwedWorktree = true,
+                                Launch = true, StartUtc = utc, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
+                            });
+                            return job.State == LaunchState.Done ? $"✓ {t.Key} scheduled for {when:ddd d MMM HH:mm}" : $"✗ Not scheduled: {job.Error}";
+                        }
                         if (!string.IsNullOrWhiteSpace(a.Prompt)) store.SetPrompt(t.Id, a.Prompt);
                         store.AddSchedule(t.Id, utc, "none", provider, prefs.Model, prefs.Effort, prefs.Permission);
                         RefreshTasks();

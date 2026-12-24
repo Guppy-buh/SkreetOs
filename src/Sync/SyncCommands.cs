@@ -12,7 +12,7 @@ namespace SkreetOs
 {
     // An agent the phone asked for. Task: null = a new one. The model and the permission mode are this computer's own saved ones: neither the phone
     // nor the hub can say anything about them.
-    internal sealed record PhoneLaunch(TaskItem Task, string Folder, string Prompt, string Title, string Priority, string Provider, bool Worktree, IReadOnlyList<string> Files);
+    internal sealed record PhoneLaunch(TaskItem Task, string Folder, string Prompt, string Title, string Priority, string Provider, bool Worktree, IReadOnlyList<string> Files, bool StartWaiting = false);
 
     // The app's side of it: MainWindow (MainWindow.Sync.cs), the Linux app (WebHost.cs), a pretend one in tests. Everything but On is only called
     // on the thread On runs things on, which is where the chats are.
@@ -328,8 +328,9 @@ namespace SkreetOs
             if (store.IdOfUid("tasks", c.What["task"]) is not long id || store.GetTask(id) is not TaskItem t) return CommandEnd.Refused(NoTask);
             var prompt = string.IsNullOrWhiteSpace(t.Prompt) ? t.Title : t.Prompt;
             if (!c.What.Anyway && SecretFilter.Find(prompt) != null) return CommandEnd.Refused($"{t.Key}'s prompt looks like it holds a key, so its agent wasn't started from the phone. Start it there, or take the key out.");
-            if (Trouble(t.ProjectFolder) is string why) return CommandEnd.Refused(why);
-            return await await host.On(() => host.Launch(new PhoneLaunch(t, t.WorkFolder, prompt, null, null, c.What["provider"], false, Array.Empty<string>()), c));
+            if ((TaskWorktrees.Problem(t) ?? Trouble(t.ProjectFolder)) is string why) return CommandEnd.Refused(why);
+            if (!c.What.On("startWaiting") && TaskDependencies.Problem(t) is string waits) return CommandEnd.Refused(waits + " Nothing was started.");
+            return await await host.On(() => host.Launch(new PhoneLaunch(t, t.WorkFolder, prompt, null, null, c.What["provider"], false, Array.Empty<string>(), c.What.On("startWaiting")), c));
         }
 
         async Task<CommandEnd> Create(PhoneCommand c)
@@ -350,6 +351,7 @@ namespace SkreetOs
             {
                 (made, var key) = store.CreateTask(project, title ?? Util.OneLine(w["prompt"], 70), priority ?? "medium");
                 store.SetPrompt(made, w["prompt"]);
+                if (w.On("worktree")) store.OweWorktree(made, true);   // made with its first agent
                 return CommandEnd.Done("Created " + key);
             });
             if (filed.State == CommandState.Done) await host.On(() => { host.Filed(made, w["prompt"], title != null, priority != null); return 0; });

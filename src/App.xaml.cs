@@ -197,7 +197,7 @@ namespace SkreetOs
             menu.Items.Add("Open SkreetOs", null, (s, a) => ShowWindow());
             menu.Items.Add("Restart SkreetOs", null, (s, a) => Restart());
             menu.Items.Add(new Forms.ToolStripSeparator());
-            menu.Items.Add("Quit", null, (s, a) => Quit());
+            menu.Items.Add("Quit", null, (s, a) => { if (!Exiting && MayEndTerminals(restart: false) && !Exiting) Quit(); });
             tray.ContextMenuStrip = menu;
             Themes.Current.Changed += (s, a) => { menu.BackColor = DarkMenuColors.Bg; menu.ForeColor = DarkMenuColors.Fg; menu.Invalidate(); };
             tray.MouseClick += (s, a) => { if (a.Button == Forms.MouseButtons.Left) ShowWindow(); };
@@ -275,12 +275,8 @@ namespace SkreetOs
         internal void Restart()
         {
             if (Exiting || window == null) return;
-            if (window.RestartBlocker is string reason)
-            {
-                ShowWindow();
-                MessageBox.Show(window, reason, "Restart SkreetOs");
-                return;
-            }
+            // Asked before anything is saved or started; a chat may have started working while the question was open.
+            if (Blocked() || !MayEndTerminals(restart: true) || Exiting || Blocked()) return;
             try
             {
                 window.SavePanes(force: true);
@@ -307,6 +303,33 @@ namespace SkreetOs
                 return;
             }
             Quit();
+        }
+
+        bool Blocked()
+        {
+            if (window.RestartBlocker is not string reason) return false;
+            ShowWindow();
+            MessageBox.Show(window, reason, "Restart SkreetOs");
+            return true;
+        }
+
+        // Restarting and quitting end the terminal drawer's shells with everything they run, so ask when a command still is.
+        // Not when Windows signs out, which can't wait for an answer, nor for the window's X, which leaves them running.
+        bool askingTerminals;
+        bool MayEndTerminals(bool restart)
+        {
+            if (askingTerminals) return false;   // the question is already on screen
+            System.Collections.Generic.List<string> running = null;
+            try { running = window?.RunningInTerminals(); }
+            catch (Exception ex) { Trace.TraceWarning("Could not check the terminals: " + ex.GetType().Name); }   // never a reason to be stuck open
+            if (running is not { Count: > 0 }) return true;
+            askingTerminals = true;
+            try
+            {
+                ShowWindow();
+                return TerminalWarning.Ask(window, running, restart);
+            }
+            finally { askingTerminals = false; }
         }
 
         // Applies the staged build once this process has exited, then starts SkreetOs again. A hidden PowerShell does it,

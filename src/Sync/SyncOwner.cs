@@ -107,7 +107,7 @@ namespace SkreetOs
             return new SyncSnapshot(at, Parts(at), () => Safely(store.Position));
         }
 
-        IEnumerable<IReadOnlyList<ISyncRecord>> Parts(SyncPosition at)
+        internal IEnumerable<IReadOnlyList<ISyncRecord>> Parts(SyncPosition at)
         {
             var part = new List<ISyncRecord>();
             int size = 0;
@@ -185,11 +185,13 @@ namespace SkreetOs
                 r => Profiles.Refusal(r["folder"] as string) == null ? new SyncProject(Short(r["name"]), Short(r["prefix"]), Short(r["folder"]), r["repo"] as string)
                     : new SyncProject(Short(r["name"]), Short(r["prefix"]), null, null)),   // a folder of the other profile: not even where it is
             Of("SELECT x.id, x.uid, p.uid AS project_uid, x.key, x.title, x.summary, x.prompt, x.status, x.priority, x.pinned, x.order_key, x.branch, x.base_branch, " +
-               "x.worktree IS NOT NULL AS has_worktree, x.created_at, x.updated_at, x.closed_at FROM tasks x LEFT JOIN projects p ON p.id = x.project_id",
+               "x.worktree IS NOT NULL AS has_worktree, x.created_at, x.updated_at, x.closed_at, " +
+               "(SELECT group_concat(o.uid) FROM task_dependencies d JOIN tasks o ON o.id = d.depends_on WHERE d.task_id = x.id) AS waits_on FROM tasks x LEFT JOIN projects p ON p.id = x.project_id",
                 r => Id(r["project_uid"]) is not Guid project ? null : new SyncTask(project, Short(r["key"]), r["title"] as string,
                     Fit(r["summary"], Util.MaxText, t => SyncText.TaskText(t)), Fit(r["prompt"], Util.MaxText, t => SyncText.TaskText(t)),
                     (Enum.TryParse<TaskState>(r["status"] as string, out var status) ? status : TaskState.Backlog).ToString(), Short(r["priority"]), Yes(r["pinned"]), Short(r["order_key"]),
-                    Short(r["branch"]), Short(r["base_branch"]), Yes(r["has_worktree"]), Time(r["created_at"]), Time(r["updated_at"]), Util.Date(r["closed_at"] as string))),
+                    Short(r["branch"]), Short(r["base_branch"]), Yes(r["has_worktree"]), Time(r["created_at"]), Time(r["updated_at"]), Util.Date(r["closed_at"] as string),
+                    (r["waits_on"] as string)?.Split(',').Order(StringComparer.Ordinal).Select(u => Id(u)).OfType<Guid>().ToArray())),
             Of("SELECT x.id, x.uid, t.uid AS task_uid, p.uid AS project_uid, x.name, x.provider, x.model, x.title, x.created_at, x.active_at, x.closed_at " +
                "FROM chats x LEFT JOIN tasks t ON t.id = x.task_id LEFT JOIN projects p ON p.id = x.project_id",
                 r => new SyncChat(Short(r["name"]), Short(r["provider"]), Short(r["model"]), r["title"] as string, Id(r["task_uid"]), Id(r["project_uid"]),

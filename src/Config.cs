@@ -69,7 +69,7 @@ namespace SkreetOs
         public List<string> Projects { get; set; } = new();   // folders made with the phone's Add project (ProjectFolders.cs)
         public string ProjectsFolder { get; set; }          // where those go; null = ~/projects
         public bool LaunchNow { get; set; } = true;
-        public bool Worktree { get; set; }                  // "Work in its own git worktree" (Git.cs) for new tasks
+        public bool Worktree { get; set; }                  // "Work in its own git worktree" for a new task on the hub, as last picked. Here it follows the folder (NewTaskWorktree.cs)
         public bool RailPinned { get; set; }                // the task queue stays out instead of hiding (MainWindow.TitleBar.cs)
         public Dictionary<string, LaunchPrefs> Launch { get; set; } = new();
         public Dictionary<string, string> CleanerSkipped { get; set; } = new();   // task key → how it was when you clicked Keep (MainWindow.TaskCare.cs)

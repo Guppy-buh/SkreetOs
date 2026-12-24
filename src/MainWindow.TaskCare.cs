@@ -80,7 +80,7 @@ namespace SkreetOs
             {
                 TaskItem t = null;
                 SkreetStore.Try(s => t = s.GetTask(id));
-                if (t == null || t.IsClosed || t.Worktree != null || !Git.Available) return;
+                if (t == null || t.IsClosed || t.Worktree != null && !TaskWorktrees.IsMissing(t) || !Git.Available) return;
                 var found = await Task.Run(() => WorktreeArchive.Find(t.Key, t.ProjectFolder));
                 if (found != null) ShowRestoreOffer(t, found);
             }
@@ -92,7 +92,7 @@ namespace SkreetOs
             var old = notices.FirstOrDefault(n => n.Archive != null && n.TaskId == t.Id);
             if (old != null && (old.Working || old.Archive.Path == archive.Path)) return old;
             if (old != null) notices.Remove(old);
-            var notice = new TaskNotice { TaskId = t.Id, Archive = archive, Text = $"{t.Key} is open again. Its archived worktree has {archive.Contents}." };
+            var notice = new TaskNotice { TaskId = t.Id, Archive = archive, Text = $"{t.Key}{(t.Worktree != null ? "'s worktree folder is missing" : " is open again")}. Its archived worktree has {archive.Contents}." };
             notices.Add(notice);
             RenderNotices();
             return notice;
@@ -138,8 +138,21 @@ namespace SkreetOs
             cleaningTask == id ? "Its worktree is being archived. Try again when that's done."
             : notices.Any(n => n.Working && n.TaskId == id) ? "Its archived worktree is being restored. Try again when that's done." : null;
 
-        bool Launching(TaskItem t) =>
-            launches?.Jobs.Any(j => (j.TaskId ?? j.Request.TaskId) == t.Id && j.State is LaunchState.Queued or LaunchState.MakingWorktree or LaunchState.Launching) == true;
+        // From the task's menu: its worktree folder is gone, and you want its agents in the project folder from now on.
+        void ChooseProjectFolder(TaskItem t)
+        {
+            if ((WorktreeBusy(t.Id) ?? (Launching(t) ? "An agent is being started on this task. Try again when that's done." : null)) is string wait) { AddAlert(null, "info", $"{t.Key}: {wait}"); return; }
+            bool done = false;
+            SkreetStore.Try(s => done = TaskWorktrees.UseProjectFolder(s, t.Id));
+            AddAlert(null, "info", done ? $"{t.Key} works in its project folder now. Its branch {t.Branch} is kept." : $"{t.Key}: nothing was changed. Its worktree may be back.");
+            reviewTasksSig = "";
+            RefreshTasks();
+            RefreshReview();
+        }
+
+        bool Launching(TaskItem t) => Launching(t.Id);
+        bool Launching(long id) =>
+            launches?.Jobs.Any(j => (j.TaskId ?? j.Request.TaskId) == id && j.State is LaunchState.Queued or LaunchState.MakingWorktree or LaunchState.Launching) == true;
 
         // ---------------- the strip ----------------
         // Every second (TickTasks) and after each change.
@@ -148,7 +161,7 @@ namespace SkreetOs
             var now = DateTime.UtcNow;
             // An offer ends once its task has a worktree again, or is closed again.
             notices.RemoveAll(n => n.ExpiresUtc < now
-                || (n.Archive != null && !n.Working && openTasks.Concat(closedTasks).FirstOrDefault(t => t.Id == n.TaskId) is TaskItem t && (t.Worktree != null || t.IsClosed)));
+                || (n.Archive != null && !n.Working && openTasks.Concat(closedTasks).FirstOrDefault(t => t.Id == n.TaskId) is TaskItem t && (t.Worktree != null && !TaskWorktrees.IsMissing(t) || t.IsClosed)));
             var sig = string.Join("|", notices.Select(n => $"{n.Undo?.ClosedAt}/{n.TaskId}/{n.Text}/{n.Problem}/{n.Working}"));
             if (sig == noticesSig) return;
             noticesSig = sig;
@@ -305,7 +318,7 @@ namespace SkreetOs
                     var r = (await Task.Run(() => janitor.Clean(t, DateTime.UtcNow))).Result;
                     if (!r.Removed) { cleanerMessage = $"{t.Key}: couldn't archive its worktree. {r.Problem}"; return; }
                     bool cleared = false;
-                    SkreetStore.Try(s => { s.ClearWorktree(t.Id); cleared = true; });
+                    SkreetStore.Try(s => cleared = s.ClearWorktree(t.Id, t.Worktree));
                     if (!cleared) { cleanerMessage = $"{t.Key}'s worktree is archived in {r.Archive}, but the task couldn't be updated, so it was left open."; return; }
                     cleanerMessage = $"{t.Key}'s worktree is archived." + (r.Problem != null ? " " + r.Problem : "");
                 }

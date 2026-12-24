@@ -154,11 +154,44 @@ test('only the first answer to a request counts, also when its buttons are drawn
   assert.ok(!draw()[0].disabled);       // it wasn't done, so you can answer again
 });
 
+const worktreePiece = piece('function worktreeBox(d)', 'const newDraft = ');
+
+test('the worktree box follows the folder, until you pick', async () => {
+  const folders = { '/git': { can: true, problem: null }, '/git2': { can: true, problem: null }, '/plain': { can: false, problem: 'Not a git repository.' } }, asked = [];
+  const page = vm.createContext({ h, setTimeout, clearTimeout, api: async path => { const f = decodeURIComponent(path.split('folder=')[1]); asked.push(f); if (!folders[f]) throw new Error('offline'); return folders[f]; } });
+  vm.runInContext(worktreePiece + 'globalThis.box = worktreeBox;', page);
+  const settle = () => new Promise(r => setTimeout(r, 30));
+  const d = { folder: '/git', worktree: null }, box = page.box(d), tick = all(box.nodes, 'input')[0], why = box.nodes[1];
+  const go = async folder => { d.folder = folder; box.look(); await settle(); };
+  assert.equal(box.wanted(), null);   // not known yet: SkreetOs looks itself
+  await settle();
+  assert.deepEqual([tick.checked, tick.disabled, why.hidden, box.wanted()], [true, false, true, true]);
+  await go('/plain');
+  assert.deepEqual([tick.checked, tick.disabled, why.hidden, why.textContent, box.wanted()], [false, true, false, 'Not a git repository.', false]);
+  await go('/git');
+  assert.deepEqual([tick.checked, tick.disabled, d.worktree], [true, false, null]);
+  tick.onchange({ target: { checked: false } });
+  await go('/git2');
+  assert.deepEqual([tick.checked, box.wanted()], [false, false]);
+  await go('/plain');
+  await go('/git');
+  assert.deepEqual([tick.checked, box.wanted()], [false, false]);   // also after a folder that can't have one
+  await go('/unreachable');
+  assert.deepEqual([tick.disabled, box.wanted()], [false, false]);
+  // An answer for a folder you've left doesn't count, and typing asks once.
+  asked.length = 0;
+  d.folder = '/pla'; box.look(10);
+  d.folder = '/plain'; box.look(10);
+  await settle();
+  assert.deepEqual(asked, ['/plain']);
+  assert.equal(tick.disabled, true);
+});
+
 test('a new task that failed leaves a button that works, also when the form was drawn again', async () => {
   let done, drawn = 0;
   const page = vm.createContext({ h, state: { options: { folders: [], providers: [] }, computers: [] }, drafts: { new: { prompt: 'x', folder: 'f', provider: 'p', draft: 'd' } }, attached: {}, others: () => [], folderName: x => x, newFrom: 'tasks',
-    button: () => null, pointer: () => false, filesReady: () => true, sending: new Set(), view: { name: 'new', key: 'new/' }, draw: () => drawn++, act: () => new Promise(r => done = r) });
-  vm.runInContext('globalThis.views = {' + piece("  new() {", '  agents() {') + '}', page);
+    button: () => null, pointer: () => false, filesReady: () => true, sending: new Set(), view: { name: 'new', key: 'new/' }, draw: () => drawn++, act: () => new Promise(r => done = r), api: async () => ({ can: true }), setTimeout, clearTimeout });
+  vm.runInContext(worktreePiece + 'globalThis.views = {' + piece("  new() {", '  agents() {') + '}', page);
   const form = () => { const f = all(page.views.new('').nodes.map(n => ({ ...n, kids: [n.kids] })), 'form')[0]; return f; };
   const button = f => all(f, 'button').at(-1), old = { isConnected: false };
   const sent = form().onsubmit({ preventDefault() {}, target: { querySelector: () => old } });

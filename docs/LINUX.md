@@ -14,11 +14,11 @@ It targets SteamOS 3 (x86_64, KDE Plasma desktop), and other 64-bit distribution
 
 | Works | Only on Windows |
 |---|---|
-| Tasks, agents (Claude, Codex, Gemini), stop, queued messages, files | Voice, the pixel cat, themes |
+| Tasks, agents (Claude, Codex, Gemini, OpenCode), stop, queued messages, files | Voice, the pixel cat, themes |
 | Live approvals for Claude | Terminals |
 | Worktrees, and viewing their changes | The Review page: commit and merge, discard, auto-clean, restore |
 | The orchestrator, NEEDS-YOU items, schedules that already exist or that the orchestrator makes | Session browser, usage, plugins, agent editor, settings pages |
-| Using it from your phone | Opening at sign-in |
+| Using it from your phone, opening files that a chat names, the hub's update status | Opening at sign-in |
 
 A finished task's worktree stays in `~/.local/share/skreetos/worktrees`. Merge its branch and remove it with git:
 
@@ -26,6 +26,15 @@ A finished task's worktree stays in `~/.local/share/skreetos/worktrees`. Merge i
 git merge skreetos/APP-001
 git worktree remove ~/.local/share/skreetos/worktrees/...     # git worktree list shows the path
 ```
+
+After that the task's worktree is missing, so no agent starts on the task again until you open it and choose **Use the
+project folder** (or **Restore its worktree**, if SkreetOs has an archive of it). That keeps an agent from working in your
+real project folder without you knowing.
+
+The orchestrator's tasks, and new ones in a git folder, get a worktree of their own by default.
+
+Which tasks a task waits on is set through the orchestrator here: "APP-002 waits on APP-001". The page shows it and asks before it
+starts an agent on a waiting task. A schedule still runs, and leaves a **Needs you** card about it.
 
 ## Always-on Steam Machine hub (SKR-023)
 
@@ -324,8 +333,9 @@ Steam Machine:
 | Claude Code | `curl -fsSL https://claude.ai/install.sh \| bash` | run `claude` and follow it |
 | Codex | `npm install -g @openai/codex` | run `codex` and follow it |
 | Gemini | `npm install -g @google/gemini-cli` | run `gemini` and follow it |
+| OpenCode 2 | `curl -fsSL https://opencode.ai/v2/install \| bash` | run `opencode --standalone auth login` and follow it (Work: see [OPENCODE.md](OPENCODE.md)) |
 
-Don't copy `~/.claude`, `~/.codex`, `~/.gemini` or any key file from the PC. `bash run-linux.sh --check` shows what
+Don't copy `~/.claude`, `~/.codex`, `~/.gemini`, `~/.local/share/opencode` or any key file from the PC. `bash run-linux.sh --check` shows what
 SkreetOs finds.
 
 ## 6. Run it
@@ -395,6 +405,10 @@ unmerged work in the worktrees first.
   SkreetOs and set `"Permission": "manual"` under `Tasks`, `Launch`, `claude` in `config.json`.
 - SkreetOs checks the permission hook before every turn. On Windows it also keeps the file locked during the turn, which Linux
   can't do. So a program running as you could swap it during a turn. SkreetOs marks commands that touch it as high risk.
+- A file an agent names in its chat can be read on the page (`src/Remote/RemoteFiles.cs`), by a paired browser only. SkreetOs follows
+  every link first and shows only text files that are really in that chat's own folder or worktree. It refuses `..`, `.git`,
+  files whose name says they hold a password or key (`.env`, `*.pem`, `api-keys.txt`, `secrets.py`, `appsettings.Production.json`…), a private key in any other file, binaries and
+  files over 1 MB. A chat that works in your home folder shows none. It goes by names, so a password in an ordinary file is shown.
 
 ## Troubleshooting
 

@@ -30,7 +30,10 @@ namespace SkreetOs
         // True while only this computer can connect: then any folder may be typed in, not just known ones.
         public bool LocalOnly { get; set; } = true;
         internal IReadOnlyList<Agent> Agents => agents;
-        internal bool IdleForUpdate => !launches.Busy && !orchestrator.Busy && services.ActiveHelpers == 0 &&
+        // How this SkreetOs's automatic updates are doing. Off unless a hub's updater started it (HubUpdates.cs).
+        internal Func<UpdateStatus> Updates { get; set; } = () => new(UpdateState.Off);
+        RemoteUpdate UpdateNow() => Updates() is UpdateStatus u ? new(MainUpdates.InstalledVersion, u.State.ToString(), u.Label, u.Detail, u.CheckedUtc) : null;
+        internal bool IdleForUpdate => !launches.Busy && !orchestrator.Busy && restoring.Count == 0 && services.ActiveHelpers == 0 &&
             agents.All(a => !a.Busy && a.Queued == 0);
 
         static SkreetStore Store => SkreetStore.Shared;
@@ -84,15 +87,18 @@ namespace SkreetOs
 
         // ---------------- launching: the same steps as MainWindow.Tasks.cs ----------------
         static SkreetStore NeedStore() => Store ?? throw new InvalidOperationException("SkreetOs's history database couldn't be opened, so tasks can't be saved.");
-        static string NoRepository => Git.Available ? "That folder isn't in a git repository, so it can't have a worktree. Untick the worktree box."
-                                                    : "Git isn't installed, so tasks can't have worktrees.";
 
         async Task FileTask(LaunchJob job)
         {
             var r = job.Request;
             var store = NeedStore();
             // Before filing anything, so a task that can't have its worktree isn't left behind.
-            if (r.Worktree && job.Repo == null) job.Repo = await Task.Run(() => Git.RepoRoot(r.Folder)) ?? throw new InvalidOperationException(NoRepository);
+            if (r.Launch && (job.TaskId ?? r.TaskId) is long old && TaskWorktrees.Problem(store.GetTask(old)) is string gone) throw new WorktreeMissingException(gone);
+            if (job.MakesWorktree && job.Repo == null)
+            {
+                var (repo, problem) = await Task.Run(() => TaskWorktrees.Look(r.Folder));
+                job.Repo = repo ?? throw new InvalidOperationException(problem + (r.TaskId == null ? " Untick the worktree box." : ""));
+            }
             long id;
             if ((job.TaskId ?? r.TaskId) is long existing) id = existing;
             else
@@ -111,7 +117,7 @@ namespace SkreetOs
             Refresh();
         }
 
-        bool NeedsWorktree(LaunchJob job) => job.Request.Worktree && job.TaskId is long id && Store?.GetTask(id) is { Worktree: null };
+        bool NeedsWorktree(LaunchJob job) => job.MakesWorktree && job.TaskId is long id && Store?.GetTask(id) is { Worktree: null };
 
         async Task MakeWorktree(LaunchJob job)
         {
@@ -140,7 +146,9 @@ namespace SkreetOs
         {
             int working = agents.Count(a => a.Busy), most = AgentLimit.Resolve(Config.MaxAgents);
             if (working >= most) return $"{working} agents are working, which is the most allowed. Try again when one finishes, or raise MaxAgents in {AppConfig.FilePath}.";
-            var folder = TaskRules.AgentFolder(t);
+            string folder;
+            try { folder = TaskRules.AgentFolder(t); }
+            catch (WorktreeMissingException ex) { return ex.Message; }
             long? row = null;
             SkreetStore.Try(s =>
             {
@@ -184,11 +192,18 @@ namespace SkreetOs
                 TaskItem t = null;
                 SkreetStore.Try(s => t = s.GetTask(d.TaskId));
                 if (t == null || t.IsClosed) continue;
-                if (Launch(t, d.Provider, d.Model, d.Effort, d.Permission, t.Prompt, byUser: false) is not string problem) continue;
+                bool owed = launches.OwesWorktree(t.Id), kept = owed || TaskWorktrees.IsMissing(t);
+                if ((owed ? TaskWorktrees.NotMade(t) : Launch(t, d.Provider, d.Model, d.Effort, d.Permission, t.Prompt, byUser: false)) is not string problem)
+                {
+                    // It runs, but not unnoticed. There are no alerts here besides these cards.
+                    if (TaskDependencies.ScheduleNote(t) is string note) SkreetStore.Try(s => s.AddNeedsYou(t.Id, t.Key, "SkreetOs", "review", note));
+                    continue;
+                }
                 SkreetStore.Try(s =>
                 {
-                    s.AddSchedule(t.Id, DateTime.UtcNow.AddMinutes(5), "none", d.Provider, d.Model, d.Effort, d.Permission);
-                    s.AddNeedsYou(t.Id, t.Key, "SkreetOs", "blocked", "Its scheduled agent couldn't start, so SkreetOs tries again every 5 minutes: " + problem);
+                    // A repeating one has its next time: added each time, they'd all start at once when the worktree is back.
+                    if (d.Repeat == "none" || !kept) s.AddSchedule(t.Id, DateTime.UtcNow.AddMinutes(5), "none", d.Provider, d.Model, d.Effort, d.Permission);
+                    s.AddNeedsYou(t.Id, t.Key, "SkreetOs", "blocked", (kept ? "Its scheduled agent couldn't start. " : "Its scheduled agent couldn't start, so SkreetOs tries again every 5 minutes: ") + problem);
                 });
             }
         }
@@ -267,6 +282,9 @@ namespace SkreetOs
             new[] { Config.Tasks.Folder, Config.ChatFolder }.Concat(Config.Tasks.Projects).Concat(open.SelectMany(t => new[] { t.ProjectFolder, t.WorkFolder })).Concat(agents.Select(a => a.Folder))
                 .Select(FullFolder).Where(f => f != null && Directory.Exists(f)).Distinct(Platform.PathComparer).ToList();
 
+        // To pick from: the projects, not the worktrees tasks have in them.
+        List<string> ProjectChoices() => KnownFolders().Where(f => !Git.IsSameOrUnder(f, Git.WorktreeRoot)).ToList();
+
         string KnownFolder(string folder) => FullFolder(folder) is string want ? KnownFolders().FirstOrDefault(f => f.Equals(want, Platform.PathComparison)) : null;
 
         // For you: any folder there is, while only this computer can connect.
@@ -286,7 +304,7 @@ namespace SkreetOs
         {
             if (options != null && DateTime.UtcNow - optionsAt < TimeSpan.FromSeconds(30)) return options;
             optionsAt = DateTime.UtcNow;
-            var folders = KnownFolders();
+            var folders = ProjectChoices();
             return options = new RemoteOptions(folders, folders.FirstOrDefault(),
                 Providers.All.Where(p => services.Availability(p.Id) == null).Select(p => new RemoteProvider(p.Id, p.Name)).ToList(), ProviderOr(null), LocalOnly);
         }
@@ -313,7 +331,7 @@ namespace SkreetOs
             if (ShowUids) SkreetStore.Try(s => (taskUids, needUids) = (s.Uids("tasks"), s.Uids("needs_you")));
             var tasks = open.Concat(closed.Take(ShownClosedTasks)).Select(t => new RemoteTask(
                 t.Id, t.Key, t.Title, t.Status.ToString(), t.Priority, t.Pinned, t.ProjectName, t.Branch, t.NextSchedule is ScheduleItem next ? ScheduleText(next) : null,
-                Enum.GetValues<TaskState>().Where(to => Domain.CanMove(t.Status, to, byUser: true)).Select(to => to.ToString()).ToList(), t.Agents.Select(AgentLine).ToList(), taskUids.GetValueOrDefault(t.Id))).ToList();
+                Enum.GetValues<TaskState>().Where(to => Domain.CanMove(t.Status, to, byUser: true)).Select(to => to.ToString()).ToList(), t.Agents.Select(AgentLine).ToList(), taskUids.GetValueOrDefault(t.Id), TaskDependencies.Line(t))).ToList();
             var list = agents.Select(a => new RemoteAgent(
                 IdOf(a), a.Name, a.Provider.Name, a.LastPrompt, a.Tone.ToString(), Tones.Label(a.Tone), a.Activity, a.Folder, a.TaskId,
                 a.TaskId is long id ? TaskById(id)?.Key : null, a.Queued,
@@ -325,11 +343,49 @@ namespace SkreetOs
             return new RemoteState(tasks, list,
                 orchestrator.OpenNeedsYou().Select(n => new RemoteNeed(n.Id, n.TaskId, n.TaskKey, n.Agent, n.Reason, n.Text, n.CreatedUtc, needUids.GetValueOrDefault(n.Id))).ToList(), approvals,
                 new RemoteOrchestrator(orchestrator.Busy, orchestrator.Watching,
-                    orchestrator.History.TakeLast(ShownMessages).Select(m => new RemoteMessage(m.Role, null, m.Text, null, m.AtUtc)).ToList()), Options());
+                    orchestrator.History.TakeLast(ShownMessages).Select(m => new RemoteMessage(m.Role, null, m.Text, null, m.AtUtc)).ToList()), Options(), UpdateNow());
         });
 
-        Task<RemoteTaskDetail> IRemoteHost.TaskDetail(long taskId) =>
-            loop.Do(() => TaskById(taskId) is TaskItem t ? new RemoteTaskDetail(t.Id, t.Prompt, t.Summary, t.WorkFolder) : null);
+        async Task<RemoteTaskDetail> IRemoteHost.TaskDetail(long taskId)
+        {
+            if (await loop.Do(() => TaskById(taskId)) is not TaskItem t) return null;
+            var lost = !TaskWorktrees.IsMissing(t) ? null
+                : await Task.Run(() => new RemoteLostWorktree(TaskWorktrees.ArchiveFor(t) is { } a ? $"{a.Contents}, from {a.ArchivedUtc.ToLocalTime().ToString("d MMM HH:mm", CultureInfo.InvariantCulture)}" : null));
+            return new RemoteTaskDetail(t.Id, t.Prompt, t.Summary, t.WorkFolder, lost);
+        }
+
+        // The way out for a task whose worktree folder is gone. Restoring reads a whole archive, so not on the main loop.
+        readonly HashSet<long> restoring = new();
+        Task<RemoteResult> IRemoteHost.FixWorktree(long taskId, string use) => loop.Do(async () =>
+        {
+            if (NeedStore().GetTask(taskId) is not TaskItem t) return NoTask;
+            if (!TaskWorktrees.IsMissing(t)) return Couldnt($"{t.Key}'s worktree isn't missing any more.");
+            if (agents.Any(a => a.TaskId == t.Id && a.Busy) || launches.Starting(t.Id)) return Couldnt($"{t.Key}'s agent is still working.");
+            if (!restoring.Add(t.Id)) return Couldnt($"{t.Key}'s worktree is already being restored.");
+            try
+            {
+                var store = NeedStore();
+                if (use == "project")
+                {
+                    if (!TaskWorktrees.UseProjectFolder(store, t.Id)) return Couldnt("Nothing was changed: its worktree may be back.");
+                    Refresh();
+                    return Did($"{t.Key} works in its project folder now");
+                }
+                if (use != "archive") return Couldnt("Choose the archive or the project folder.");
+                var r = await Task.Run(() => TaskWorktrees.ArchiveFor(t) is { } a ? WorktreeArchive.RestoreTask(store, t, a.Path) : null);
+                Refresh();
+                return r == null ? Couldnt($"There's no archive of {t.Key}'s worktree to restore.") : r.Ok ? Did($"Restored {t.Key}'s worktree on {r.Branch}") : Couldnt(r.Problem);
+            }
+            finally { restoring.Remove(t.Id); }
+        });
+
+        // Whether a new task in this folder can have a worktree. Only for folders a task may go in: it isn't a way to look around the disk.
+        async Task<RemoteWorktreeChoice> IRemoteHost.WorktreeFor(string folder)
+        {
+            if (await loop.Do(() => YourFolder(folder)) is not string known) return new(false, "Pick a project folder first.");
+            var problem = await Task.Run(() => TaskWorktrees.Look(known).Problem);
+            return new(problem == null || TaskWorktrees.Unsure(problem), problem);   // not sure: it stays ticked, so it isn't taken for a no
+        }
 
         async Task<RemoteChanges> IRemoteHost.TaskChanges(long taskId)
         {
@@ -349,6 +405,9 @@ namespace SkreetOs
             if (!a.Busy) a.Unread = false;   // you're looking at it
             return (IReadOnlyList<RemoteMessage>)a.Chat.Messages.TakeLast(ShownMessages).Select(TaskChats.Message).ToList();
         });
+
+        Task<RemoteFolders> IRemoteHost.AgentFolders(string agentId) =>
+            loop.Do(() => AgentById(agentId) is Agent a ? new RemoteFolders(a.Folder, a.TaskId is long id ? TaskById(id)?.Worktree : null) : null);
 
         // ---------------- a task's earlier chats (src/TaskChats.cs) ----------------
         // Its history on disk is read off the main loop, by one reader at a time (it keeps a list of sessions).
@@ -399,10 +458,14 @@ namespace SkreetOs
         {
             if (YourFolder(r.Folder) is not string folder)
                 return Couldnt(LocalOnly ? "That folder doesn't exist. Type its full path, such as ~/projects/app." : "Pick a project folder SkreetOs already knows. Add one with: run-linux.sh --folder DIR");
+            // Not said: its own worktree, if the folder can have one. Also for a task that starts later.
+            var why = r.Worktree == null ? await Task.Run(() => TaskWorktrees.Look(folder).Problem) : null;
+            if (TaskWorktrees.Unsure(why)) return Couldnt(why);
+            bool own = r.Worktree ?? why == null;
             return await Submit(r.Launch, r.Provider, (provider, prefs) => new NewTaskRequest
             {
                 Prompt = r.Prompt, Folder = folder, Title = string.IsNullOrWhiteSpace(r.Title) ? null : Util.OneLine(r.Title, 160), Priority = TaskRules.NormalPriority(r.Priority),
-                Launch = r.Launch, Worktree = r.Launch && r.Worktree, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = r.Files, PhoneUtc = DateTime.UtcNow
+                Launch = r.Launch, Worktree = own, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = r.Files, PhoneUtc = DateTime.UtcNow
             });
         });
 
@@ -415,13 +478,15 @@ namespace SkreetOs
             return new(true, "Made " + folder, Folder: folder);
         });
 
-        Task<RemoteResult> IRemoteHost.LaunchTask(long taskId, string provider, string prompt) => loop.Do(async () =>
+        Task<RemoteResult> IRemoteHost.LaunchTask(long taskId, string provider, string prompt, bool startWaiting) => loop.Do(async () =>
         {
             if (TaskById(taskId) is not TaskItem t) return NoTask;
             if (agents.Any(a => a.TaskId == t.Id && a.Busy)) return Couldnt($"{t.Key}'s agent is still working.");
+            if (TaskWorktrees.Problem(t) is string gone) return Couldnt(gone);
+            if (!startWaiting && TaskDependencies.Problem(NeedStore().GetTask(t.Id)) is string waits) return new(false, waits, Waiting: true);
             return await Submit(true, provider, (id, prefs) => new NewTaskRequest
             {
-                TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(prompt) ? t.Prompt ?? t.Title : prompt, Folder = t.WorkFolder,
+                TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(prompt) ? t.Prompt ?? t.Title : prompt, Folder = t.WorkFolder, OwedWorktree = true, StartWaiting = startWaiting,
                 Launch = true, Provider = id, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
             });
         });
@@ -437,6 +502,8 @@ namespace SkreetOs
             if (await job.Completion)
                 return launch ? new(true, $"Started an agent on {job.TaskKey}", agents.LastOrDefault(a => a.TaskId == job.TaskId) is Agent a ? IdOf(a) : null) : Did($"Created {job.TaskKey}");
             launches.Dismiss(job.Id);
+            // Its task began to wait after the page's own look (LaunchTask): the same question.
+            if (job.Waiting && job.Request.TaskId != null) return new(false, job.Error, Waiting: true);
             return Couldnt((job.Error ?? "It couldn't be started").TrimEnd('.') + "." + (job.TaskKey != null ? $" {job.TaskKey} is saved; start its agent from there" + (job.Request.Files?.Count > 0 ? ", then add the photos in its chat." : ".") : ""));
         }
 
@@ -558,8 +625,8 @@ namespace SkreetOs
             var prefs = Config.Tasks.For(provider);
             var job = launches.Enqueue(new NewTaskRequest
             {
-                TaskId = l.Task?.Id, Prompt = l.Prompt, Folder = l.Folder, Title = l.Title, Priority = l.Priority, Launch = true, Worktree = l.Worktree, Provider = provider,
-                Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc, PcName = c.From, Halted = c.Halted
+                TaskId = l.Task?.Id, Prompt = l.Prompt, Folder = l.Folder, Title = l.Title, Priority = l.Priority, Launch = true, Worktree = l.Worktree, OwedWorktree = l.Task != null, Provider = provider,
+                Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc, PcName = c.From, Halted = c.Halted, StartWaiting = l.StartWaiting
             });
             if (await job.Completion) return CommandEnd.Done("Started an agent on " + job.TaskKey);
             launches.Dismiss(job.Id);
@@ -595,13 +662,13 @@ namespace SkreetOs
             sb.AppendLine("Now: " + DateTime.Now.ToString("ddd d MMM yyyy HH:mm", CultureInfo.InvariantCulture));
             sb.AppendLine("Default project folder: " + (Config.Tasks.Folder ?? "(none)"));
             sb.AppendLine("Default framework: " + ProviderOr(null) + " (available: " + string.Join(", ", Providers.All.Where(p => services.Availability(p.Id) == null).Select(p => p.Id)) + ")");
-            sb.AppendLine("Known folders: " + string.Join(" | ", KnownFolders().Take(8)));
+            sb.AppendLine("Known folders: " + string.Join(" | ", ProjectChoices().Take(8)));
             sb.AppendLine().AppendLine($"Open tasks ({open.Count}):");
             foreach (var t in open.Take(40))
             {
                 var a = agents.LastOrDefault(a => a.TaskId == t.Id);
                 sb.AppendLine($"- {t.Key} [{TaskRules.StatusName(t.Status)}, {t.Priority}] {t.Title} · {t.ProjectName} · " +
-                    (a == null ? "no open agent" : $"agent {a.Name}: {(a.Busy ? "working" : Tones.Label(a.Tone))}" + (a.Detail is string d ? " (" + d + ")" : "")) + (t.Branch != null ? " · branch " + t.Branch : ""));
+                    (a == null ? "no open agent" : $"agent {a.Name}: {(a.Busy ? "working" : Tones.Label(a.Tone))}" + (a.Detail is string d ? " (" + d + ")" : "")) + (t.Branch != null ? " · branch " + t.Branch : "") + (TaskWorktrees.IsMissing(t) ? " · worktree folder missing" : "") + TaskDependencies.ForOrchestrator(t));
                 if (!string.IsNullOrWhiteSpace(t.Summary)) sb.AppendLine("  " + Util.OneLine(t.Summary, 200));
             }
             var needs = orchestrator.OpenNeedsYou();
@@ -618,6 +685,12 @@ namespace SkreetOs
             try
             {
                 if (a.Type == OrchestratorActions.CreateTask) return await CreateFor(a);
+                if (a.Type == OrchestratorActions.SetDependencies)
+                {
+                    var set = TaskDependencies.Execute(Store, a);
+                    Refresh();
+                    return set;
+                }
                 if (TaskByKey(a.TaskKey) is not TaskItem t) return "✗ No task " + a.TaskKey;
                 var provider = ProviderOr(a.Provider);
                 var prefs = Config.Tasks.For(provider);
@@ -626,9 +699,11 @@ namespace SkreetOs
                 {
                     case OrchestratorActions.LaunchAgent:
                         if (agent?.Busy == true) return $"✗ {t.Key}'s agent is still working";
+                        if (TaskWorktrees.Problem(t) is string gone) return "✗ " + gone;
+                        if (a.StartAnyway != true && TaskDependencies.Problem(NeedStore().GetTask(t.Id)) is string waits) return "✗ Not started: " + waits;
                         var job = Enqueue(new NewTaskRequest
                         {
-                            TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder,
+                            TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder, OwedWorktree = true, StartWaiting = a.StartAnyway == true,
                             Launch = true, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
                         });
                         return await job.Completion ? $"✓ Started an agent on {t.Key}" : $"✗ Couldn't start an agent on {t.Key}: {job.Error}";
@@ -643,6 +718,8 @@ namespace SkreetOs
                     case OrchestratorActions.Schedule:
                         if (!DateTime.TryParse(a.When, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var when)) return "✗ Unreadable time " + a.When;
                         if (when.ToUniversalTime() < DateTime.UtcNow.AddMinutes(-1)) return "✗ That time has passed";
+                        if (TaskWorktrees.Problem(t) is string missing) return "✗ Not scheduled: " + missing;
+                        if (launches.OwesWorktree(t.Id)) return $"✗ Not scheduled: {t.Key} doesn't have its own worktree yet. Start an agent on it first.";
                         var store = NeedStore();
                         if (!string.IsNullOrWhiteSpace(a.Prompt)) store.SetPrompt(t.Id, a.Prompt);
                         store.AddSchedule(t.Id, when.ToUniversalTime(), "none", provider, prefs.Model, prefs.Effort, prefs.Permission);
@@ -660,16 +737,20 @@ namespace SkreetOs
             // Only folders SkreetOs already works in: a model's answer must not point an agent at / or ~/.ssh.
             var folder = KnownFolder(a.Folder) ?? KnownFolder(Config.Tasks.Folder);
             if (folder == null) return "✗ No project folder to file it in. Create the first task in that folder yourself.";
+            folder = TaskWorktrees.ProjectOf(folder, open);
+            var own = await Task.Run(() => TaskWorktrees.ForOrchestrator(a.Worktree, folder));
+            if (own.Refused != null) return "✗ Not filed: " + own.Refused;
             var provider = ProviderOr(a.Provider);
             var prefs = Config.Tasks.For(provider);
             bool launch = string.Equals(a.Status, "launch", StringComparison.OrdinalIgnoreCase);
             var job = Enqueue(new NewTaskRequest
             {
                 Prompt = a.Prompt ?? a.Title, Folder = folder, Title = a.Title, Priority = TaskRules.NormalPriority(a.Priority), Launch = launch,
+                Worktree = own.Own,   // also when it's for later: a launch or schedule on it then finds the worktree there
                 Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
             });
-            if (!await job.Completion) return "✗ Couldn't file the task: " + job.Error;
-            return $"✓ Created {job.TaskKey} · {Util.OneLine(a.Title ?? a.Prompt, 70)}" + (launch ? " · agent started" : "") +
+            if (!await job.Completion) return job.TaskKey == null ? "✗ Couldn't file the task: " + job.Error : $"✗ {job.TaskKey} is filed, but no agent was started: {job.Error}";
+            return $"✓ Created {job.TaskKey} · {Util.OneLine(a.Title ?? a.Prompt, 70)}" + (launch ? " · agent started" : "") + own.Note +
                    (KnownFolder(a.Folder) == null && !string.IsNullOrWhiteSpace(a.Folder) ? $" · in {folder} ({a.Folder} isn't a folder SkreetOs knows)" : "");
         }
     }

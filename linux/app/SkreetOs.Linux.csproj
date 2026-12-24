@@ -53,6 +53,8 @@
     <Compile Include="../../src/ContextStore.cs" LinkBase="Engine" />
     <Compile Include="../../src/Domain.cs" LinkBase="Engine" />
     <Compile Include="../../src/MainUpdates.cs" LinkBase="Engine" />
+    <Compile Include="../../src/UpdateStatus.cs" LinkBase="Engine" />
+    <Compile Include="../../src/FileRefs.cs" LinkBase="Engine" />
     <Compile Include="../../src/Git.cs" LinkBase="Engine" />
     <Compile Include="../../src/HelperModels.cs" LinkBase="Engine" />
     <Compile Include="../../src/HookGuard.cs" LinkBase="Engine" />
@@ -60,6 +62,7 @@
     <Compile Include="../../src/ModelPlugins.cs" LinkBase="Engine" />
     <Compile Include="../../src/Models.cs" LinkBase="Engine" />
     <Compile Include="../../src/NewTaskDrafts.cs" LinkBase="Engine" />
+    <Compile Include="../../src/OpenCode.cs" LinkBase="Engine" />
     <Compile Include="../../src/Orchestrator.cs" LinkBase="Engine" />
     <Compile Include="../../src/PlanFile.cs" LinkBase="Engine" />
     <Compile Include="../../src/PlanUsage.cs" LinkBase="Engine" />
@@ -83,9 +86,12 @@
     <Compile Include="../../src/Store.Pairing.cs" LinkBase="Engine" />
     <Compile Include="../../src/Store.Sync.cs" LinkBase="Engine" />
     <Compile Include="../../src/Store.Tasks.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Store.Dependencies.cs" LinkBase="Engine" />
+    <Compile Include="../../src/TaskDependencies.cs" LinkBase="Engine" />
     <Compile Include="../../src/TaskChats.cs" LinkBase="Engine" />
     <Compile Include="../../src/TaskLaunchQueue.cs" LinkBase="Engine" />
     <Compile Include="../../src/TaskRules.cs" LinkBase="Engine" />
+    <Compile Include="../../src/TaskWorktrees.cs" LinkBase="Engine" />
     <Compile Include="../../src/Terminal/TerminalTypes.cs" LinkBase="Engine" />
     <Compile Include="../../src/ToolInfo.cs" LinkBase="Engine" />
     <Compile Include="../../src/UsageReport.cs" LinkBase="Engine" />

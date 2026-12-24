@@ -249,7 +249,7 @@ namespace SkreetOs
         public List<TaskItem> Due(IEnumerable<TaskItem> tasks, DateTime nowUtc, TimeSpan? grace = null)
         {
             lock (failedUntil)
-                return tasks.Where(t => t.Worktree != null && t.IsClosed
+                return tasks.Where(t => t.Worktree != null && t.IsClosed && !TaskWorktrees.IsMissing(t)   // gone already: stays on record, so a reopened task asks you first
                                      && (t.ClosedUtc ?? t.UpdatedUtc) <= nowUtc - (grace ?? Grace)
                                      && !(failedUntil.TryGetValue(t.Id, out var until) && until > nowUtc)).ToList();
         }
@@ -275,7 +275,7 @@ namespace SkreetOs
         public List<Outcome> RunOnce(SkreetStore store, Func<TaskItem, bool> inUse, int retentionDays, DateTime nowUtc, TimeSpan? grace = null)
         {
             var outcomes = Due(store.TasksWithWorktrees(), nowUtc, grace).Where(t => !inUse(t)).Select(t => Clean(t, nowUtc)).ToList();
-            foreach (var o in outcomes.Where(o => o.Result.Removed)) store.ClearWorktree(o.Task.Id);
+            foreach (var o in outcomes.Where(o => o.Result.Removed)) store.ClearWorktree(o.Task.Id, o.Task.Worktree);
             WorktreeArchive.Prune(retentionDays, nowUtc);
             return outcomes;
         }

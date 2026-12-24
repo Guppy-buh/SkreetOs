@@ -16,6 +16,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../app/SkreetOs.Linux.csproj" />
     <!-- The same Personal/Work checks as on Windows, with Linux's folders. -->
+    <Compile Include="../../tests/OpenCodeTests.cs" Link="OpenCodeTests.cs" />
     <Compile Include="../../tests/ProfileTests.cs" Link="ProfileTests.cs" />
     <Compile Include="../../tests/TaskMoveTests.cs" Link="TaskMoveTests.cs" />
     <Compile Include="../../tests/SyncStoreTests.cs" Link="SyncStoreTests.cs" />
@@ -28,10 +29,14 @@
     <Compile Include="../../tests/SyncCommandsTests.cs" Link="SyncCommandsTests.cs" />
     <Compile Include="../../tests/SyncPeersTests.cs" Link="SyncPeersTests.cs" />
     <Compile Include="../../tests/SyncUsageTests.cs" Link="SyncUsageTests.cs" />
+    <Compile Include="../../tests/UpdateStatusTests.cs" Link="UpdateStatusTests.cs" />
+    <Compile Include="../../tests/FileLinkTests.cs" Link="FileLinkTests.cs" />
     <Compile Include="../../tests/ServerChecks.cs" Link="ServerChecks.cs" />
     <!-- Core logic that builds on Linux too: the orchestrator and the New task launch queue (SKR-5006). -->
     <Compile Include="../../tests/OrchestratorTests.cs" Link="OrchestratorTests.cs" />
     <Compile Include="../../tests/TaskLaunchTests.cs" Link="TaskLaunchTests.cs" />
+    <Compile Include="../../tests/TaskWorktreeTests.cs" Link="TaskWorktreeTests.cs" />
+    <Compile Include="../../tests/DependencyTests.cs" Link="DependencyTests.cs" />
     <!-- The real hook, copied beside the tests so they can run it. -->
     <ProjectReference Include="../hook/SkreetOs.Hook.Linux.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>

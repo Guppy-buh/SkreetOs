@@ -3,7 +3,7 @@
 // A usage is what GET /api/usage sends, and what each PC sends the hub through sync (docs/SYNC.md 20):
 // { available, reason, updated, plan: [{tool, name, usedPercent, resetsAt}], tokens: [{tool, period, tokens}], daily: [{date, tokens}], models: [{model, tokens}] }
 
-const usageTools = { claude: 'Claude', codex: 'Codex (ChatGPT)' };
+const usageTools = { claude: 'Claude', codex: 'Codex (ChatGPT)', opencode: 'OpenCode' };
 const toolName = id => usageTools[id] || (id ? id[0].toUpperCase() + id.slice(1) : 'Other');
 
 // 950, 12.3K, 4.5M, 1.2B: always in words, a meter or bar only shows it.

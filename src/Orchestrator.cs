@@ -292,10 +292,11 @@ namespace SkreetOs
         static string Missing(OrchestratorAction a) => a.Type switch
         {
             OrchestratorActions.CreateTask when a.Title == null && a.Prompt == null => "no title or prompt",
-            OrchestratorActions.LaunchAgent or OrchestratorActions.MessageAgent or OrchestratorActions.MoveTask or OrchestratorActions.Schedule
+            OrchestratorActions.LaunchAgent or OrchestratorActions.MessageAgent or OrchestratorActions.MoveTask or OrchestratorActions.Schedule or OrchestratorActions.SetDependencies
                 when a.TaskKey == null => "no task key",
             OrchestratorActions.MessageAgent when a.Text == null => "no message text for " + a.TaskKey,
             OrchestratorActions.MoveTask when a.Status == null => "no status for " + a.TaskKey,
+            OrchestratorActions.SetDependencies when a.WaitsOn == null => "no clear list of tasks for " + a.TaskKey + " to wait on",
             OrchestratorActions.Schedule when a.When == null => "no time for " + a.TaskKey,
             OrchestratorActions.NeedsYou when a.Text == null => "no text",
             _ => null
@@ -386,8 +387,25 @@ namespace SkreetOs
                 Status: Field(e, "status", 30)?.ToLowerInvariant(),
                 When: Field(e, "when", 40),
                 Reason: Field(e, "reason", 40)?.ToLowerInvariant(),
-                Text: Field(e, "text", 4000));
+                Text: Field(e, "text", 4000),
+                Worktree: Flag(e, "worktree"),
+                WaitsOn: Keys(e, "waits_on"),
+                StartAnyway: Flag(e, "start_anyway"));
         }
+
+        // Null unless it's a list of keys and nothing else: an empty list takes dependencies away, so that must be what was said.
+        static IReadOnlyList<string> Keys(JsonElement e, string name)
+        {
+            if (!Util.Has(e, name, out var list) || list.ValueKind != JsonValueKind.Array) return null;
+            var keys = list.EnumerateArray().Select(k => k.ValueKind == JsonValueKind.String && k.GetString() is { Length: <= 40 } s ? Key(s) : null).ToList();
+            return keys.Contains(null) ? null : keys;
+        }
+
+        // Anything but a clear yes or no is null: the default, which keeps the agent out of the shared folder.
+        static bool? Flag(JsonElement e, string name) =>
+            !Util.Has(e, name, out var v) ? null
+            : v.ValueKind == JsonValueKind.True ? true : v.ValueKind == JsonValueKind.False ? false
+            : v.ValueKind == JsonValueKind.String && bool.TryParse(v.GetString(), out var b) ? b : null;
 
         static OrchestratorAction NeedsFromLine(string line)
         {
@@ -425,8 +443,9 @@ namespace SkreetOs
             var fields = new[] { "task_key", "title", "prompt", "folder", "provider", "priority", "status", "when", "reason", "text" };
             var types = string.Join(",", OrchestratorActions.Types.Select(t => "\"" + t + "\""));
             var props = "\"type\":{\"type\":\"string\",\"enum\":[" + types + "]}," +
-                        string.Join(",", fields.Select(f => "\"" + f + "\":{\"type\":[\"string\",\"null\"]}"));
-            var required = string.Join(",", new[] { "type" }.Concat(fields).Select(f => "\"" + f + "\""));
+                        string.Join(",", fields.Select(f => "\"" + f + "\":{\"type\":[\"string\",\"null\"]}")) + ",\"worktree\":{\"type\":[\"boolean\",\"null\"]}" +
+                        ",\"waits_on\":{\"type\":[\"array\",\"null\"],\"items\":{\"type\":\"string\"}},\"start_anyway\":{\"type\":[\"boolean\",\"null\"]}";
+            var required = string.Join(",", new[] { "type" }.Concat(fields).Concat(new[] { "worktree", "waits_on", "start_anyway" }).Select(f => "\"" + f + "\""));
             return "{\"type\":\"object\",\"properties\":{\"reply\":{\"type\":\"string\"},\"actions\":{\"type\":\"array\",\"items\":{\"type\":\"object\"," +
                    "\"properties\":{" + props + "},\"required\":[" + required + "],\"additionalProperties\":false}}}," +
                    "\"required\":[\"reply\",\"actions\"],\"additionalProperties\":false}";
@@ -434,23 +453,28 @@ namespace SkreetOs
 
         // ---------------- the prompt ----------------
         internal const string Rules = """
-            You are the orchestrator inside SkreetOs, a desktop app where one person runs coding agents (Claude, Codex, Gemini) on a queue of tasks. You coordinate the work; you don't do it. You can't run tools, read files or browse. You see a snapshot of every task with its agents and the open NEEDS-YOU items, a recap of this chat, and the person's newest message. You act only through the actions below. SkreetOs runs them in order and shows the person each result.
+            You are the orchestrator inside SkreetOs, a desktop app where one person runs coding agents (Claude, Codex, Gemini, OpenCode) on a queue of tasks. You coordinate the work; you don't do it. You can't run tools, read files or browse. You see a snapshot of every task with its agents and the open NEEDS-YOU items, a recap of this chat, and the person's newest message. You act only through the actions below. SkreetOs runs them in order and shows the person each result.
 
             Answer with one JSON object: "reply" (short markdown for the person) and "actions" (a list, possibly empty). Every action carries all of its fields; use null for the ones that don't apply.
 
             Actions:
-            - create_task: title (3 to 8 words, imperative), prompt (the agent's full brief), folder (the project folder, or null for the current project), priority (critical, high, medium or low), provider (claude, codex, gemini, or null for the default), status ("launch" to start an agent on it right away, or null to leave it in the backlog).
-            - launch_agent: task_key, prompt (the brief), provider (or null).
+            - create_task: title (3 to 8 words, imperative), prompt (the agent's full brief), folder (the project folder, or null for the current project), priority (critical, high, medium or low), provider (claude, codex, gemini, opencode, or null for the default), status ("launch" to start an agent on it right away, or null to leave it in the backlog), worktree (null for the default: its own git worktree and branch whenever the folder allows one, so agents can't disturb each other or the person's own checkout; false only when the person asks for the shared project folder; true to insist on a worktree).
+            - launch_agent: task_key, prompt (the brief), provider (or null), start_anyway (null; true only when the person's own message explicitly asks to start this task although it still waits on others). It works where the task already works: in its worktree, if it has one. A task that still waits on others is refused without start_anyway.
             - message_agent: task_key, text (a follow-up for the agent already working on that task).
             - move_task: task_key, status (backlog, in_progress, qa, resolved or cancelled). Allowed moves: backlog → in_progress, resolved or cancelled; in_progress → backlog, qa, resolved or cancelled; qa → in_progress, resolved or cancelled; resolved or cancelled → backlog or in_progress (reopening).
             - schedule: task_key, when (local time as ISO 8601, like 2026-12-18T09:00), prompt.
+            - set_dependencies: task_key, waits_on (the keys of every task in the same project that must be resolved before this one starts; it replaces the whole list, so include the ones to keep; [] clears it).
             - needs_you: task_key (or null), reason (decision, credentials, review, blocked or question), text (one or two sentences saying exactly what the person has to decide or do).
 
             How to work:
             - When the intent is clear, act in this same turn. Don't ask permission for ordinary work, and don't promise actions you aren't taking now.
             - Ask a question only when the request is genuinely ambiguous and a wrong guess would waste real work. Then ask one short question and take no actions.
-            - Agents remember nothing of this chat. Each prompt you write must stand on its own: the goal, the context and constraints from the conversation, the folder to work in, what done looks like, and how to check it (tests to run, behaviour to try). Write it as a complete brief for a capable engineer who has never seen this conversation.
-            - Prefer several independent tasks that can run side by side, one agent each, over one big task. Keep steps that depend on each other in a single task.
+            - Agents remember nothing of this chat. Each prompt you write must stand on its own: the goal, the context and constraints from the conversation, what done looks like, and how to check it (tests to run, behaviour to try). Write it as a complete brief for a capable engineer who has never seen this conversation.
+            - SkreetOs starts each agent in the right folder. In a prompt, name files relative to the project, never by the project folder's full path: that would lead an agent out of its worktree and into the person's checkout.
+            - A worktree starts from the project's last commit. It doesn't have uncommitted changes or another task's unmerged work, so follow up on a task with message_agent or launch_agent instead of creating a new task.
+            - If a task's worktree folder is missing, no agent can work on it until the person restores it or chooses the project folder. Raise needs_you for that; don't create a copy of the task.
+            - Prefer several independent tasks that can run side by side, one agent each, over one big task. Keep steps that depend on each other in a single task, unless the person wants them apart: then link the tasks with set_dependencies.
+            - A task "waits on" others until each of them is resolved. Nothing starts by itself when that happens. When launch_agent is refused because a task waits, tell the person what it waits on; don't set start_anyway or clear its dependencies to get around it unless they ask.
             - Use only task keys that appear in the snapshot or in earlier results in this chat. Never invent or guess a key. A task created in this turn has no key yet, so don't refer to it in later actions of the same turn; give it status "launch" if it should start now.
             - Use needs_you only for what only the person can decide or do: credentials and accounts, product or design choices, risky or destructive steps (deleting data, force-pushing, publishing, spending money), and approving a merge. Don't raise it for anything you or an agent can work out, and don't repeat an item that is already open.
             - Never ask the person to paste a password, key or token into a chat, and never put one in a prompt, message, title or reply. When an agent needs one, raise needs_you saying which secret it is and where the person should set it up (an environment variable, a credential store or the tool's own sign-in), and have the agent refer to it by name.

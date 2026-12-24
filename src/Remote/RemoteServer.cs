@@ -312,6 +312,15 @@ namespace SkreetOs
                     else await Error(c, 404, "That chat isn't one of the task's any more.");
                     break;
                 case "GET agents * messages": await Found(c, await host.AgentMessages(id)); break;
+                case "GET agents * file":   // ?path= as its chat named it, &line=. What may be shown: RemoteFiles.cs
+                case "POST agents * links":   // {paths}: which of them can be shown
+                    if (await host.AgentFolders(id) is not RemoteFolders of) { await Found(c, null); break; }
+                    if (post) { var named = Strings(body, "paths"); await Send(c, 200, new { paths = await Task.Run(() => RemoteFiles.Openable(of, named)) }); break; }
+                    int.TryParse(c.Request.Query["line"], out var line);
+                    string wanted = c.Request.Query["path"];
+                    var (shown, status, problem) = await Task.Run(() => RemoteFiles.Read(of, wanted, line));
+                    if (shown != null) await Send(c, 200, shown); else await Error(c, status, problem);
+                    break;
                 case "POST unpair":
                     auth.Remove(device);
                     if (hubProfile == null) c.Response.Cookies.Delete(CookieName(c), Cookie(c));
@@ -319,11 +328,13 @@ namespace SkreetOs
                     break;
                 case "POST tasks":
                     await WithFiles(c, device, draft, files, paths => host.CreateTask(new RemoteNewTask(Util.Str(body, "title"), prompt, Util.Str(body, "folder"), Util.Str(body, "priority"),
-                                                                          Util.Str(body, "provider"), Util.Bool(body, "launch"), Util.Bool(body, "worktree"), paths)));
+                                                                          Util.Str(body, "provider"), Util.Bool(body, "launch"), Util.Has(body, "worktree", out var own) && own.ValueKind is JsonValueKind.True or JsonValueKind.False ? own.GetBoolean() : null, paths)));
                     break;
                 case "POST projects": await Done(c, await host.CreateProject(Util.Str(body, "name"))); break;
                 case "POST tasks * move": await Done(c, await host.MoveTask(number, Util.Str(body, "to"))); break;
-                case "POST tasks * launch": await Done(c, await host.LaunchTask(number, Util.Str(body, "provider"), prompt)); break;
+                case "POST tasks * worktree": await Done(c, await host.FixWorktree(number, Util.Str(body, "use"))); break;
+                case "GET worktree": await Send(c, 200, await host.WorktreeFor(c.Request.Query["folder"].ToString())); break;   // ?folder= one a new task may go in
+                case "POST tasks * launch": await Done(c, await host.LaunchTask(number, Util.Str(body, "provider"), prompt, Util.Bool(body, "startWaiting"))); break;
                 case "POST agents * messages":
                     await WithFiles(c, device, id, files, paths => host.SendToAgent(id, text ?? "", paths));
                     break;
@@ -473,7 +484,7 @@ namespace SkreetOs
                 sections = new Dictionary<string, string>
                 {
                     ["tasks"] = J(s.Tasks), ["agents"] = J(s.Agents), ["needs"] = J(s.Needs), ["approvals"] = J(s.Approvals),
-                    ["orchestrator"] = J(s.Orchestrator), ["options"] = J(s.Options)
+                    ["orchestrator"] = J(s.Orchestrator), ["update"] = J(s.Update), ["options"] = J(s.Options)
                 };
                 sectionsAt = Environment.TickCount64;
                 sectionsVersion = v;
@@ -550,7 +561,7 @@ namespace SkreetOs
         Task Done(HttpContext c, RemoteResult r)
         {
             Wake();
-            return r.Ok ? Send(c, 200, new { message = r.Message, agentId = r.AgentId, folder = r.Folder }) : Error(c, 409, r.Message);
+            return r.Ok ? Send(c, 200, new { message = r.Message, agentId = r.AgentId, folder = r.Folder }) : r.Waiting ? Send(c, 409, new { error = r.Message, waiting = true }) : Error(c, 409, r.Message);
         }
 
         // src\Web, embedded as "web/<file>". The service worker gets a hash of all of them as its cache's version.

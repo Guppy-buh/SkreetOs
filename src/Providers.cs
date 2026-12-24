@@ -8,7 +8,7 @@ using System.Text.Json;
 
 namespace SkreetOs
 {
-    // One agent CLI that a chat pane can drive (Claude Code, Codex, Gemini CLI). Each turn runs the CLI once with the
+    // One agent CLI that a chat pane can drive (Claude Code, Codex, Gemini CLI, OpenCode). Each turn runs the CLI once with the
     // prompt on stdin and parses its JSON-lines output. To add another CLI: subclass ChatProvider and list it in
     // Providers.All; the pane's menus, permissions, models and history pick it up from here.
     public abstract class ChatProvider
@@ -19,6 +19,8 @@ namespace SkreetOs
         public abstract string Speaker { get; }       // who replies in the chat, e.g. "Claude"
         public abstract (string Id, string Label, string Short)[] Permissions { get; }
         public abstract string DefaultPermission { get; }
+        internal virtual string UnknownPermission => DefaultPermission;   // for a saved mode that it doesn't have (any more)
+        internal string SavedPermission(string id) => string.IsNullOrEmpty(id) ? DefaultPermission : Permissions.Any(p => p.Id == id) ? id : UnknownPermission;
         public abstract string UnattendedPermission { get; }   // automations and helper runs never get more than this
         public virtual string[] QuickModels => Array.Empty<string>();  // model menu shortcuts (besides models seen in history)
         public virtual string FixedDefaultModel => null;   // SkreetOs's own default; null = the CLI's
@@ -34,6 +36,7 @@ namespace SkreetOs
         public virtual string InstallHint => null;
 
         public abstract string Availability();          // null = ready, else what's missing
+        internal virtual bool AcceptsModel(string model) => ChatRunner.IsModelId(model);
 
         // Fills in psi.FileName and its arguments. May rewrite t.Prompt and t.Speaker.
         internal abstract void Build(ProcessStartInfo psi, TurnPlan t);
@@ -61,7 +64,7 @@ namespace SkreetOs
 
     public static class Providers
     {
-        public static readonly ChatProvider[] All = { new ClaudeProvider(), new CodexProvider(), new GeminiProvider() };
+        public static readonly ChatProvider[] All = { new ClaudeProvider(), new CodexProvider(), new GeminiProvider(), new OpenCodeProvider() };
         public static ChatProvider Get(string id) => All.FirstOrDefault(p => p.Id == id);
         public static string DefaultChat(Profile profile) => profile == Profile.Work ? "codex" : "claude";
         public static bool IsChat(string id) => Get(id) != null;

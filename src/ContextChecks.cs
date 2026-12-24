@@ -133,10 +133,27 @@ namespace SkreetOs
             "claude" => (new[] { "CLAUDE.md", "CLAUDE.local.md", Path.Combine(".claude", "CLAUDE.md") }, Path.Combine(".claude", "CLAUDE.md")),
             "codex" => (new[] { "AGENTS.override.md", "AGENTS.md" }, Path.Combine(".codex", "AGENTS.md")),
             "gemini" => (new[] { "GEMINI.md" }, Path.Combine(".gemini", "GEMINI.md")),
+            "opencode" => (new[] { "AGENTS.md", "CLAUDE.md" }, Path.Combine(".config", "opencode", "AGENTS.md")),   // CLAUDE.md only where there's no AGENTS.md
             _ => (Array.Empty<string>(), null)
         };
 
-        public static readonly string[] Tools = { "claude", "codex", "gemini" };
+        public static readonly string[] Tools = { "claude", "codex", "gemini", "opencode" };
+
+        // The project's own instruction files for this agent that exist, nearest folder first.
+        internal static List<string> Paths(string folder, string tool)
+        {
+            var names = Spec(tool).Names;
+            var found = new List<string>();
+            var dir = names.Length == 0 ? null : ContextStore.NormalizeFolder(folder);
+            for (int i = 0; dir != null && i < MaxLevels; i++)
+            {
+                var here = names.Select(n => Path.Combine(dir, n)).Where(File.Exists);
+                found.AddRange(tool.Equals("opencode", StringComparison.OrdinalIgnoreCase) ? here.Take(1) : here);
+                if (Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git"))) break;   // the repository root
+                dir = Path.GetDirectoryName(dir);
+            }
+            return found;
+        }
 
         // The files this agent reads in this folder (none for a tool SkreetOs doesn't know).
         public static InstructionSet For(string folder, string tool)
@@ -153,15 +170,9 @@ namespace SkreetOs
             }
             try
             {
-                var dir = ContextStore.NormalizeFolder(folder);
-                for (int i = 0; dir != null && i < MaxLevels; i++)
-                {
-                    foreach (var n in names) Add(Path.Combine(dir, n));
-                    if (Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git"))) break;   // the repository root
-                    dir = Path.GetDirectoryName(dir);
-                }
+                foreach (var file in Paths(folder, tool)) Add(file);
                 if (global != null) Add(HomeOverride != null ? Path.Combine(HomeOverride, global)
-                    : Path.Combine(tool.ToLowerInvariant() switch { "claude" => Accounts.Claude, "codex" => Accounts.Codex, _ => Accounts.Gemini }, Path.GetFileName(global)));
+                    : Path.Combine(tool.ToLowerInvariant() switch { "claude" => Accounts.Claude, "codex" => Accounts.Codex, "opencode" => Accounts.OpenCodeConfig, _ => Accounts.Gemini }, Path.GetFileName(global)));
             }
             catch { }
             return new InstructionSet(found);

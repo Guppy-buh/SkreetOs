@@ -158,6 +158,16 @@ if (args.Contains("--others"))
     return;
 }
 
+if (args.Contains("--worktrees"))
+{
+    using var scratch = new ScratchFolder();
+    TaskWorktreeTests.Run(scratch.Path);
+    // --live <folder>: with pictures of the window, which is off-screen (WorktreeLive.cs)
+    WorktreeLive.Run(Array.IndexOf(args, "--live") is int at && at >= 0 && at + 1 < args.Length ? args[at + 1] : null);
+    Console.WriteLine("Task worktree checks passed.");
+    return;
+}
+
 if (args.Contains("--chat-scroll"))
 {
     ChatScrollTests.Run();
@@ -317,6 +327,7 @@ TaskMoveTests.Run();   // the whole task transition table and its messages
 Console.WriteLine("Domain checks passed.");
 
 // ---------------- Phase 1: history database (Store.cs) ----------------
+int tasksKept;
 using (var store = new SkreetStore(Path.Combine(temp.Path, "db", "skreetos.db")))
 {
     Check(store.Version == SkreetStore.Migrations.Length, "Migrated");
@@ -328,6 +339,7 @@ using (var store = new SkreetStore(Path.Combine(temp.Path, "db", "skreetos.db"))
     Check(store.MoveTask(a.Id, TaskState.InProgress, byUser: false) && store.MoveTask(a.Id, TaskState.Resolved, byUser: false), "Task moves");
     Check(!store.MoveTask(a.Id, TaskState.InProgress, byUser: false) && store.MoveTask(a.Id, TaskState.InProgress, byUser: true), "Reopen rules");
     TaskMoveTests.RunStore(store, store.ProjectFor(Path.Combine(temp.Path, "moves")));
+    tasksKept = store.Db.Query("SELECT 1 FROM tasks").Count + 1;   // and one more below
     var orders = store.Db.Query("SELECT order_key FROM tasks ORDER BY id").Select(r => (string)r["order_key"]).ToList();
     Check(string.CompareOrdinal(orders[0], orders[1]) < 0, "New tasks go last");
     var runId = store.StartRun(1, "claude", null);
@@ -342,7 +354,7 @@ using (var store = new SkreetStore(Path.Combine(temp.Path, "db", "skreetos.db"))
     Check(SkreetStore.PrefixFor(@"C:\x\1-2") == "TSK" && SkreetStore.PrefixFor(@"C:\x\kairos-ide") == "KAI", "Prefixes");
 }
 using (var reopened = new SkreetStore(Path.Combine(temp.Path, "db", "skreetos.db")))
-    Check(reopened.Db.Query("SELECT 1 FROM tasks").Count == 3, "Data survives reopening");
+    Check(reopened.Db.Query("SELECT 1 FROM tasks").Count == tasksKept, "Data survives reopening");
 Console.WriteLine("Store checks passed.");
 
 // ---------------- Phase 2: task queue (Store.Tasks.cs) ----------------
@@ -550,6 +562,7 @@ if (Git.Available)
 
     WorktreeArchiveTests.Run(temp.Path); Console.WriteLine("Worktree archive and auto-clean checks passed.");
     WorktreeRestoreTests.Run(temp.Path); Console.WriteLine("Worktree restore, undo and task cleaner checks passed.");
+    TaskWorktreeTests.Run(temp.Path); Console.WriteLine("Task worktree checks passed.");
     foreach (var f in Directory.EnumerateFiles(temp.Path, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);   // git's read-only objects
     Console.WriteLine("Git checks passed.");
 }

@@ -452,8 +452,9 @@ namespace SkreetOs
                 menu.Items.Add(Item(t.Pinned ? "Unpin" : "Pin to the top", () => TaskAction(s => s.SetPinned(t.Id, !t.Pinned))));
             }
             if (t.Worktree != null) menu.Items.Add(Item("Review changes…", () => OpenReview(t)));
-            else if (!t.IsClosed && WorktreeArchive.Find(t.Key, t.ProjectFolder) is WorktreeArchive.Summary archive)
+            if ((t.Worktree == null || TaskWorktrees.IsMissing(t)) && !t.IsClosed && WorktreeArchive.Find(t.Key, t.ProjectFolder) is WorktreeArchive.Summary archive)
                 menu.Items.Add(Item($"Restore archived worktree ({archive.Contents})", () => RestoreFromNotice(ShowRestoreOffer(t, archive))));
+            if (TaskWorktrees.IsMissing(t)) menu.Items.Add(Item("Use the project folder instead of its missing worktree", () => ChooseProjectFolder(t)));
             if (Directory.Exists(t.WorkFolder ?? ""))   // a terminal under the chat panes (MainWindow.Terminals.cs)
                 menu.Items.Add(Item(t.Worktree != null ? "Open terminal in worktree" : "Open terminal in folder", () => OpenTerminal(t.WorkFolder)));
             menu.Items.Add(Item("Rename…", () => BeginRenameTask(t, title, card)));
@@ -566,12 +567,14 @@ namespace SkreetOs
             return true;
         }
 
-        // For the orchestrator: queues the request like the sheet does and waits for it. True once it has launched.
-        async System.Threading.Tasks.Task<bool> SubmitTask(NewTaskRequest r)
+        // For the orchestrator: queues the request like the sheet does and waits for it. Done once it has launched, else its Error says why.
+        async System.Threading.Tasks.Task<LaunchJob> SubmitTask(NewTaskRequest r)
         {
-            if (SkreetStore.Shared == null) return false;
+            LaunchStore();
             RememberTaskChoices(r);
-            return await launches.Enqueue(r).Completion;
+            var job = launches.Enqueue(r);
+            await job.Completion;
+            return job;
         }
 
         void RememberTaskChoices(NewTaskRequest r)
@@ -590,9 +593,6 @@ namespace SkreetOs
         static SkreetStore LaunchStore() =>
             SkreetStore.Shared ?? throw new InvalidOperationException("SkreetOs's history database couldn't be opened, so tasks can't be saved.");
 
-        static string NoRepoMessage => Git.Available ? "That folder isn't in a git repository, so it can't have a worktree. Edit it and untick the worktree box."
-                                                     : "Git isn't installed, so tasks can't have worktrees.";
-
         // Step 1: files the task (or picks up the existing one), and its prompt. On a retry it carries on
         // from the task it already filed, so nothing is filed twice.
         async System.Threading.Tasks.Task FileLaunch(LaunchJob job)
@@ -600,9 +600,15 @@ namespace SkreetOs
             var r = job.Request;
             var store = LaunchStore();
             if (r.Launch && (job.TaskId ?? r.TaskId) is long target && WorktreeBusy(target) is string wait) throw new InvalidOperationException(wait);   // MainWindow.TaskCare.cs
-            // A worktree needs a git repository; check before filing anything.
+            // Its worktree is gone: nothing starts, now or later, unless this restores it or you chose the project folder.
+            if (r.UseProjectFolder && r.TaskId is long chosen) TaskWorktrees.UseProjectFolder(store, chosen);
+            if (r.Launch && r.RestoreArchive == null && (job.TaskId ?? r.TaskId) is long old && TaskWorktrees.Problem(store.GetTask(old)) is string gone) throw new WorktreeMissingException(gone);
+            // A worktree needs a git repository with a commit; check before filing anything.
             if (r.Worktree && job.Repo == null)
-                job.Repo = await System.Threading.Tasks.Task.Run(() => Git.RepoRoot(r.Folder)) ?? throw new InvalidOperationException(NoRepoMessage);
+            {
+                var (found, problem) = await System.Threading.Tasks.Task.Run(() => TaskWorktrees.Look(r.Folder));
+                job.Repo = found ?? throw new InvalidOperationException(problem + (job.Draft != null ? " Edit it and untick the worktree box." : ""));
+            }
 
             TaskItem task;
             try
@@ -640,7 +646,8 @@ namespace SkreetOs
         }
 
         bool NeedsWorktree(LaunchJob job) =>
-            (job.Request.Worktree || job.Request.RestoreArchive != null) && job.TaskId is long id && SkreetStore.Shared?.GetTask(id) is TaskItem t && t.Worktree == null;
+            (job.Request.Worktree || job.Request.RestoreArchive != null) && job.TaskId is long id && SkreetStore.Shared?.GetTask(id) is TaskItem t
+            && (t.Worktree == null || job.Request.RestoreArchive != null && TaskWorktrees.IsMissing(t));
 
         // Step 2: the task's worktree, off the UI thread. A worktree made on an earlier try is reused, so a retry
         // after a database hiccup doesn't leave a second one behind.
@@ -654,7 +661,7 @@ namespace SkreetOs
                 return;
             }
             var folder = job.Request.Folder;
-            var repo = job.Repo ??= await System.Threading.Tasks.Task.Run(() => Git.RepoRoot(folder)) ?? throw new InvalidOperationException(NoRepoMessage);
+            var repo = job.Repo ??= await System.Threading.Tasks.Task.Run(() => Git.RepoRoot(folder)) ?? throw new InvalidOperationException("That folder isn't in a git repository, so it can't have a worktree.");
             var key = job.TaskKey;
             if (job.Worktree == null || !System.IO.Directory.Exists(job.Worktree.Value.Path))
             {
@@ -673,6 +680,7 @@ namespace SkreetOs
             var r = job.Request;
             if (!r.Launch) return System.Threading.Tasks.Task.CompletedTask;
             var task = (job.TaskId is long id ? LaunchStore().GetTask(id) : null) ?? throw new InvalidOperationException("That task isn't in the database any more.");
+            if (TaskWorktrees.Problem(task) is string gone) throw new WorktreeMissingException(gone);   // also on a retry, which doesn't file again
             if (r.StartUtc is DateTime at)
             {
                 if (job.Scheduled) return System.Threading.Tasks.Task.CompletedTask;
@@ -806,18 +814,22 @@ namespace SkreetOs
 
         // Opens a pane on the task's project with the chosen framework and sends the prompt. userStarted: you asked for
         // it now (so the Chat tab comes forward, and a closed task is reopened); otherwise a schedule fired.
+        // Throws, before anything is opened or written, when the task's worktree or project folder is gone.
         bool LaunchAgent(TaskItem t, string provider, string model, string effort, string permission, string prompt, bool userStarted, bool bringForward = true,
                          IReadOnlyList<string> files = null, DateTime? phone = null)
         {
             if (!SkreetOs.Providers.IsChat(provider)) return false;
+            var folder = AgentFolder(t);
+            // Else the pane would stay in the folder of the pane before it: another project.
+            if (!Directory.Exists(folder)) throw new DirectoryNotFoundException($"{t.Key}'s project folder doesn't exist any more.");
             // A schedule firing opens its pane quietly (no page switch, un-zoom or focus steal); RunDueSchedules alerts.
             var pane = AddPane(quiet: !userStarted);
             if (pane == null) return false;   // AddPane said why (too many panes)
-            pane.ApplyState(new PaneState { Tool = provider, Folder = AgentFolder(t), Permission = permission, Model = model, Effort = effort, Name = t.Key });
+            pane.ApplyState(new PaneState { Tool = provider, Folder = folder, Permission = permission, Model = model, Effort = effort, Name = t.Key });
             long agentId = 0;
             SkreetStore.Try(s =>
             {
-                agentId = s.AddAgent(t.Id, provider, model, effort, permission, AgentFolder(t), t.Title);
+                agentId = s.AddAgent(t.Id, provider, model, effort, permission, folder, t.Title);
                 if (t.Status != TaskState.InProgress) s.MoveTask(t.Id, TaskState.InProgress, byUser: userStarted);
             });
             pane.TaskId = t.Id;
@@ -855,11 +867,24 @@ namespace SkreetOs
                 SkreetStore.Try(s => t = s.GetTask(d.TaskId));
                 if (t == null || t.IsClosed) continue;
                 var problem = ChatRunner.Availability(d.Provider);
-                if (problem == null && LaunchAgent(t, d.Provider, d.Model, d.Effort, d.Permission, t.Prompt, userStarted: false))
+                bool started = false;
+                try { started = problem == null && LaunchAgent(t, d.Provider, d.Model, d.Effort, d.Permission, t.Prompt, userStarted: false); }
+                catch (Exception ex) when (ex is WorktreeMissingException or DirectoryNotFoundException)
+                {
+                    // Kept until you settle it: a one-off is tried again, a repeating one has its next time. One card, however often.
+                    SkreetStore.Try(s =>
+                    {
+                        if (d.Repeat == "none") s.AddSchedule(t.Id, DateTime.UtcNow.AddMinutes(5), "none", d.Provider, d.Model, d.Effort, d.Permission);
+                        s.AddNeedsYou(t.Id, t.Key, "SkreetOs", "blocked", "Its scheduled agent couldn't start. " + ex.Message);
+                    });
+                    RefreshNeedsYou(force: true);
+                    continue;
+                }
+                if (started)
                 {
                     // The pane opened quietly; the alert (and its desktop notification) takes you there when clicked.
-                    var started = panes.LastOrDefault(p => p.TaskId == t.Id);
-                    AddAlert(started, "started", $"Scheduled agent started on {t.Key} · {t.Title}");
+                    var pane = panes.LastOrDefault(p => p.TaskId == t.Id);
+                    AddAlert(pane, "started", $"Scheduled agent started on {t.Key} · {t.Title}");
                     continue;
                 }
                 if (problem != null) { AddAlert(null, "error", $"{t.Key}'s scheduled agent couldn't start: {problem}"); continue; }

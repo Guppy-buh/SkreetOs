@@ -94,6 +94,7 @@ namespace SkreetOs
         {
             if (stopping) return Name + " is stopping. Try again in a moment.";
             if (!Busy && services.Availability(Tool) is string problem) return problem;
+            if (TaskWorktrees.Problem(TaskId) is string gone) return gone;
             if (!Directory.Exists(Folder)) return "Its folder doesn't exist any more.";
             var (prompt, images) = Attach((text ?? "").Trim(), files ?? Array.Empty<string>());
             if (prompt == "") return "Write a message first.";
@@ -152,6 +153,7 @@ namespace SkreetOs
                     code = -1;
                     code = await Turn(message);
                     if (queued.Count == 0 || code != 0 || stopping || string.IsNullOrEmpty(Chat.SessionId)) break;
+                    if (!Directory.Exists(Folder)) break;   // gone during the turn: the next one would start somewhere else
                     if (Next() is not Message next) break;
                     message = next;
                 }
@@ -164,7 +166,7 @@ namespace SkreetOs
                 while (queued.TryDequeue(out var unsent))
                 {
                     unsent.From?.NotSent("The turn it waited for was stopped or failed.");
-                    Note("This message wasn't sent, because the agent stopped first:\n\n" + unsent.Prompt);
+                    Note("This message wasn't sent, because the agent stopped first or its folder is gone:\n\n" + unsent.Prompt);
                 }
                 Stopped = stopping;
                 Failed = !stopping && code != 0;

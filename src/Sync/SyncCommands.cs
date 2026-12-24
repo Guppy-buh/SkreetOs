@@ -328,7 +328,7 @@ namespace SkreetOs
             if (store.IdOfUid("tasks", c.What["task"]) is not long id || store.GetTask(id) is not TaskItem t) return CommandEnd.Refused(NoTask);
             var prompt = string.IsNullOrWhiteSpace(t.Prompt) ? t.Title : t.Prompt;
             if (!c.What.Anyway && SecretFilter.Find(prompt) != null) return CommandEnd.Refused($"{t.Key}'s prompt looks like it holds a key, so its agent wasn't started from the phone. Start it there, or take the key out.");
-            if (Trouble(t.ProjectFolder) is string why) return CommandEnd.Refused(why);
+            if ((TaskWorktrees.Problem(t) ?? Trouble(t.ProjectFolder)) is string why) return CommandEnd.Refused(why);
             return await await host.On(() => host.Launch(new PhoneLaunch(t, t.WorkFolder, prompt, null, null, c.What["provider"], false, Array.Empty<string>()), c));
         }
 

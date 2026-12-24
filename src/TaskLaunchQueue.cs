@@ -72,6 +72,10 @@ namespace SkreetOs
         // One for later only makes a schedule now.
         public bool Starting(long task) { lock (gate) return jobs.Any(j => j.Request.Launch && j.Request.StartUtc == null && (j.TaskId ?? j.Request.TaskId) == task && (j.State is LaunchState.Queued or LaunchState.MakingWorktree or LaunchState.Launching)); }
 
+        // Its worktree was asked for, but making it failed. Starting its agent later has to make it first, not go without.
+        public bool OwesWorktree(long task) { lock (gate) return owed.Contains(task); }
+        readonly HashSet<long> owed = new();
+
         public LaunchJob Enqueue(NewTaskRequest request, NewTaskDraft draft = null)
         {
             LaunchJob job;
@@ -166,6 +170,7 @@ namespace SkreetOs
                         await steps.MakeWorktree(job);
                     }
                     job.WorktreeReady = true;
+                    if (job.TaskId is long has) lock (gate) owed.Remove(has);
                 }
                 if (!job.Launched)
                 {
@@ -179,6 +184,7 @@ namespace SkreetOs
             {
                 job.Error = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
                 job.FinishedUtc = DateTime.UtcNow;
+                if (job.Request.Worktree && !job.WorktreeReady && job.TaskId is long without) lock (gate) owed.Add(without);
                 Set(job, LaunchState.Failed);
                 try { Failed?.Invoke(job); } catch { }
                 job.Finished.TrySetResult(false);

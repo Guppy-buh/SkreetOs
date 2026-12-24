@@ -12,7 +12,11 @@ namespace SkreetOs
     public sealed record RemoteTask(long Id, string Key, string Title, string Status, string Priority, bool Pinned, string Project,
                                     string Branch, string Schedule, IReadOnlyList<string> Moves, IReadOnlyList<RemoteTaskAgent> Agents,
                                     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string Uid = null);   // Uid: only on a hub, where /api/v2 knows it by that
-    public sealed record RemoteTaskDetail(long Id, string Prompt, string Summary, string Folder);
+    public sealed record RemoteTaskDetail(long Id, string Prompt, string Summary, string Folder, RemoteLostWorktree Lost = null);
+    // The task's worktree folder is gone, so no agent starts on it. Archive: what's in the archive that can be restored, or null.
+    public sealed record RemoteLostWorktree(string Archive);
+    // Whether a new task in a folder can have its own worktree, else why not.
+    public sealed record RemoteWorktreeChoice(bool Can, string Problem);
     // What a task's agent changed in its worktree (RemoteDiffs.cs). Id stands for the file when asking for its diff.
     // Kind: added · modified · deleted · renamed (from OldPath). Note: "binary" or "large" when there's no text to show.
     public sealed record RemoteChange(string Id, string Path, string OldPath, string Kind, int Added, int Removed, string Note);
@@ -60,7 +64,7 @@ namespace SkreetOs
     public sealed record RemoteState(IReadOnlyList<RemoteTask> Tasks, IReadOnlyList<RemoteAgent> Agents, IReadOnlyList<RemoteNeed> Needs,
                                      IReadOnlyList<RemoteApproval> Approvals, RemoteOrchestrator Orchestrator, RemoteOptions Options);
 
-    public sealed record RemoteNewTask(string Title, string Prompt, string Folder, string Priority, string Provider, bool Launch, bool Worktree,
+    public sealed record RemoteNewTask(string Title, string Prompt, string Folder, string Priority, string Provider, bool Launch, bool? Worktree,   // Worktree: null = its own, if the folder can have one
                                        IReadOnlyList<string> Files = null);   // Files: full paths of what the phone uploaded for its agent
 
     // Message is for the person: what happened, or why it couldn't. AgentId: the agent that was started, if it's open already.
@@ -135,6 +139,8 @@ namespace SkreetOs
         Task<RemoteResult> CreateTask(RemoteNewTask task);
         Task<RemoteResult> CreateProject(string name);                        // a new, empty project folder
         Task<RemoteResult> MoveTask(long taskId, string to);
+        Task<RemoteWorktreeChoice> WorktreeFor(string folder) => Task.FromResult(new RemoteWorktreeChoice(false, "Worktrees aren't available on this computer."));
+        Task<RemoteResult> FixWorktree(long taskId, string use) => Task.FromResult(new RemoteResult(false, "Worktrees aren't available on this computer."));   // its folder is gone. use: archive · project
         Task<RemoteResult> LaunchTask(long taskId, string provider, string prompt);
         Task<RemoteResult> SendToAgent(string agentId, string text, IReadOnlyList<string> files);   // files: full paths of what the phone uploaded
         Task<RemoteResult> StopAgent(string agentId);

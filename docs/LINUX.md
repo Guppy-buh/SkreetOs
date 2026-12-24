@@ -27,6 +27,12 @@ git merge skreetos/APP-001
 git worktree remove ~/.local/share/skreetos/worktrees/...     # git worktree list shows the path
 ```
 
+After that the task's worktree is missing, so no agent starts on the task again until you open it and choose **Use the
+project folder** (or **Restore its worktree**, if SkreetOs has an archive of it). That keeps an agent from working in your
+real project folder without you knowing.
+
+The orchestrator's tasks, and new ones in a git folder, get a worktree of their own by default.
+
 ## Always-on Steam Machine hub (SKR-023)
 
 Use this **instead of steps 1–6** for a dual-profile hub. The desktop instructions below are for

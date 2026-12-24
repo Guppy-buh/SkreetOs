@@ -22,8 +22,9 @@ namespace SkreetOs
             if (string.IsNullOrWhiteSpace(folder)) { ShowReviewMessage("Pick a task or open a chat pane first, so there's a project to look in.", error: true); return; }
             int request = ++reviewPlanRequest;
             // The task's worktree first (its agent may have changed the plan), then your checkout, each with its repository's root.
+            string AgentsFolder() { try { return AgentFolder(task); } catch (WorktreeMissingException) { return null; } }
             var path = await Task.Run(() => PlanFile.Find(task == null ? new[] { folder, Git.RepoRoot(folder) }
-                : new[] { AgentFolder(task), task.Worktree, folder, Git.RepoRoot(folder) }));
+                : new[] { AgentsFolder(), task.Worktree, folder, Git.RepoRoot(folder) }));
             if (request != reviewPlanRequest) return;
             if (path == null)
             {

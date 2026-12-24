@@ -64,14 +64,12 @@ namespace SkreetOs
             DetailsRow.Visibility = PriorityRow.Visibility = task == null ? Visibility.Visible : Visibility.Collapsed;
             LaunchCheck.Visibility = task == null ? Visibility.Visible : Visibility.Collapsed;
             LaunchCheck.IsChecked = task != null || cfg.LaunchNow;
-            WorktreeCheck.IsChecked = cfg.Worktree;
+            OpenWorktree();
             // A task whose worktree was archived can have it back (ticked: without it the agent starts over).
-            archive = task != null && task.Worktree == null ? WorktreeArchive.Find(task.Key, task.ProjectFolder) : null;
+            archive = task != null && (task.Worktree == null || TaskWorktrees.IsMissing(task)) ? WorktreeArchive.Find(task.Key, task.ProjectFolder) : null;
             RestoreCheck.Visibility = archive != null ? Visibility.Visible : Visibility.Collapsed;
             RestoreText.Text = archive != null ? $"Restore its archived worktree ({archive.Contents})" : "";
             RestoreCheck.IsChecked = archive != null;
-            WorktreeCheck.IsEnabled = task?.Worktree == null && archive == null;
-            WorktreeText.Text = task?.Worktree != null ? "Works in its worktree on " + task.Branch : "Work in its own git worktree (review and merge it after)";
             PromptBox.Text = prompt ?? task?.Prompt ?? "";
             TitleBox.Text = "";
             FolderBox.Text = task?.ProjectFolder ?? (Directory.Exists(cfg.Folder ?? "") ? cfg.Folder : App.Config.ChatFolder) ?? "";
@@ -130,7 +128,7 @@ namespace SkreetOs
         {
             Prompt = PromptBox.Text ?? "", Title = TitleBox.Text ?? "", Folder = FolderBox.Text ?? "",
             Priority = PriorityChips.Children.OfType<RadioButton>().FirstOrDefault(c => c.IsChecked == true)?.Tag as string,
-            Launch = LaunchCheck.IsChecked == true, Worktree = WorktreeCheck.IsChecked == true,
+            Launch = LaunchCheck.IsChecked == true, OwnWorktree = ownWorktree,
             SkipRestore = archive != null && RestoreCheck.IsChecked != true,
             Provider = provider, Model = PickedModel(),
             Effort = (EffortBox.SelectedItem as ComboBoxItem)?.Tag as string,
@@ -151,7 +149,7 @@ namespace SkreetOs
                 foreach (RadioButton c in PriorityChips.Children) c.IsChecked = (string)c.Tag == d.Priority;
                 LaunchCheck.IsChecked = d.Launch;
             }
-            if (WorktreeCheck.IsEnabled) WorktreeCheck.IsChecked = d.Worktree;
+            ownWorktree = d.OwnWorktree;
             if (d.Provider != null && Providers.Get(d.Provider)?.Availability() == null)
             {
                 FillProviders(d.Provider);
@@ -247,7 +245,12 @@ namespace SkreetOs
 
         void Route_Changed(object sender, RoutedEventArgs e) => UpdateLaunch();
         void Launch_Changed(object sender, RoutedEventArgs e) => UpdateLaunch();
-        void Restore_Changed(object sender, RoutedEventArgs e) { if (ready) WorktreeCheck.IsEnabled = forTask?.Worktree == null && RestoreCheck.IsChecked != true; }
+        void Restore_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!ready) return;
+            if (RestoreCheck.IsChecked == true) ProjectCheck.IsChecked = false;
+            UpdateWorktree();
+        }
         void When_Changed(object sender, SelectionChangedEventArgs e) => UpdateLaunch();
 
         void UpdateLaunch()
@@ -258,6 +261,7 @@ namespace SkreetOs
             bool later = WhenBox.SelectedIndex == 1;
             LaterDate.Visibility = LaterTime.Visibility = RepeatPanel.Visibility = later ? Visibility.Visible : Visibility.Collapsed;
             DetailsRow.IsEnabled = PriorityRow.IsEnabled = !Routing;
+            UpdateWorktree();   // NewTaskWorktree.cs
             if (UpdateHub()) return;
             SubmitBtn.Content = forTask != null || Routing ? (later ? "Schedule agent" : "Start agent")
                               : !launch ? "Create task" : later ? "Create and schedule" : "Create and launch";
@@ -275,6 +279,8 @@ namespace SkreetOs
             var folder = target?.ProjectFolder ?? (FolderBox.Text ?? "").Trim().Trim('"');
             if (!Directory.Exists(folder)) { ShowProblem("Pick a project folder that exists."); FolderBox.Focus(); return; }
             bool launch = LaunchCheck.IsChecked == true || target != null;
+            if (MissingWorktree(target) is string gone) { ShowProblem(gone); return; }
+            if (launch && !KnowsWorktree()) { ShowProblem("Still checking whether that folder can have a worktree. Try again in a moment."); return; }
             DateTime? start = null;
             if (launch && WhenBox.SelectedIndex == 1)
             {
@@ -300,10 +306,10 @@ namespace SkreetOs
                 Permission = (PermissionBox.SelectedItem as ComboBoxItem)?.Tag as string,
                 StartUtc = start, Repeat = start != null ? (RepeatBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "none" : "none",
                 Worktree = launch && WorktreeCheck.IsChecked == true && target?.Worktree == null,
+                UseProjectFolder = forTask != null && ProjectCheck.IsChecked == true,
                 RestoreArchive = RestoreCheck.IsChecked == true ? archive?.Path : null
             };
             if (forTask == null) App.Config.Tasks.LaunchNow = LaunchCheck.IsChecked == true;
-            if (forTask == null && target == null) App.Config.Tasks.Worktree = WorktreeCheck.IsChecked == true;
             if (Submitted == null) return;
             // Queued: the sheet closes now and the rail shows the launch. The draft is held until it succeeds.
             if (Submitted(request, ForHere(CaptureDraft(), titled: target == null))) Close(keepDraft: false);

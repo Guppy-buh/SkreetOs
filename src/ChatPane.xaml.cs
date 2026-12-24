@@ -334,7 +334,7 @@ namespace SkreetOs
             if (!string.IsNullOrEmpty(s.Permission) && Perms.Any(p => p.Id == s.Permission)) perm = s.Permission;
             if (!string.IsNullOrWhiteSpace(s.Model)) modelPick = s.Model;
             if (!string.IsNullOrWhiteSpace(s.Effort)) effort = s.Effort;
-            if (Directory.Exists(s.Folder ?? "")) folder = s.Folder;
+            if (TaskWorktrees.KeepsFolder(s.Folder)) folder = s.Folder;
             foreach (var d in s.ExtraDirs ?? new List<string>()) if (Directory.Exists(d)) AddChip(d, true);
             if (s.ChatId != null || s.SessionId != null) SwitchChat(SkreetStore.ChatUidOf(s));   // neither: a new pane, or a chat it already shows
             pendingSessionId = s.SessionId;
@@ -372,6 +372,10 @@ namespace SkreetOs
         }
 
         public string CurrentFolder => Folder;
+
+        // Why nothing can be sent from here, or null. The task's worktree counts, also when this pane is in another folder: it may have
+        // ended up in the project folder when the worktree went.
+        internal string FolderProblem => TaskWorktrees.Problem(TaskId) ?? (Directory.Exists(Folder) ? null : "Its folder doesn't exist any more.");
 
         public void SelectFramework(string newTool)
         {
@@ -890,7 +894,7 @@ namespace SkreetOs
             Chat = new ChatSession { Tool = s.Source, SessionId = s.Id, AgentName = Chat.Tool == s.Source ? Chat.AgentName : null };
             Messages.ItemsSource = Chat.Messages;
             grantDirs.Clear();
-            if (Directory.Exists(s.Project ?? "")) folder = s.Project;
+            if (TaskWorktrees.KeepsFolder(s.Project)) folder = s.Project;
             chatFolder = Folder;
             // A chat that is open somewhere else right now is continued as a copy, so the two never write over each other.
             forkNext = s.Active && !own;
@@ -1089,7 +1093,7 @@ namespace SkreetOs
         {
             if (stopping) return PaneName + " is stopping. Try again in a moment.";
             if (!Busy && ChatRunner.Availability(Tool) is string problem) return problem;
-            if (!Busy && !Directory.Exists(Folder)) return "Its folder doesn't exist any more.";
+            if (!Busy && FolderProblem is string gone) return gone;
             if (!Busy && from?.Begin() == false) return null;   // too late, and it has said so
             var (draft, caret) = (Input.Text, Input.CaretIndex);
             var files = chips.Where(c => !c.IsFolder).ToList();
@@ -1119,7 +1123,7 @@ namespace SkreetOs
                 return;
             }
             if (ChatRunner.Availability(Tool) is string problem) { StatusText.Text = problem; return; }
-            if (!Directory.Exists(Folder)) { StatusText.Text = "That folder doesn't exist."; return; }
+            if (FolderProblem is string gone) { StatusText.Text = gone; return; }
             var prompt = WithAttachments(raw, images);
             if (typed) CaptureFacts(raw);
 

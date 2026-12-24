@@ -212,8 +212,9 @@ static class WorktreeRestoreTests
         using var store = new SkreetStore(Path.Combine(temp, "db-restore-race", "skreetos.db"));
         var (id, _) = store.CreateTask(store.ProjectFor(repo), "Race");
         var task = store.GetTask(id);
-        var race = WorktreeArchive.RestoreTask(store, task, archive, s => { if (s == "save") store.SetWorktree(id, @"C:\other", "b", "main", head); });
-        Check(!race.Ok && store.GetTask(id).Worktree == @"C:\other", "The other worktree wins: " + race.Problem);
+        var other = Directory.CreateDirectory(Path.Combine(temp, "restore-other")).FullName;   // there: one that's gone may be replaced (TaskWorktreeTests)
+        var race = WorktreeArchive.RestoreTask(store, task, archive, s => { if (s == "save") store.SetWorktree(id, other, "b", "main", head); });
+        Check(!race.Ok && store.GetTask(id).Worktree == other, "The other worktree wins: " + race.Problem);
         NothingLeft("race");
         Check(!WorktreeArchive.RestoreTask(store, task, archive).Ok, "A task with a worktree isn't given a second");
         store.ClearWorktree(id);

@@ -164,13 +164,22 @@ static class OrchestratorTests
         Check(Orchestrator.ParseReply(J("""{"actions":"nope"}""")) is var (r4, a4) && r4 == "" && a4.Count == 0, "Missing reply and bad actions");
         Check(Orchestrator.ParseReply(J("[1,2]")).Actions.Count == 0, "Not an object");
 
+        // worktree: only a clear yes or no counts; anything else is the default (its own worktree).
+        foreach (var (said, want) in new (string, bool?)[] { ("true", true), ("false", false), ("null", null), ("\"false\"", false), ("\"True\"", true), ("\"maybe\"", null), ("0", null), ("{}", null) })
+            Check(Orchestrator.ParseReply(J("{\"reply\":\"\",\"actions\":[{\"type\":\"create_task\",\"title\":\"T\",\"prompt\":\"P\",\"worktree\":" + said + "}]}")).Actions.Single().Worktree == want, "worktree: " + said);
+        Check(Orchestrator.ParseReply(J("""{"reply":"","actions":[{"type":"create_task","title":"T","prompt":"P"}]}""")).Actions.Single().Worktree == null, "No worktree field: the default");
+        Check(Orchestrator.Rules.Contains("worktree (null for the default") && Orchestrator.Rules.Contains("never by the project folder's full path"), "The rules explain it");
+
         // The schema is valid JSON, strict, and lists every action type.
         using (var schema = JsonDocument.Parse(Orchestrator.ReplySchema))
         {
             var items = schema.RootElement.GetProperty("properties").GetProperty("actions").GetProperty("items");
             Check(schema.RootElement.GetProperty("additionalProperties").GetBoolean() == false && items.GetProperty("additionalProperties").GetBoolean() == false, "Schema is strict");
             Check(items.GetProperty("properties").GetProperty("type").GetProperty("enum").GetArrayLength() == OrchestratorActions.Types.Length &&
-                  items.GetProperty("required").GetArrayLength() == 11, "Schema lists every type and field");
+                  items.GetProperty("required").GetArrayLength() == 12, "Schema lists every type and field");
+            var own = items.GetProperty("properties").GetProperty("worktree").GetProperty("type").EnumerateArray().Select(x => x.GetString());
+            Check(own.SequenceEqual(new[] { "boolean", "null" }) && items.GetProperty("required").EnumerateArray().Select(x => x.GetString()).Order().SequenceEqual(items.GetProperty("properties").EnumerateObject().Select(x => x.Name).Order()),
+                  "worktree is yes, no or null, and strict mode requires every property");
         }
 
         Check(Orchestrator.Mark("No task SKR-9", new OrchestratorAction("move_task", "SKR-9")) == "✗ No task SKR-9", "Failure results get ✗");

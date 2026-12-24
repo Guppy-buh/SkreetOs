@@ -64,11 +64,12 @@ namespace SkreetOs
         string Status = null,
         string When = null,                 // ISO-8601 local time for schedule
         string Reason = null,
-        string Text = null);
+        string Text = null,
+        bool? Worktree = null);             // create_task: its own git worktree; null = yes, if the folder can have one
 
     public static class OrchestratorActions
     {
-        public const string CreateTask = "create_task";    // Title, Prompt, Folder?, Priority?, Provider?; Status "launch" starts an agent now
+        public const string CreateTask = "create_task";    // Title, Prompt, Folder?, Priority?, Provider?; Status "launch" starts an agent now; Worktree?
         public const string LaunchAgent = "launch_agent";  // TaskKey, Prompt, Provider?
         public const string MessageAgent = "message_agent";// TaskKey, Text: a follow-up to the task's open pane
         public const string MoveTask = "move_task";        // TaskKey, Status (backlog, in_progress, qa, resolved, cancelled)

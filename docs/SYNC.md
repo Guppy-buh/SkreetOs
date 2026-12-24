@@ -446,7 +446,7 @@ before it could start, and its result always replaces whatever the hub showed, i
 | Command | If the owner is offline | Notes |
 |---|---|---|
 | `chat.send` (text, attachments) | waits up to 24 h (**D1**) | Queued behind a running turn, as now |
-| `task.launch` | waits up to 24 h (**D1**) | Uses the **owner's** saved model and permission mode. Refused while the task waits on others, unless it carries `startWaiting` ([21](#21-tasks-that-wait-on-other-tasks)) |
+| `task.launch` | waits up to 24 h (**D1**) | Uses the **owner's** saved model and permission mode. Refused while the task's worktree folder is missing, and while the task waits on others, unless it carries `startWaiting` ([21](#21-tasks-that-wait-on-other-tasks)) |
 | `orchestrator.send` | waits up to 24 h (**D1**) | Refused if it's busy, as now |
 | `orchestrator.clear` | refused at once | Deletes its chat for good. Refused if it's busy |
 | `chat.stop` | refused at once | Stopping something hours later would hit another turn. Carries the turn's id |

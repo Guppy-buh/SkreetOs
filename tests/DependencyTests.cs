@@ -229,6 +229,19 @@ static class DependencyTests
             Check(q.Retry(same.Id) && Ends(same) && launched == so + 3, "the same tasks aren't asked about twice");
         });
 
+        // A worktree that's owed and then comes another way (an archive that's restored) isn't owed any more, without a restart.
+        AsShared(b.Store, () =>
+        {
+            var q = new TaskLaunchQueue(new LaunchSteps
+            {
+                File = j => { j.TaskId = j.Request.TaskId; return Task.CompletedTask; }, NeedsWorktree = _ => false,
+                MakeWorktree = _ => Task.CompletedTask, Launch = _ => Task.CompletedTask
+            });
+            Check(q.Enqueue(new() { TaskId = first, Prompt = "p", WorktreeLater = true }).Completion.Result && q.OwesWorktree(first), "owed for later");
+            b.Store.Db.Exec("UPDATE tasks SET worktree=? WHERE id=?", Folder("came back"), first);
+            Check(!q.OwesWorktree(first), "not once it has one");
+        });
+
         var drafts = Path.Combine(dir, "drafts.json");
         new NewTaskDraftStore(drafts).Put(new NewTaskDraft { Prompt = "Later", WaitsOn = new() { first, then } });
         Check(new NewTaskDraftStore(drafts).Get(null).WaitsOn.SequenceEqual(new[] { first, then }), "a draft keeps what you ticked");

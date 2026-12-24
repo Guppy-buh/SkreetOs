@@ -100,8 +100,10 @@ namespace SkreetOs
 
         void Owe(long task, bool owes)
         {
-            lock (gate) { if (owes) owed.Add(task); else owed.Remove(task); }
-            SkreetStore.Try(s => s.OweWorktree(task, owes));
+            bool kept = false;
+            SkreetStore.Try(s => { s.OweWorktree(task, owes); kept = true; });
+            // Not both: the database knows when the worktree came another way (restored from an archive), this list doesn't.
+            lock (gate) { if (owes && !kept) owed.Add(task); else owed.Remove(task); }
         }
 
         public LaunchJob Enqueue(NewTaskRequest request, NewTaskDraft draft = null)

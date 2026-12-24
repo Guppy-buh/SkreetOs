@@ -50,7 +50,8 @@ The installed App folder checks on launch and every five minutes. Set
 SKREETOS_MAIN_UPDATES to 0 to opt out. The candidate build.ps1 must support
 -StageFor. It publishes separately, then moves the finished build into
 App/.update with its ready marker. An already pending build takes priority.
-Only the person using the PC chooses Restart to apply changes. Manual builds
+Only the person using the PC chooses Restart to apply changes. If a terminal
+still runs a program then, SkreetOs names it and asks before it ends it. Manual builds
 still use the existing build.ps1 workflow.
 
 ## Linux hub

@@ -144,7 +144,17 @@ namespace SkreetOs
 
         // The project's instruction files, which OpenCode doesn't read itself while the project's settings are off.
         internal static List<string> Instructions(string folder) =>
-            InstructionFiles.Paths(folder, "opencode").Where(f => f.IndexOfAny(new[] { '*', '?', '[', ']', '{', '}' }) < 0 && Profiles.Refusal(f) == null).Select(f => f.Replace('\\', '/')).ToList();
+            InstructionFiles.Paths(folder, "opencode").Where(f => f.IndexOfAny(new[] { '*', '?', '[', ']', '{', '}' }) < 0 && Profiles.Refusal(f) == null && IsProjects(f, folder)).Select(f => f.Replace('\\', '/')).ToList();
+
+        // Not a link that leads out of the project: a repository could hand any file of yours to the model that way.
+        static bool IsProjects(string file, string folder)
+        {
+            if (file.StartsWith(@"\\", StringComparison.Ordinal)) return true;   // a project on a network share: links aren't followed there
+            var root = folder;
+            for (var dir = folder; dir != null; dir = Path.GetDirectoryName(dir))
+                if (Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git"))) { root = dir; break; }
+            return FileRefs.Real(file, mapped: true) is string real && FileRefs.Inside(real, root, Path.GetDirectoryName(file));
+        }
 
         // Events: step_start, text (a finished paragraph), tool_use (a finished call), step_finish (tokens, cost), error.
         internal override void Handle(JsonElement r, ChatSession chat, Action<ChatMessage> emit, ChatRunner.TurnActivity commands)

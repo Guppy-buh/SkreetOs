@@ -33,7 +33,8 @@ before sending it private code.
 - `opencode run` can't ask, so there is no "Ask first". SkreetOs never passes `--auto`. In **Allow everything**, `deny` rules in
   your own OpenCode settings still count, and what they set to `ask` is refused.
 - In the two limited modes the project's own OpenCode settings, plugins and MCP servers are off, because those are programs that
-  start whatever the rules say. `AGENTS.md` (or `CLAUDE.md`) still reaches the model. Plugins and MCP servers in your own OpenCode settings do
+  start whatever the rules say. `AGENTS.md` (or `CLAUDE.md`) still reaches the model, unless it's
+  a link that leads out of the project. Plugins and MCP servers in your own OpenCode settings do
   start, and a plugin can replace a tool or change what's allowed: these modes are only as strict as the plugins you installed.
 - Formatters are off in the limited modes, also when your own settings turn them on: they are commands that run after an edit.
 - `.env` files can't be opened in the limited modes, but a text search can still show lines from them.

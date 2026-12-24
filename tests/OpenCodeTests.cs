@@ -251,6 +251,21 @@ static class OpenCodeTests
             var instructions = ConfigOf(Turn(new() { Permission = "edit" })).GetProperty("instructions").EnumerateArray().Select(i => i.GetString()).ToList();
             Check(instructions.Count == 2 && instructions[0].EndsWith("app/AGENTS.md") && instructions[1].EndsWith("repo/CLAUDE.md"), "the project's instructions still count: " + string.Join(", ", instructions));
 
+            var secret = Path.Combine(temp, "secret.txt");
+            File.WriteAllText(secret, "x");
+            var agents = Path.Combine(folder, "AGENTS.md");
+            File.Delete(agents);
+            try
+            {
+                File.CreateSymbolicLink(agents, secret);
+                Check(OpenCodeProvider.Instructions(folder).All(i => !i.Contains("AGENTS.md")), "an AGENTS.md that leads out of the project isn't handed over");
+                File.Delete(agents);
+                File.CreateSymbolicLink(agents, Path.Combine(temp, "repo", "CLAUDE.md"));
+                Check(OpenCodeProvider.Instructions(folder).Count == 2, "one that leads elsewhere in the repository is");
+            }
+            catch (IOException ex) when (OperatingSystem.IsWindows()) { Console.WriteLine("  (links weren't checked: Windows doesn't let this account make them: " + ex.Message.Trim() + ")"); }
+            File.Delete(agents);
+
             var limits = OpenCodeProvider.Rules(true, folder, new[] { extra, "/odd*name" });
             var at = limits.FindIndex(r => r["action"] == "edit" && r["resource"] == "../*" && r["effect"] == "deny");
             Check(at > 0 && limits.FindIndex(r => r["action"] == "edit" && r["resource"] == "../../extra/*" && r["effect"] == "allow") > at, "edits stay in the folder and the extra folders");

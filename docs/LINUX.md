@@ -18,7 +18,7 @@ It targets SteamOS 3 (x86_64, KDE Plasma desktop), and other 64-bit distribution
 | Live approvals for Claude | Terminals |
 | Worktrees, and viewing their changes | The Review page: commit and merge, discard, auto-clean, restore |
 | The orchestrator, NEEDS-YOU items, schedules that already exist or that the orchestrator makes | Session browser, usage, plugins, agent editor, settings pages |
-| Using it from your phone | Opening at sign-in |
+| Using it from your phone, opening files that a chat names, the hub's update status | Opening at sign-in |
 
 A finished task's worktree stays in `~/.local/share/skreetos/worktrees`. Merge its branch and remove it with git:
 

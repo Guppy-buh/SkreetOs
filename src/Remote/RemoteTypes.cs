@@ -129,6 +129,7 @@ namespace SkreetOs
         Task<RemoteChanges> TaskChanges(long taskId);                         // null = no such task, or no worktree
         Task<RemoteDiff> TaskDiff(long taskId, string fileId);                // null = not one of that task's changed files
         Task<IReadOnlyList<RemoteMessage>> AgentMessages(string agentId);     // null = no such agent
+        Task<RemoteFolders> AgentFolders(string agentId) => Task.FromResult<RemoteFolders>(null);   // null = no such agent. Its files: RemoteFiles.cs
         Task<IReadOnlyList<RemotePastChat>> TaskChats(long taskId) => Task.FromResult<IReadOnlyList<RemotePastChat>>(null);   // null = no such task. The last used first
         Task<RemoteTranscript> TaskTranscript(long taskId, string chatId) => Task.FromResult<RemoteTranscript>(null);            // null = not one of that task's chats
         Task<RemoteUsage> Usage() => Task.FromResult(RemoteUsage.None("Usage is not available on this computer"));   // a host that measures none

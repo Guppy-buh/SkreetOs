@@ -57,6 +57,8 @@ try
     Group("Hub update fetch");
     Paths();
     Group("Path");
+    FileLinkTests.Run(temp);
+    Group("Files named in chats");
     ProfileDefaults();
     Group("Profile defaults");
     await ServerChecks.Run(temp);   // a Codex turn: cards, or none when it can edit in folder (PRO-5012)
@@ -842,6 +844,23 @@ async Task Web()
         await Until(() => loop.Do(() => host.Agents.All(a => !a.Busy)).Result, "the worktree's agent to finish");
         var changes = await Ask($"tasks/{Task0(await State(), "Tree").GetProperty("id").GetInt64()}/changes");
         Check(changes.GetRawText().Contains("a.txt"), "Its changes are listed");
+
+        // The files its chat names (src/Remote/RemoteFiles.cs): this chat's own worktree only, and only for a paired page.
+        var ids = (await State()).GetProperty("agents").EnumerateArray().Select(a => (Id: a.GetProperty("id").GetString(), Folder: a.GetProperty("folder").GetString())).ToList();
+        string mine = ids.Single(a => a.Folder == turn.Folder).Id, other = ids.First(a => a.Folder != turn.Folder).Id;
+        File.WriteAllText(Path.Combine(turn.Folder, ".env"), "KEY=TOP-SECRET");
+        var shown = await Ask($"agents/{mine}/file?path=a.txt&line=1");
+        Check(shown.GetProperty("lines")[0].GetString() == "two" && shown.GetProperty("line").GetInt32() == 1, "A file of its worktree: " + shown);
+        await Ask($"agents/{mine}/file?path=" + Uri.EscapeDataString(Path.Combine(turn.Folder, "a.txt")));
+        await Ask($"agents/{mine}/file?path=" + Uri.EscapeDataString(Path.Combine(repo, "a.txt")), expect: 403);
+        await Ask($"agents/{mine}/file?path=.env", expect: 403);
+        await Ask($"agents/{mine}/file?path=.git", expect: 403);
+        await Ask($"agents/{other}/file?path=" + Uri.EscapeDataString(Path.Combine(turn.Folder, "a.txt")), expect: 403);
+        await Ask("agents/0123456789abcdef0123456789abcdef/file?path=a.txt", expect: 404);   // as another computer's chat is named
+        var links = await Ask($"agents/{mine}/links", new { paths = new[] { "a.txt", ".env", "../a.txt", "gone.txt" } });
+        Check(links.GetProperty("paths").EnumerateArray().Select(p => p.GetString()).SequenceEqual(new[] { "a.txt" }), "Only what can be shown is linked: " + links);
+        using (var stranger = new HttpClient { BaseAddress = new Uri(site) })
+            Check((int)(await stranger.GetAsync($"/api/agents/{mine}/file?path=a.txt")).StatusCode == 401, "Not without pairing");
         Check(File.ReadAllText(Path.Combine(repo, "a.txt")).Trim() == "one", "Your own checkout isn't touched");
     }
     finally { await server.StopAsync(); stop.Cancel(); }

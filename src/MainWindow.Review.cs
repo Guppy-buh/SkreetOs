@@ -24,17 +24,21 @@ namespace SkreetOs
         string reviewTasksSig = "", reviewFilesSig = "", reviewDiffSig = "";
         bool reviewBusy;                    // a git call for the page is running
         bool reviewActing;                  // a merge or discard is running
+        bool reviewAgain;                   // a file was picked from a chat while a refresh ran
+        int reviewLine;                     // the line to show of it, once
         readonly Dictionary<long, (int Files, int Added, int Removed)> reviewTotals = new();
         DateTime mergeArmed, discardArmed;  // the first click of a two-click action
 
         void NavReview_Click(object sender, RoutedEventArgs e) => OpenReview(null);
 
-        // Opens the Review page, on a task if given.
-        void OpenReview(TaskItem task)
+        // Opens the Review page, on a task if given, and on one of its changed files (a chat's link: MainWindow.FileLinks.cs).
+        void OpenReview(TaskItem task, string file = null, int line = 0)
         {
             CloseDrawer();
             if (task != null) CloseReviewPlan();
-            if (task != null && reviewTaskId != task.Id) { reviewTaskId = task.Id; reviewFile = null; reviewFilesSig = reviewDiffSig = ""; }
+            reviewLine = 0;
+            if (task != null && reviewTaskId != task.Id) { reviewTaskId = task.Id; reviewFile = null; ShowDiff(null, null); reviewFilesSig = reviewDiffSig = ""; }
+            if (file != null) { reviewFile = file; reviewLine = line; reviewFilesSig = reviewDiffSig = ""; reviewAgain = reviewBusy; }
             Tabs.SelectedItem = ReviewTab;
             reviewTasksSig = "";
             RefreshReview();
@@ -56,16 +60,16 @@ namespace SkreetOs
                 if (reviewTaskId == null || ReviewTask == null)
                 {
                     reviewTaskId = tasks.FirstOrDefault()?.Id;
-                    reviewFile = null; reviewFilesSig = reviewDiffSig = "";
+                    reviewFile = null; reviewFilesSig = reviewDiffSig = ""; reviewLine = 0;
                 }
                 var task = ReviewTask;
                 if (task != null && Directory.Exists(task.Worktree ?? "") && task.BaseCommit != null)
                 {
                     var changes = await Task.Run(() => Git.Changes(task.Worktree, task.BaseCommit));
-                    if (task.Id != reviewTaskId) return;   // you picked another task meanwhile
+                    if (task.Id != reviewTaskId || reviewAgain) return;   // you picked another task or file meanwhile
                     reviewChanges = changes;
                     reviewTotals[task.Id] = (changes.Count, changes.Sum(c => c.Added), changes.Sum(c => c.Removed));
-                    if (reviewFile == null || !changes.Any(c => c.Path == reviewFile)) { reviewFile = changes.FirstOrDefault()?.Path; reviewDiffSig = ""; }
+                    if (reviewFile == null || !changes.Any(c => c.Path == reviewFile)) { reviewFile = changes.FirstOrDefault()?.Path; reviewDiffSig = ""; reviewLine = 0; }
                     var file = changes.FirstOrDefault(c => c.Path == reviewFile);
                     if (file != null)
                     {
@@ -78,7 +82,11 @@ namespace SkreetOs
                 RenderReview();
             }
             catch (Exception ex) { ShowReviewMessage("Couldn't read the changes: " + ex.Message, error: true); }
-            finally { reviewBusy = false; }
+            finally
+            {
+                reviewBusy = false;
+                if (reviewAgain) { reviewAgain = false; RefreshReview(); }
+            }
         }
 
         void RenderReview()
@@ -145,7 +153,7 @@ namespace SkreetOs
             {
                 CloseReviewPlan();
                 if (reviewTaskId == t.Id) return;
-                reviewTaskId = t.Id; reviewFile = null; reviewFilesSig = reviewDiffSig = ""; mergeArmed = discardArmed = default;
+                reviewTaskId = t.Id; reviewFile = null; reviewLine = 0; reviewFilesSig = reviewDiffSig = ""; mergeArmed = discardArmed = default;
                 ShowReviewMessage(null);
                 ShowDiff(null, null);
                 RefreshReview();
@@ -188,7 +196,7 @@ namespace SkreetOs
             {
                 CloseReviewPlan();
                 if (reviewFile == c.Path) return;
-                reviewFile = c.Path; reviewDiffSig = ""; reviewFilesSig = "";
+                reviewFile = c.Path; reviewDiffSig = ""; reviewFilesSig = ""; reviewLine = 0;
                 RefreshReview();
             };
             return border;
@@ -206,7 +214,16 @@ namespace SkreetOs
             if (lines.Length > MaxDiffLines) items.Add(new DiffLine($"… {lines.Length - MaxDiffLines} more lines not shown", "meta"));
             var offset = FindScroll(ReviewDiff)?.VerticalOffset ?? 0;
             ReviewDiff.ItemsSource = items;
-            if (offset > 0) Dispatcher.BeginInvoke(new Action(() => FindScroll(ReviewDiff)?.ScrollToVerticalOffset(offset)), System.Windows.Threading.DispatcherPriority.Loaded);
+            if (reviewLine > 0)
+            {
+                int row = Git.DiffRow(items, reviewLine);
+                reviewLine = 0;
+                if (row >= 0) Dispatcher.BeginInvoke(new Action(() =>   // every row is as high as the next
+                {
+                    if (FindScroll(ReviewDiff) is ScrollViewer sv) sv.ScrollToVerticalOffset(Math.Max(0, sv.ExtentHeight * row / items.Count - sv.ViewportHeight / 3));
+                }), System.Windows.Threading.DispatcherPriority.Loaded);
+            }
+            else if (offset > 0) Dispatcher.BeginInvoke(new Action(() => FindScroll(ReviewDiff)?.ScrollToVerticalOffset(offset)), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         void ShowReviewMessage(string text, bool error = false)

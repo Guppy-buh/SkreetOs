@@ -251,6 +251,27 @@ namespace SkreetOs
             }
         }
 
+        // Where line of the new file is in its diff: that row, the next one the diff shows, or its last. -1 when it shows none.
+        public static int DiffRow(IReadOnlyList<DiffLine> rows, int line)
+        {
+            int at = 0, last = -1;
+            bool counting = false;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].Kind == "hunk")
+                {
+                    var m = System.Text.RegularExpressions.Regex.Match(rows[i].Text, @"^@@ -\S+ \+(\d+)");
+                    counting = m.Success && int.TryParse(m.Groups[1].Value, out at) && at > 0;   // +0,0: the file is gone
+                }
+                else if (counting && rows[i].Kind is "add" or "ctx")
+                {
+                    last = i;
+                    if (at++ >= line) return i;
+                }
+            }
+            return last;
+        }
+
         // Commits everything in a worktree (new files too). Returns null when done or there was nothing to commit.
         public static string CommitAll(string worktree, string message)
         {

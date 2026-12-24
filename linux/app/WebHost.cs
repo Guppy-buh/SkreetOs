@@ -350,6 +350,9 @@ namespace SkreetOs
             return (IReadOnlyList<RemoteMessage>)a.Chat.Messages.TakeLast(ShownMessages).Select(TaskChats.Message).ToList();
         });
 
+        Task<RemoteFolders> IRemoteHost.AgentFolders(string agentId) =>
+            loop.Do(() => AgentById(agentId) is Agent a ? new RemoteFolders(a.Folder, a.TaskId is long id ? TaskById(id)?.Worktree : null) : null);
+
         // ---------------- a task's earlier chats (src/TaskChats.cs) ----------------
         // Its history on disk is read off the main loop, by one reader at a time (it keeps a list of sessions).
         readonly SyncChats.Transcripts histories = new(() => App.Config);

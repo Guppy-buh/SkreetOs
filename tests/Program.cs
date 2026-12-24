@@ -158,6 +158,16 @@ if (args.Contains("--others"))
     return;
 }
 
+if (args.Contains("--file-links"))
+{
+    using var scratch = new ScratchFolder();
+    FileLinkTests.Run(scratch.Path);
+    await FileLinkViewTests.Run(scratch.Path);
+    ChatPaneIdTests.Run(scratch.Path, () => FileLinkViewTests.Messages(scratch.Path));
+    Console.WriteLine("File link checks passed.");
+    return;
+}
+
 if (args.Contains("--chat-scroll"))
 {
     ChatScrollTests.Run();
@@ -342,7 +352,7 @@ using (var store = new SkreetStore(Path.Combine(temp.Path, "db", "skreetos.db"))
     Check(SkreetStore.PrefixFor(@"C:\x\1-2") == "TSK" && SkreetStore.PrefixFor(@"C:\x\kairos-ide") == "KAI", "Prefixes");
 }
 using (var reopened = new SkreetStore(Path.Combine(temp.Path, "db", "skreetos.db")))
-    Check(reopened.Db.Query("SELECT 1 FROM tasks").Count == 3, "Data survives reopening");
+    Check(reopened.Db.Query("SELECT 1 FROM tasks WHERE key LIKE 'AGE-%'").Count == 3, "Data survives reopening");
 Console.WriteLine("Store checks passed.");
 
 // ---------------- Phase 2: task queue (Store.Tasks.cs) ----------------
@@ -419,6 +429,7 @@ TurnProbeTests.Run(temp.Path); Console.WriteLine("Turn probe checks passed.");
 ThemeTests.Run(); Console.WriteLine("Theme checks passed.");
 UiExtrasTests.Run(temp.Path); Console.WriteLine("Interface extras checks passed.");
 VoiceTests.Run(); Console.WriteLine("Voice checks passed.");
+FileLinkTests.Run(temp.Path); Console.WriteLine("File link checks passed.");
 CatTests.Run(); Console.WriteLine("Cat checks passed.");
 ConPtyTests.Run(temp.Path); Console.WriteLine("ConPTY checks passed.");
 TerminalTests.Run(); Console.WriteLine("Terminal emulator checks passed.");
@@ -730,7 +741,8 @@ if (args.Contains("--live-hooks"))
 // Live: Phase 5 approvals and the orchestrator's schema against the real CLIs (tests\LiveApprovals.cs).
 if (args.Contains("--live-approvals")) await LiveApprovals.Run(temp.Path, args.Contains("--orchestrator-only"));
 
-ChatPaneIdTests.Run(temp.Path); Console.WriteLine("Chat pane id checks passed.");
+await FileLinkViewTests.Run(temp.Path);
+ChatPaneIdTests.Run(temp.Path, () => FileLinkViewTests.Messages(temp.Path)); Console.WriteLine("Chat pane id and file link view checks passed.");
 
 // part: owner, copies, records1, records2, chats, commands, peers or usage, which don't depend on each other. Null: all of them.
 static async Task RecordChecks(string folder, string part = null)

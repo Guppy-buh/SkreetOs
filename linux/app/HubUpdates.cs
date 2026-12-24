@@ -79,7 +79,7 @@ internal static class HubUpdates
         return null;
     }
 
-    static async Task<string> Poll(Process child, string root, string current, string rejected, CancellationToken stop)
+    static async Task<string> Poll(Process child, string root, string current, string rejected, UpdateReporter report, CancellationToken stop)
     {
         async Task<bool> Idle(string command)
         {
@@ -107,41 +107,60 @@ internal static class HubUpdates
         }
 
         return await Poll(root, NextPoll, Idle,
-            source => MainUpdates.FetchAsync(source, current ?? MainUpdates.InstalledRevision, stop, rejected), stop);
+            source => MainUpdates.FetchAsync(source, current ?? MainUpdates.InstalledRevision, stop, rejected), stop, report);
     }
 
     internal static async Task<string> Poll(string root, Func<Task<bool>> nextPoll, Func<string, Task<bool>> Idle,
-        Func<string, Task<string>> fetch, CancellationToken stop)
+        Func<string, Task<string>> fetch, CancellationToken stop, UpdateReporter report = null, Func<string, CancellationToken, Task> build = null)
     {
+        report ??= new UpdateReporter(_ => { });
+        build ??= (source, token) => MainUpdates.RunAsync(
+            new ProcessStartInfo("bash") { WorkingDirectory = source, ArgumentList = { "run-linux.sh", "--build" } }, token);
         string candidate = null;
         while (await nextPoll())
         {
-            if (!await Idle("check")) continue;
+            if (!await Idle("check")) { report.Busy(); continue; }
             if (candidate == null)
             {
                 var source = Path.Combine(root, Guid.NewGuid().ToString("N"));
+                bool building = false;
                 try
                 {
+                    report.Checking();
                     var sha = await fetch(source);
-                    if (sha == null || !File.Exists(Path.Combine(source, "linux", "app", "HubUpdates.cs")) ||
-                        !await Idle("check")) continue;
+                    if (sha == null) { report.Set(UpdateState.UpToDate); continue; }
+                    if (!File.Exists(Path.Combine(source, "linux", "app", "HubUpdates.cs")))
+                    {
+                        report.Set(UpdateState.Failed, UpdateProblem.Incompatible);
+                        continue;
+                    }
+                    if (!await Idle("check")) { report.Set(UpdateState.Waiting); continue; }
+                    building = true;
+                    report.Set(UpdateState.Building);
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
                     timeout.CancelAfter(TimeSpan.FromMinutes(20));
-                    var build = new ProcessStartInfo("bash") { WorkingDirectory = source, ArgumentList = { "run-linux.sh", "--build" } };
-                    await MainUpdates.RunAsync(build, timeout.Token);
+                    await build(source, timeout.Token);
                     var release = Path.Combine(root, sha);
                     if (Directory.Exists(release)) Directory.Delete(release, true);
                     Directory.Move(Path.Combine(source, "linux", "dist"), release);
                     candidate = sha;
                 }
-                catch (Exception) when (!stop.IsCancellationRequested) { Console.Error.WriteLine("Hub update preparation failed. Retrying later."); }
+                catch (Exception ex) when (!stop.IsCancellationRequested)
+                {
+                    report.Set(UpdateState.Failed, UpdateStatus.ProblemOf(ex, building));
+                    Console.Error.WriteLine("Hub update preparation failed. Retrying later.");
+                }
                 finally
                 {
                     try { if (Directory.Exists(source)) Directory.Delete(source, true); }
                     catch (Exception) { Console.Error.WriteLine("Could not clean up update source."); }
                 }
             }
-            if (candidate != null) await Idle("swap");
+            if (candidate != null)
+            {
+                report.Set(UpdateState.Waiting);   // until the hub is idle and hands over
+                await Idle("swap");
+            }
         }
         return candidate;
     }
@@ -171,7 +190,10 @@ internal static class HubUpdates
         }
 
         string rejected = null;
+        var statusFile = UpdateStatus.FileIn(root);
+        var report = new UpdateReporter(s => s.Save(statusFile), UpdateStatus.Load(statusFile)?.CheckedUtc);
         var worker = await Launch(current);
+        report.Set(UpdateState.Unknown);
         while (worker != null)
         {
             string candidate;
@@ -180,7 +202,7 @@ internal static class HubUpdates
                 worker.StandardInput.WriteLine("accept");
                 try
                 {
-                    candidate = await Poll(worker, root, current, rejected, stop.Token);
+                    candidate = await Poll(worker, root, current, rejected, report, stop.Token);
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested)
                 {
@@ -199,6 +221,7 @@ internal static class HubUpdates
                 trial.Dispose();
             });
             rejected = current == candidate ? null : candidate;
+            if (rejected == null) report.Set(UpdateState.UpToDate); else report.Set(UpdateState.Failed, UpdateProblem.DidNotStart);
             if (current != candidate) Console.Error.WriteLine("Update failed. Returning to the previous hub.");
             var obsolete = current == candidate ? previous : candidate;
             if (obsolete != null)

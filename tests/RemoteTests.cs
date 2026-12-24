@@ -445,8 +445,8 @@ internal static class RemoteTests
             }
             Check(stream.Content.Headers.ContentType.MediaType == "text/event-stream", "Event stream");
             var first = new List<string>();
-            for (int i = 0; i < 6; i++) first.Add((await Event()).Name);
-            Check(first.SequenceEqual(new[] { "tasks", "agents", "needs", "approvals", "orchestrator", "options" }), "First batch: " + string.Join(",", first));
+            for (int i = 0; i < 7; i++) first.Add((await Event()).Name);
+            Check(first.SequenceEqual(new[] { "tasks", "agents", "needs", "approvals", "orchestrator", "update", "options" }), "First batch: " + string.Join(",", first));
             host.Title = "Renamed";
             var next = await Event();
             Check(next.Name == "tasks" && next.Data.Contains("Renamed"), "Only the changed part is sent: " + next.Name);

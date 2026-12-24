@@ -28,6 +28,7 @@
     <Compile Include="../../tests/SyncCommandsTests.cs" Link="SyncCommandsTests.cs" />
     <Compile Include="../../tests/SyncPeersTests.cs" Link="SyncPeersTests.cs" />
     <Compile Include="../../tests/SyncUsageTests.cs" Link="SyncUsageTests.cs" />
+    <Compile Include="../../tests/UpdateStatusTests.cs" Link="UpdateStatusTests.cs" />
     <Compile Include="../../tests/ServerChecks.cs" Link="ServerChecks.cs" />
     <!-- Core logic that builds on Linux too: the orchestrator and the New task launch queue (SKR-5006). -->
     <Compile Include="../../tests/OrchestratorTests.cs" Link="OrchestratorTests.cs" />

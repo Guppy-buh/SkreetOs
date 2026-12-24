@@ -1565,6 +1565,15 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
+                        <!-- The running version and its automatic updates (MainWindow.Updates.cs) -->
+                        <Border Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,6,0,4">
+                            <StackPanel>
+                                <TextBlock Text="Updates" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <TextBlock x:Name="UpdateLabel" AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock x:Name="UpdateDetail" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,2,0,0" Visibility="Collapsed"/>
+                                <TextBlock x:Name="UpdateFacts" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
                         <Border Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,6,0,0">
                             <StackPanel>
                                 <TextBlock Text="App settings" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>

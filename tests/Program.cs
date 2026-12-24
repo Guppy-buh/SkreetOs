@@ -40,6 +40,12 @@ if (args.Contains("--profiles"))
             throw new InvalidOperationException("Update credential reading failed");
         Console.WriteLine("Update credential checks passed.");
     }
+    using (var scratch = new ScratchFolder())
+    {
+        UpdateStatusTests.Run(scratch.Path);
+        await WindowsUpdateTests.Run(scratch.Path);
+        Console.WriteLine("Update status and running terminal checks passed.");
+    }
     if (args.Contains("--main-updates")) return;
 }
 
@@ -342,7 +348,7 @@ using (var store = new SkreetStore(Path.Combine(temp.Path, "db", "skreetos.db"))
     Check(SkreetStore.PrefixFor(@"C:\x\1-2") == "TSK" && SkreetStore.PrefixFor(@"C:\x\kairos-ide") == "KAI", "Prefixes");
 }
 using (var reopened = new SkreetStore(Path.Combine(temp.Path, "db", "skreetos.db")))
-    Check(reopened.Db.Query("SELECT 1 FROM tasks").Count == 3, "Data survives reopening");
+    Check(reopened.Db.Query("SELECT 1 FROM tasks WHERE project_id = (SELECT MIN(id) FROM projects)").Count == 3, "Data survives reopening");
 Console.WriteLine("Store checks passed.");
 
 // ---------------- Phase 2: task queue (Store.Tasks.cs) ----------------

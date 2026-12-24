@@ -368,6 +368,36 @@ namespace SkreetOs
             }
         }
 
+        // The names of the programs the shell itself started that are still running, like "node.exe". Empty at a prompt.
+        // Only direct children: a command the shell waits for always is one, while what a finished command left behind (a
+        // compiler's build server, Git's file watcher) isn't. They must also be in the job, which rules out a stranger whose
+        // long-gone parent had this shell's id. When Windows won't say, there may be something, so it counts.
+        public IReadOnlyList<string> Running()
+        {
+            if (disposed || ProcessId == 0 || (job == null && exited)) return Array.Empty<string>();
+            using var all = Native.CreateToolhelp32Snapshot(Native.TH32CS_SNAPPROCESS, 0);
+            var entry = new Native.PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<Native.PROCESSENTRY32W>() };
+            if (all.IsInvalid || !Native.Process32FirstW(all, ref entry)) return new[] { "a program" };
+            var names = new List<string>();
+            do
+            {
+                if (entry.th32ParentProcessID != (uint)ProcessId || entry.cntThreads == 0 || IsConsoleHost(entry.szExeFile)) continue;
+                if (IsMine(entry.th32ProcessID)) names.Add(entry.szExeFile);
+            } while (Native.Process32NextW(all, ref entry));
+            return names;
+        }
+
+        static bool IsConsoleHost(string exe) =>
+            exe.Equals("conhost.exe", StringComparison.OrdinalIgnoreCase) || exe.Equals("OpenConsole.exe", StringComparison.OrdinalIgnoreCase);
+
+        bool IsMine(uint pid)
+        {
+            using var p = Native.OpenProcess(Native.PROCESS_QUERY_LIMITED_INFORMATION | Native.SYNCHRONIZE, false, pid);
+            if (p.IsInvalid) return Marshal.GetLastWin32Error() != Native.ERROR_INVALID_PARAMETER;   // that one means it just ended
+            if (Native.WaitForSingleObject(p, 0) == 0) return false;
+            return job == null || !Native.IsProcessInJob(p, job, out bool inside) || inside;
+        }
+
         public void Dispose()
         {
             if (disposed) return;
@@ -491,6 +521,36 @@ namespace SkreetOs
                 public UIntPtr PeakProcessMemoryUsed;
                 public UIntPtr PeakJobMemoryUsed;
             }
+
+            public const uint TH32CS_SNAPPROCESS = 2;
+            public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000, SYNCHRONIZE = 0x00100000;
+            public const int ERROR_INVALID_PARAMETER = 87;
+
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            public struct PROCESSENTRY32W
+            {
+                public uint dwSize, cntUsage, th32ProcessID;
+                public UIntPtr th32DefaultHeapID;
+                public uint th32ModuleID, cntThreads, th32ParentProcessID;
+                public int pcPriClassBase;
+                public uint dwFlags;
+                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+            }
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            public static extern SafeFileHandle CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+            [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+            public static extern bool Process32FirstW(SafeFileHandle hSnapshot, ref PROCESSENTRY32W lppe);
+
+            [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+            public static extern bool Process32NextW(SafeFileHandle hSnapshot, ref PROCESSENTRY32W lppe);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            public static extern SafeProcessHandle OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            public static extern bool IsProcessInJob(SafeProcessHandle hProcess, SafeJobHandle hJob, out bool result);
 
             [DllImport("kernel32.dll", SetLastError = true)]
             public static extern bool CreatePipe(out SafeFileHandle hReadPipe, out SafeFileHandle hWritePipe, IntPtr lpPipeAttributes, int nSize);

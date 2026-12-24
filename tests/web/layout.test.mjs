@@ -20,7 +20,7 @@ test('it opens on Agents, also after pairing', () => {
 
 test('on startup it drops the page a reload or the Home Screen app brings back, keeping only a pairing link', () => {
   const end = app.slice(app.lastIndexOf("navigator.serviceWorker.register"));
-  assert.match(end, /if \(!location\.hash\.startsWith\('#pair='\)\) history\.replaceState\(null, '', '#agents'\);\nstart\(\);\s*$/);
+  assert.match(end, /if \(!location\.hash\.startsWith\('#pair='\)\) history\.replaceState\(null, '', '#agents'\);\r?\nstart\(\);\s*$/);
 });
 
 test('the button at the top of a list starts a new task, not a new agent', () => {
@@ -60,6 +60,17 @@ test("the orchestrator's computers and Clear chat stay in sight in a long chat, 
   assert.match(own, /nodes: \[\s*planBar\(ownUid\(\), clearOwn\(o\)\)/);
   assert.match(other, /nodes: \[\s*planBar\(uid, clearOther\(c\)\)/);
   assert.match(read('style.css'), /\.plan-bar \{ position: sticky; top: -4px;/);
+});
+
+test('the usage page shows the version and update status, live and as text only', () => {
+  const from = app.indexOf('function updateCard(u)'), code = app.slice(from, app.indexOf('// ---------------- usage', from));
+  const h = (what, props, ...children) => ({ what, text: children.flat(Infinity).filter(Boolean).map(c => c.text ?? c).join(' ') });
+  const card = new Function('h', 'hub', 'agoText', code + '; return updateCard;')((...a) => h(...a), true, at => 'ago ' + at);
+  assert.equal(card(null), null);
+  const failed = card({ version: '1.0.0 (abcdef1)', state: 'Failed', label: 'Update failed', detail: 'It took too long.', checkedUtc: 'T' });
+  assert.equal(failed.text, "This hub's SkreetOs Version 1.0.0 (abcdef1) Last update check ago T Updates Update failed It took too long.");
+  assert.match(card({ version: '1', state: 'Off', label: 'Automatic updates are off', detail: '', checkedUtc: null }).text, /none yet Updates Automatic updates are off$/);
+  assert.match(app, /tab: 'usage', parts: \['computers', 'update'\]/);
 });
 
 test("a live update waits while you type or dictate in a field on the page, and is drawn once you leave it", async () => {

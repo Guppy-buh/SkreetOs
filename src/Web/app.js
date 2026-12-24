@@ -4,7 +4,7 @@
 
 const $ = id => document.getElementById(id);
 const main = $('main'), composer = $('composer'), box = $('text');
-const state = { tasks: [], agents: [], needs: [], approvals: [], orchestrator: { messages: [] }, options: { folders: [], providers: [] },
+const state = { tasks: [], agents: [], needs: [], approvals: [], orchestrator: { messages: [] }, options: { folders: [], providers: [] }, update: null,
   computers: [], otherTasks: [], otherChats: [], otherNeeds: [], otherApprovals: [], commands: [] };
 const columns = { Backlog: 'Backlog', InProgress: 'In progress', Qa: 'QA', Resolved: 'Resolved', Cancelled: 'Cancelled' };
 const attached = {};          // files added to the unsent message per view (`new` for a new agent), uploading or uploaded
@@ -284,6 +284,15 @@ async function loadDiff(id, file) {
   const want = diff = { id, file };
   try { want.data = await api(`${taskPath(id)}/diff?file=${encodeURIComponent(file)}`); } catch (e) { want.problem = e.message; }
   if (diff === want && view.name === 'diff') redraw();
+}
+
+// The version this SkreetOs runs and how its automatic updates are doing (UpdateStatus.cs). Part of the live state.
+function updateCard(u) {
+  return u && h('div.card', null, h('h3', null, hub ? "This hub's SkreetOs" : 'SkreetOs here'),
+    h('div.usage-row', null, h('span', null, 'Version'), h('span', null, u.version)),
+    h('div.usage-row', null, h('span', null, 'Last update check'), u.checkedUtc ? agoText(u.checkedUtc) : h('span', null, 'none yet')),
+    h('div.usage-row', null, h('span', null, 'Updates'), h('span' + ({ Failed: '.dot.Error', Building: '.dot.Working' }[u.state] || ''), null, u.label)),
+    u.detail && h('p.usage-note', null, u.detail));
 }
 
 // ---------------- usage ----------------
@@ -971,14 +980,15 @@ const views = {
     if (usageDue()) loadUsage();
     const u = usage, pcs = u.pcs || [], here = state.computers.find(c => c.here);
     return {
-      title: 'Usage', tab: 'usage', parts: ['computers'],
+      title: 'Usage', tab: 'usage', parts: ['computers', 'update'],
       action: { label: 'Refresh', busy: u.loading, run: () => { loadUsage(); redraw(); } },
       nodes: [
         pcs.length > 0 && h('h2.usage-group', null, h('span.dot.Online', null, here?.name || 'This computer'), h('span.end', null, hub ? 'This hub' : 'This PC')),
         u.own ? usageCards(u.own, !pcs.length) : u.ownProblem && h('p.problem', { role: 'alert' }, u.ownProblem),
         u.pcsProblem && h('p.problem', { role: 'alert' }, u.pcsProblem),
         pcs.map(p => [usageHead(computer(p.computer) || p), usageCards(p.usage || {}, false)]),
-        !u.own && !u.ownProblem && spinner('Reading usage…')
+        !u.own && !u.ownProblem && spinner('Reading usage…'),
+        updateCard(state.update)
       ]
     };
   },

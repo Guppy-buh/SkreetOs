@@ -25,6 +25,7 @@ namespace SkreetOs
     //   Claude:  claude auth status --json   {"loggedIn": true, …}
     //   Codex:   codex login status          "Logged in using …" / "Not logged in"
     //   Gemini:  has no such command, so it's Unknown.
+    //   OpenCode: opencode auth list         a JSON list of the providers connected in it, by sign-in or by variable
     // These commands can also print an email address, organisation or masked key. Only the yes/no is read: their output is
     // never kept, logged or shown, and SkreetOs never opens the CLIs' credential files.
     public static class ProviderStatus
@@ -60,6 +61,8 @@ namespace SkreetOs
                     psi = HelperModels.Start(EccTools.FindNode());
                     foreach (var a in new[] { ChatRunner.CodexScript(), "login", "status" }) psi.ArgumentList.Add(a);
                     return psi;
+                case "opencode":
+                    return OpenCodeProvider.Command("auth", "list", "--format", "json");
                 default:
                     return null;
             }
@@ -79,7 +82,8 @@ namespace SkreetOs
                 var all = Task.WhenAll(output, errors, p.WaitForExitAsync());
                 await all.WaitAsync(timeout);
                 var state = Read(id, p.ExitCode, output.Result, errors.Result);
-                return state == SignIn.Unknown ? NoAnswer : new ProviderState(state, null);
+                return state == SignIn.Unknown ? NoAnswer : new ProviderState(state, id == "opencode" && state == SignIn.SignedOut
+                    ? "No provider is connected in it. Only its own free models and ones from its settings file can answer." : null);
             }
             catch (TimeoutException)
             {
@@ -109,6 +113,18 @@ namespace SkreetOs
                 var text = output + "\n" + errors;   // Codex has used both
                 if (LoggedOut.IsMatch(text)) return SignIn.SignedOut;
                 return exitCode == 0 && LoggedIn.IsMatch(text) ? SignIn.SignedIn : SignIn.Unknown;
+            }
+            if (id == "opencode" && exitCode == 0)
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(output ?? "");
+                    if (doc.RootElement.ValueKind != JsonValueKind.Array) return SignIn.Unknown;
+                    if (doc.RootElement.GetArrayLength() == 0) return SignIn.SignedOut;
+                    foreach (var one in doc.RootElement.EnumerateArray())
+                        if (Util.Has(one, "connections", out var c) && c.ValueKind == JsonValueKind.Array && c.GetArrayLength() > 0) return SignIn.SignedIn;
+                }
+                catch (JsonException) { }
             }
             return SignIn.Unknown;
         }

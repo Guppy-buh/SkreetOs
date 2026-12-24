@@ -1,6 +1,16 @@
 using SkreetOs;
 
+if (OpenCodeTests.IsFakeCli) Environment.Exit(OpenCodeTests.FakeCli(args));   // started by OpenCodeTests as its OpenCode
+
 Profiles.UseForTests(Profile.Personal);   // ProfileTests.cs tries both; everything else just needs one
+
+if (args.Contains("--opencode") || args.Contains("--opencode-live"))
+{
+    using var scratch = new ScratchFolder();
+    if (args.Contains("--opencode-live")) await OpenCodeLive.Run(scratch.Path); else await OpenCodeTests.Run(scratch.Path, ProviderStatusTests.OpenCode);
+    Console.WriteLine("OpenCode checks passed.");
+    return;
+}
 
 if (args.Contains("--profiles"))
 {
@@ -603,7 +613,7 @@ if (Git.Available)
 else Console.WriteLine("Git not installed: worktree checks skipped.");
 
 // ---------------- Phase 1: providers (Providers.cs) ----------------
-Check(Providers.All.Select(p => p.Id).SequenceEqual(new[] { "claude", "codex", "gemini" }), "Provider list");
+Check(Providers.All.Select(p => p.Id).SequenceEqual(new[] { "claude", "codex", "gemini", "opencode" }), "Provider list");
 Check(ChatRunner.Availability("nope") != null && Providers.All.All(p => ChatRunner.Availability(p.Id) == p.Availability()), "Availability passes through (null = ready)");
 if (ChatRunner.ClaudeExe() != null) Check(ChatRunner.Availability("claude") == null, "Claude ready");
 foreach (var p in Providers.All)
@@ -656,6 +666,7 @@ if (ChatRunner.Availability("gemini") == null)
     Check(unattended.StartInfo.ArgumentList.Contains("plan") && !unattended.StartInfo.ArgumentList.Contains("yolo"), "Unattended Gemini is plan-only");
 }
 else Console.WriteLine("Gemini CLI not installed: " + ChatRunner.Availability("gemini"));
+await OpenCodeTests.Run(temp.Path, ProviderStatusTests.OpenCode);
 Console.WriteLine("Provider checks passed.");
 
 // ---------------- Phase 1: status hooks and helper models ----------------

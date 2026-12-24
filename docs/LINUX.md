@@ -14,7 +14,7 @@ It targets SteamOS 3 (x86_64, KDE Plasma desktop), and other 64-bit distribution
 
 | Works | Only on Windows |
 |---|---|
-| Tasks, agents (Claude, Codex, Gemini), stop, queued messages, files | Voice, the pixel cat, themes |
+| Tasks, agents (Claude, Codex, Gemini, OpenCode), stop, queued messages, files | Voice, the pixel cat, themes |
 | Live approvals for Claude | Terminals |
 | Worktrees, and viewing their changes | The Review page: commit and merge, discard, auto-clean, restore |
 | The orchestrator, NEEDS-YOU items, schedules that already exist or that the orchestrator makes | Session browser, usage, plugins, agent editor, settings pages |
@@ -330,8 +330,9 @@ Steam Machine:
 | Claude Code | `curl -fsSL https://claude.ai/install.sh \| bash` | run `claude` and follow it |
 | Codex | `npm install -g @openai/codex` | run `codex` and follow it |
 | Gemini | `npm install -g @google/gemini-cli` | run `gemini` and follow it |
+| OpenCode 2 | `curl -fsSL https://opencode.ai/install \| bash` | run `opencode --standalone auth login` and follow it (Work: see [OPENCODE.md](OPENCODE.md)) |
 
-Don't copy `~/.claude`, `~/.codex`, `~/.gemini` or any key file from the PC. `bash run-linux.sh --check` shows what
+Don't copy `~/.claude`, `~/.codex`, `~/.gemini`, `~/.local/share/opencode` or any key file from the PC. `bash run-linux.sh --check` shows what
 SkreetOs finds.
 
 ## 6. Run it

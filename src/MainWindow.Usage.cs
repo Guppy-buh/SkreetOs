@@ -122,7 +122,7 @@ namespace SkreetOs
             else tokens.Children.Add(table);
             var spent = panes.Sum(p => p.Chat.CostUsd);
             if (spent > 0)
-                tokens.Children.Add(new TextBlock { Text = $"SkreetOs chat panes since launch: ≈ ${spent:0.00} (as reported by Claude Code)", Foreground = muted, FontSize = 12, Margin = new Thickness(0, 6, 0, 0) });
+                tokens.Children.Add(new TextBlock { Text = $"SkreetOs chat panes since launch: ≈ ${spent:0.00} (as reported by Claude Code and OpenCode)", Foreground = muted, FontSize = 12, Margin = new Thickness(0, 6, 0, 0) });
 
             // ---- tokens per day, last 14 days ----
             var daily = Card("Daily tokens", "Last 14 days. Hover a bar for the exact count.");

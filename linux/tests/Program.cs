@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using SkreetOs;
 
+if (OpenCodeTests.IsFakeCli) return OpenCodeTests.FakeCli(args);   // started by OpenCodeTests as its OpenCode
+
 // Everything goes in a throwaway folder, set before anything else in SkreetOs is used. No real agent CLI is started.
 var temp = Path.Combine(Path.GetTempPath(), "skreetos-linux-tests-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(temp);
@@ -74,6 +76,8 @@ try
     Group("Profile defaults");
     await ServerChecks.Run(temp);   // a Codex turn: cards, or none when it can edit in folder (PRO-5012)
     Group("Codex requests");
+    await OpenCodeTests.Run(temp);
+    Group("OpenCode");
     SyncTests.Run();
     await ProfileTests.Run(temp);
     Group("Profile");

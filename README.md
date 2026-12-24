@@ -26,7 +26,8 @@ Built with WPF on .NET 10.
 ## Features
 
 ### Chat panes
-- Each pane runs **Claude Code**, **Codex** or **Gemini CLI**. Pick one from the pane's model menu.
+- Each pane runs **Claude Code**, **Codex**, **Gemini CLI** or **OpenCode**. Pick one from the pane's model menu.
+- **OpenCode** (version 2) uses whichever providers you connected inside it, OpenRouter included; their models are under **More models** in the same menu. It has three modes: **Read-only**, **Can edit in folder** (no commands) and **Allow all** (no checks). It can't ask you during a chat, so there is no "Ask first". Details: [docs/OPENCODE.md](docs/OPENCODE.md).
 - Codex chats default to **GPT-6.3 Astra** with **medium** reasoning effort.
 - Panes show live status, such as working, done or **Needs you**, reported by Claude Code hooks.
 - **Status menu:** click or right-click the status label in a pane's header (or Tab to it and press Enter, Space or the menu key) for what you can do right now: **Stop**, **Move to QA**, **Move to Resolved** (with the usual **Undo**), **Review changes**, **Open terminal** and **Go to task**. Only what applies is listed. The task items need a pane that works on a task, **Review changes** needs the task to have a worktree, and a task can't be moved while one of its agents is working.
@@ -56,7 +57,7 @@ A **Codex** chat set to **Can edit in folder** never shows these cards, in Perso
 - Move the mouse to the **left edge** of the window to open the task queue. It shows today's focus: pinned tasks first, then priority, then your drag order.
 - The **Tasks** page is a board with Backlog, In progress, QA and Resolved columns.
 - **New task** (the rail's +, Ctrl+Shift+N or Ctrl+K) creates a task from a prompt. A helper model names it and sets its priority if you leave those blank.
-- A task can start a Claude, Codex or Gemini agent right away or on a schedule (once, hourly, daily, weekdays or weekly). When the agent finishes cleanly, the task moves to **QA**. Only you can resolve, cancel or reopen a task.
+- A task can start a Claude, Codex, Gemini or OpenCode agent right away or on a schedule (once, hourly, daily, weekdays or weekly). When the agent finishes cleanly, the task moves to **QA**. Only you can resolve, cancel or reopen a task.
 - Mentioning a task key (like `AGE-012`) in a new prompt offers to add that prompt to the task.
 - Completing or cancelling a task shows **Undo** above the status bar for 10 minutes. It puts the task back as it was, including its schedules. (After **Commit and merge** it only reopens the task: the merge stays.)
 - **Clean up** on the Tasks page suggests tasks that look finished, and why. Nothing happens until you click:
@@ -123,7 +124,7 @@ Only when this PC is paired with a [SkreetOs hub](docs/LINUX.md) on an always-on
 - It stops while the window is minimized or in the tray. If **Animation effects** are off in Windows, it just sits.
 
 ### Everything else
-- **Settings → Connections → Sign-in status** shows whether Claude Code and Codex are signed in, using their own status commands (`claude auth status`, `codex login status`). Gemini CLI has no such command, so it shows **Unknown** when installed. SkreetOs reads only the yes or no, never your account details or keys.
+- **Settings → Connections → Sign-in status** shows whether Claude Code, Codex and OpenCode are signed in, using their own status commands (`claude auth status`, `codex login status`, `opencode auth list`). For OpenCode, **Copy sign-in command** gives you what to paste into a terminal to connect a provider. Gemini CLI has no such command, so it shows **Unknown** when installed. SkreetOs reads only the yes or no, never your account details or keys.
 - System tray app that can start when you sign in (turn this off under **Settings → Connections**).
 - Refreshes every 5 seconds while the window is open.
 - Optional daily backup of tasks and history. See [Daily backup](#daily-backup).
@@ -137,7 +138,7 @@ Only when this PC is paired with a [SkreetOs hub](docs/LINUX.md) on an always-on
 |---|---|
 | OS | Windows 10/11 (x64) |
 | Build | [.NET 10 SDK](https://dotnet.microsoft.com/download) |
-| Agents (optional) | Any of: [Claude Code](https://docs.claude.com/en/docs/claude-code), Codex CLI, `npm install -g @google/gemini-cli` (then run `gemini` once to sign in), OpenCode |
+| Agents (optional) | Any of: [Claude Code](https://docs.claude.com/en/docs/claude-code), Codex CLI, `npm install -g @google/gemini-cli` (then run `gemini` once to sign in), OpenCode 2 (its command line version, or OpenCode Desktop) |
 | ECC page (optional) | Node.js plus `npm install -g ecc-universal` |
 
 ---
@@ -189,6 +190,7 @@ SkreetOs/
 │  ├─ MainWindow.*.cs   One partial per page/feature (Tasks, Review, Orchestrator, Terminals…)
 │  ├─ ChatPane.*.cs     Chat pane UI, runs, approvals, scaling
 │  ├─ Providers.cs      ChatProvider base class plus the Claude/Codex/Gemini providers
+│  ├─ OpenCode.cs       the OpenCode provider: its permission rules, models and sign-in command
 │  ├─ ProviderStatus.cs Whether each agent CLI is signed in
 │  ├─ Store*.cs         SQLite storage (runs, hook events, projects, tasks)
 │  ├─ HookGuard.cs      Verifies and installs the hook executable
@@ -232,7 +234,7 @@ These are a **Personal** install's folders. A **Work** install keeps everything 
 |---|---|
 | Claude Code (including the Claude desktop Code tab) | `%USERPROFILE%\.claude\projects` |
 | Codex | `%USERPROFILE%\.codex\sessions` |
-| OpenCode | `%USERPROFILE%\.local\share\opencode\storage` |
+| OpenCode | `%USERPROFILE%\.local\share\opencode` (`opencode.db`, and `storage` from older versions) |
 | Gemini CLI | `%USERPROFILE%\.gemini\tmp` |
 | ECC | `%USERPROFILE%\.claude\ecc2.db`, `%USERPROFILE%\.claude\ecc\state.db` |
 

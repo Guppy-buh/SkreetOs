@@ -419,6 +419,7 @@ static class ProfileTests
         var start = ChatRunner.PrepareTurn(new ChatSession { Tool = "claude" }, "hi", new TurnOptions { Folder = Path.Combine(work, "gone") }).StartInfo.WorkingDirectory;
         Check(start == Platform.StartFolder && start.StartsWith(data + Path.DirectorySeparatorChar) && Directory.Exists(start), "without a folder, a Work agent starts in Work's own: " + start);
         var project = Directory.CreateDirectory(Path.Combine(work, "projects", "app")).FullName;
+        OpenCodeTests.Work(work, project);
         Directory.CreateDirectory(Path.Combine(work, ".codex"));
         File.WriteAllText(Path.Combine(work, ".codex", "config.toml"), "developer_instructions = \"personal\"\n");
         Check(!ChatRunner.CodexHasOwnDeveloperInstructions(project), "Work's Codex turns don't take Personal's ~/.codex settings from above the project");

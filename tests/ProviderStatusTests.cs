@@ -18,6 +18,13 @@ static class ProviderStatusTests
         return psi;
     }
 
+    // With OpenCodeTests' stand-in as the CLI.
+    public static async Task OpenCode()
+    {
+        var state = await ProviderStatus.Check("opencode");
+        Check(state.State == SignIn.SignedIn && !state.ToString().Contains("secret"), "OpenCode signed in, and nothing it printed is kept");
+    }
+
     public static async Task Run()
     {
         // Claude: only the loggedIn boolean counts, whatever the exit code.
@@ -32,6 +39,13 @@ static class ProviderStatusTests
         Check(ProviderStatus.Read("codex", 1, "", "Not logged in\n") == SignIn.SignedOut, "Codex signed out");
         Check(ProviderStatus.Read("codex", 1, "Logged in using ChatGPT", "") == SignIn.Unknown, "Codex failed after saying it's signed in");
         Check(ProviderStatus.Read("codex", 0, "", "") == SignIn.Unknown && ProviderStatus.Read("codex", 101, "", "panicked") == SignIn.Unknown, "Codex without an answer");
+
+        // OpenCode: the providers connected in it.
+        Check(ProviderStatus.Read("opencode", 0, "[]", "") == SignIn.SignedOut, "OpenCode with nothing connected");
+        Check(ProviderStatus.Read("opencode", 0, """[{"id":"openrouter","connections":[{"type":"env"}]}]""", "") == SignIn.SignedIn, "OpenCode with OpenRouter connected");
+        foreach (var odd in new[] { "", null, "{}", "[1]", """[{"id":"x","connections":[]}]""", "error" })
+            Check(ProviderStatus.Read("opencode", 0, odd, "") == SignIn.Unknown, "OpenCode odd output is unknown: " + odd);
+        Check(ProviderStatus.Read("opencode", 1, "[]", "") == SignIn.Unknown, "OpenCode's command failed");
 
         // Gemini has no status command.
         Check(ProviderStatus.Command("gemini") == null && ProviderStatus.Read("gemini", 0, "Logged in", "") == SignIn.Unknown, "Gemini is unknown");

@@ -139,6 +139,7 @@ Install the ones you want, then sign in to each of them yourself on this compute
   Claude Code   curl -fsSL https://claude.ai/install.sh | bash    then run: claude
   Codex         npm install -g @openai/codex                      then run: codex
   Gemini        npm install -g @google/gemini-cli                 then run: gemini
+  OpenCode      curl -fsSL https://opencode.ai/install | bash     then run: opencode --standalone auth login
 
 Ready. Start SkreetOs from the application menu (Development), or with:
   bash "$root/run-linux.sh"

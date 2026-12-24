@@ -9,7 +9,7 @@ using System.Windows.Media;
 
 namespace SkreetOs
 {
-    // Whether Claude, Codex and Gemini are signed in (ProviderStatus.cs), on Settings → Connections and beside each helper
+    // Whether Claude, Codex, Gemini and OpenCode are signed in (ProviderStatus.cs), on Settings → Connections and beside each helper
     // model, and the helper models' order and on/off switches (Settings → Context → Helper models).
     public partial class MainWindow
     {
@@ -26,6 +26,22 @@ namespace SkreetOs
             {
                 var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
                 row.Children.Add(new TextBlock { Text = p.Name, Width = 130 });
+                if (p is OpenCodeProvider)
+                {
+                    // Not on PATH with OpenCode Desktop, and in Work it needs Work's folders: so the whole command, to paste.
+                    var copy = new Button
+                    {
+                        Style = (Style)FindResource("Quiet"), Content = "Copy sign-in command", FontSize = 12, VerticalAlignment = VerticalAlignment.Top,
+                        ToolTip = "Paste it into a PowerShell terminal to connect a provider, such as OpenRouter, for this profile. OpenCode asks for the key there; SkreetOs never sees it."
+                    };
+                    copy.Click += (s, e) =>
+                    {
+                        if (OpenCodeProvider.SignInCommand() is not string command) return;
+                        try { Clipboard.SetText(command); copy.Content = "Copied"; } catch (System.Runtime.InteropServices.ExternalException) { copy.Content = "Clipboard is busy, try again"; }
+                    };
+                    DockPanel.SetDock(copy, Dock.Right);
+                    row.Children.Add(copy);
+                }
                 row.Children.Add(signInTexts[p.Id] = new TextBlock { TextWrapping = TextWrapping.Wrap });
                 SignInRows.Children.Add(row);
             }

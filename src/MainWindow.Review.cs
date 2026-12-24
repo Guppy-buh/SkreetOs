@@ -34,7 +34,7 @@ namespace SkreetOs
         {
             CloseDrawer();
             if (task != null) CloseReviewPlan();
-            if (task != null && reviewTaskId != task.Id) { reviewTaskId = task.Id; reviewFile = null; reviewFilesSig = reviewDiffSig = ""; }
+            if (task != null && reviewTaskId != task.Id) { reviewTaskId = task.Id; reviewFile = null; reviewFilesSig = reviewDiffSig = ""; mergeArmed = discardArmed = default; }   // a first click on another task doesn't count
             Tabs.SelectedItem = ReviewTab;
             reviewTasksSig = "";
             RefreshReview();

@@ -59,6 +59,22 @@ if (args.Contains("--cat"))
     return;
 }
 
+if (args.Contains("--status-menu"))
+{
+    StatusMenuTests.Run();
+    Console.WriteLine("Status menu rule checks passed.");
+    // One application per process, so it's either the real window or the pane checks.
+    // --live <folder>: the real window, off-screen, with pictures saved in the folder (StatusMenuLive.cs)
+    if (Array.IndexOf(args, "--live") is int at && at >= 0 && at + 1 < args.Length) StatusMenuLive.Run(args[at + 1]);
+    else
+    {
+        using var scratch = new ScratchFolder();
+        ChatPaneIdTests.Run(scratch.Path);
+        Console.WriteLine("Status menu pane checks passed.");
+    }
+    return;
+}
+
 if (args.Contains("--agent-limit"))
 {
     AgentLimitTests.Run();
@@ -417,6 +433,7 @@ Console.WriteLine("Task queue checks passed.");
 
 TurnProbeTests.Run(temp.Path); Console.WriteLine("Turn probe checks passed.");
 ThemeTests.Run(); Console.WriteLine("Theme checks passed.");
+StatusMenuTests.Run(); Console.WriteLine("Status menu checks passed.");
 UiExtrasTests.Run(temp.Path); Console.WriteLine("Interface extras checks passed.");
 VoiceTests.Run(); Console.WriteLine("Voice checks passed.");
 CatTests.Run(); Console.WriteLine("Cat checks passed.");

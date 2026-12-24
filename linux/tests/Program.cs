@@ -223,7 +223,19 @@ void ProfileDefaults()
     var personal = new TaskSettings();
     personal.ApplyProfileDefaults(Profile.Personal);
     var c = personal.For("claude");
-    Check(personal.Provider == "claude" && c.Model == "claude-opus-5-6" && c.Effort == "medium" && c.Permission == "auto", "Personal: Claude Code, Opus 5.6, medium, Auto");
+    Check(personal.Provider == "claude" && c.Model == "claude-opus-5-5" && c.Effort == "medium" && c.Permission == "auto", "Personal: Claude Code, Opus 5.5, medium, Auto");
+    // Personal's settings from before PRO-5032 move to Opus 5.5 once; Work's stay as they are.
+    var old = new TaskSettings { Provider = "claude", Defaults = 1 };
+    old.Launch["claude"] = new LaunchPrefs { Model = "claude-opus-5-6", Effort = "medium", Permission = "auto" };
+    var oldWork = JsonSerializer.Deserialize<TaskSettings>(JsonSerializer.Serialize(old));
+    old.ApplyProfileDefaults(Profile.Personal);
+    Check(old.For("claude").Model == "claude-opus-5-5" && old.For("claude").Effort == "medium" && old.For("claude").Permission == "auto", "Personal's earlier default moves to Opus 5.5");
+    old.For("claude").Model = "sonnet";
+    old.ApplyProfileDefaults(Profile.Personal);
+    Check(old.For("claude").Model == "sonnet", "Personal: moved once, later choices stay");
+    var before = JsonSerializer.Serialize(oldWork);
+    oldWork.ApplyProfileDefaults(Profile.Work);
+    Check(JsonSerializer.Serialize(oldWork) == before, "Work's saved settings don't change");
     var work = new TaskSettings { Provider = "claude" };
     work.ApplyProfileDefaults(Profile.Work);
     var x = work.For("codex");
@@ -233,11 +245,11 @@ void ProfileDefaults()
     var again = JsonSerializer.Deserialize<TaskSettings>(JsonSerializer.Serialize(work));
     again.ApplyProfileDefaults(Profile.Work);
     Check(work.Provider == "claude" && x.Effort == "high" && again.Provider == "claude" && again.For("codex").Effort == "high", "applied once: later choices stay, also after saving");
-    Check(Providers.Get("claude").FixedDefaultModel == "claude-opus-5-6" && Providers.Get("claude").FixedDefaultEffort == "medium", "Personal's Claude defaults to Opus 5.6 at medium");
+    Check(Providers.Get("claude").FixedDefaultModel == "claude-opus-5-5" && Providers.Get("claude").FixedDefaultEffort == "medium", "Personal's Claude defaults to Opus 5.5 at medium");
     var psi = new ProcessStartInfo();
     Providers.Get("claude").Build(psi, new TurnPlan { Options = new TurnOptions(), Chat = new ChatSession(), Dirs = new List<string>(), Prompt = "hi" });
     var a = psi.ArgumentList.ToList();
-    Check(a[a.IndexOf("--model") + 1] == "claude-opus-5-6" && a[a.IndexOf("--effort") + 1] == "medium" && a[a.IndexOf("--permission-mode") + 1] == "manual", "a Claude turn with nothing chosen: " + string.Join(' ', a));
+    Check(a[a.IndexOf("--model") + 1] == "claude-opus-5-5" && a[a.IndexOf("--effort") + 1] == "medium" && a[a.IndexOf("--permission-mode") + 1] == "manual", "a Claude turn with nothing chosen: " + string.Join(' ', a));
 }
 
 void Paths()

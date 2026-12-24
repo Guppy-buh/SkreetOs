@@ -76,11 +76,12 @@ namespace SkreetOs
         public int Defaults { get; set; }                   // which version of the profile's New task defaults was applied (PRO-5026)
 
         // Each profile's New task defaults, applied once; after that, whatever you choose stays.
-        // Personal: Claude Code, Opus 5.6, medium effort, Auto. Work: Codex, GPT-6.3 Astra, medium effort, Can edit in folder.
-        internal const int DefaultsVersion = 1;
+        // Personal: Claude Code, Opus 5.5, medium effort, Auto. Work: Codex, GPT-6.3 Astra, medium effort, Can edit in folder.
+        // Raise a profile's version to apply its changed defaults once more; the other profile's choices aren't touched.
+        internal static int DefaultsVersion(Profile p) => p == Profile.Work ? 1 : 2;   // Personal 2: Opus 5.5 (PRO-5032)
         internal void ApplyProfileDefaults(Profile p)
         {
-            if (Defaults >= DefaultsVersion) return;
+            if (Defaults >= DefaultsVersion(p)) return;
             Launch ??= new();
             if (p == Profile.Work)
             {
@@ -92,7 +93,7 @@ namespace SkreetOs
                 Provider = "claude";
                 Launch["claude"] = new LaunchPrefs { Model = ChatRunner.DefaultClaudeModel, Effort = ChatRunner.DefaultClaudeEffort, Permission = "auto" };
             }
-            Defaults = DefaultsVersion;
+            Defaults = DefaultsVersion(p);
         }
 
         public LaunchPrefs For(string provider)

@@ -83,7 +83,7 @@ namespace SkreetOs
         public override string UnattendedPermission => "plan";
         public override string[] QuickModels { get; } = { "opus", "sonnet", "haiku", "fable" };
         public override string[] Efforts { get; } = { "low", "medium", "high", "xhigh", "max" };
-        // Personal: Opus 5.6 at medium effort when nothing else was chosen. Work: Claude Code's own default.
+        // Personal: Opus 5.5 at medium effort when nothing else was chosen. Work: Claude Code's own default.
         public override string FixedDefaultModel => Personal ? ChatRunner.DefaultClaudeModel : null;
         public override string FixedDefaultEffort => Personal ? ChatRunner.DefaultClaudeEffort : null;
         static bool Personal { get { try { return Profiles.Current == Profile.Personal; } catch (ProfileException) { return false; } } }

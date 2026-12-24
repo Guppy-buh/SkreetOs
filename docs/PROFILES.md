@@ -56,12 +56,12 @@ Each profile starts New task (on the PC, the hub and the phone) with its own age
 
 | | Agent | Model | Effort | Permission |
 |---|---|---|---|---|
-| Personal | Claude Code | Opus 5.6 (`claude-opus-5-6`) | Medium | Auto |
+| Personal | Claude Code | Opus 5.5 (`claude-opus-5-5`) | Medium | Auto |
 | Work | Codex | GPT-6.3 Astra | Medium | Can edit in folder |
 
-They're set once, when a version with them first starts (`"Defaults"` under `Tasks` in `config.json` records it). After
-that, whatever you choose is kept. On Personal, a Claude chat with no model or effort chosen also uses Opus 5.6 at medium;
-Work leaves that to Claude Code. Opus 5.6 needs Claude Code 2.1.354 or later.
+They're set once, when a version with them (or with a change to that profile's) first starts; `"Defaults"` under
+`Tasks` in `config.json` records it. After that, whatever you choose is kept. On Personal, a Claude chat with no model or
+effort chosen also uses Opus 5.5 at medium; Work leaves that to Claude Code.
 
 ## How it keeps them apart
 

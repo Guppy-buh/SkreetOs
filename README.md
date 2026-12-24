@@ -59,7 +59,7 @@ A **Codex** chat set to **Can edit in folder** never shows these cards, in Perso
 - **New task** (the rail's +, Ctrl+Shift+N or Ctrl+K) creates a task from a prompt. A helper model names it and sets its priority if you leave those blank.
 - A task can start a Claude, Codex, Gemini or OpenCode agent right away or on a schedule (once, hourly, daily, weekdays or weekly). When the agent finishes cleanly, the task moves to **QA**. Only you can resolve, cancel or reopen a task.
 - **A task can wait on others** in the same project: right-click it → **Waits on…**, or pick them in New task. The card then says, for example, *Waits on SKR-041* until that task is **resolved** (QA isn't enough, and reopening it brings the line back). A cancelled one is marked *needs attention*, because it will never be resolved: take it off the list or start anyway.
-  - Starting an agent on a waiting task asks first: **Start anyway** or **Cancel**. A schedule still runs, and raises an alert. A follow-up to an agent that's already on the task isn't held back.
+  - Starting an agent on a waiting task asks first: **Start anyway** or **Cancel**. That counts for the tasks it waits on then; one added before a later **Retry** is asked about again. A schedule still runs, and raises an alert. A follow-up to an agent that's already on the task isn't held back.
   - Nothing starts by itself when the wait is over. A task can't wait on itself, and loops are refused.
 - Mentioning a task key (like `AGE-012`) in a new prompt offers to add that prompt to the task.
 - Completing or cancelling a task shows **Undo** above the status bar for 10 minutes. It puts the task back as it was, including its schedules. (After **Commit and merge** it only reopens the task: the merge stays.)

@@ -29,19 +29,22 @@ namespace SkreetOs
         }
 
         // The ticked tasks in the project of the folder, or null.
-        List<long> WaitsHere()
+        List<long> WaitsHere(bool orThrow = false)
         {
             if (waitsOn.Count == 0) return null;
             string folder;
             try { folder = Platform.TrimEnd(Path.GetFullPath((FolderBox.Text ?? "").Trim().Trim('"'))); }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException) { return null; }   // half typed
-            var here = WaitingTasks(waitsOn).Where(t => string.Equals(t.ProjectFolder, folder, StringComparison.OrdinalIgnoreCase)).Select(t => t.Id).ToList();
+            var here = WaitingTasks(waitsOn, orThrow).Where(t => string.Equals(t.ProjectFolder, folder, StringComparison.OrdinalIgnoreCase)).Select(t => t.Id).ToList();
             return here.Count == 0 ? null : here;
         }
 
-        static List<TaskItem> WaitingTasks(IReadOnlyList<long> ids)
+        // orThrow: before a task is made with them. Else a read that fails shows fewer, until the next look.
+        static List<TaskItem> WaitingTasks(IReadOnlyList<long> ids, bool orThrow = false)
         {
             var tasks = new List<TaskItem>();
+            if (orThrow && ids?.Count > 0)
+                return ids.Select((SkreetStore.Shared ?? throw new InvalidOperationException("The task database is unavailable.")).GetTask).Where(t => t != null).ToList();
             if (ids != null) SkreetStore.Try(s => tasks.AddRange(ids.Select(s.GetTask).Where(t => t != null)));
             return tasks;
         }

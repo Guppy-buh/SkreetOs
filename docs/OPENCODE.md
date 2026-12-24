@@ -4,7 +4,8 @@ Checked against OpenCode **2.6.4**. SkreetOs needs OpenCode 2: version 1 has no 
 
 ## Setting it up
 
-1. Install OpenCode's command line version, or OpenCode Desktop (SkreetOs finds the one inside it).
+1. Install OpenCode's command line version (`npm install -g @opencode/cli`; the older `opencode-ai` package is version 1), or OpenCode Desktop
+   (SkreetOs finds the one inside it).
 2. In SkreetOs, open **Settings → Connections → Sign-in status** and press **Copy sign-in command** beside OpenCode.
 3. Paste it into a PowerShell terminal and pick a provider, for example OpenRouter. OpenCode asks for the key there; never paste
    one into a chat.
@@ -27,12 +28,14 @@ before sending it private code.
 | Can edit in folder (the default) | The same | The chat's folder and extra folders, never `.git` | No |
 | Allow everything (no checks) | Anything | Anything | Yes |
 
-- Automations and unattended runs are always read-only. A mode SkreetOs doesn't know counts as read-only. When none was picked, it's the default above.
+- Automations and unattended runs are always read-only. A mode SkreetOs doesn't know counts as read-only, also in a saved pane. When none was picked, it's the default above.
 - OpenCode's own `plan` agent isn't offered: it blocks edits but still runs commands.
 - `opencode run` can't ask, so there is no "Ask first". SkreetOs never passes `--auto`. In **Allow everything**, `deny` rules in
   your own OpenCode settings still count, and what they set to `ask` is refused.
 - In the two limited modes the project's own OpenCode settings, plugins and MCP servers are off, because those are programs that
-  start whatever the rules say. `AGENTS.md` (or `CLAUDE.md`) still reaches the model. Plugins in your own OpenCode settings do run.
+  start whatever the rules say. `AGENTS.md` (or `CLAUDE.md`) still reaches the model. Plugins and MCP servers in your own OpenCode settings do
+  start, and a plugin can replace a tool or change what's allowed: these modes are only as strict as the plugins you installed.
+- Formatters are off in the limited modes, also when your own settings turn them on: they are commands that run after an edit.
 - `.env` files can't be opened in the limited modes, but a text search can still show lines from them.
 - A link or junction inside the folder is followed, so an edit through it lands where it points.
 - Attaching a file gives the chat its folder as an extra folder, as with Claude and Gemini.
@@ -50,6 +53,7 @@ made-up model on this PC and shows which actions really are refused. Run it agai
 - On Windows a running chat active elsewhere continues as a copy. On the hub there is no model picker, for any agent: it uses the
   model saved for new tasks.
 - In Work, skills are off in every mode: OpenCode also takes them from `~/.agents/skills`, which is Personal's.
+- Work refuses Personal's OpenCode folders, also where the computer account's `XDG_…` or `OPENCODE_…` variables moved them.
 - Paste Work's sign-in command into a terminal of its own and close it afterwards: the folders it sets stay set there.
 - A chat that is only in the older `storage` files can be read but not continued.
 - In Work, OpenCode's `XDG_…` variables also reach the commands it runs, so git and others look for settings in Work's folder.

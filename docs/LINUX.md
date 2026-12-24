@@ -333,7 +333,7 @@ Steam Machine:
 | Claude Code | `curl -fsSL https://claude.ai/install.sh \| bash` | run `claude` and follow it |
 | Codex | `npm install -g @openai/codex` | run `codex` and follow it |
 | Gemini | `npm install -g @google/gemini-cli` | run `gemini` and follow it |
-| OpenCode 2 | `curl -fsSL https://opencode.ai/install \| bash` | run `opencode --standalone auth login` and follow it (Work: see [OPENCODE.md](OPENCODE.md)) |
+| OpenCode 2 | `curl -fsSL https://opencode.ai/v2/install \| bash` | run `opencode --standalone auth login` and follow it (Work: see [OPENCODE.md](OPENCODE.md)) |
 
 Don't copy `~/.claude`, `~/.codex`, `~/.gemini`, `~/.local/share/opencode` or any key file from the PC. `bash run-linux.sh --check` shows what
 SkreetOs finds.

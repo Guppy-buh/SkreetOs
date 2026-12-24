@@ -28,16 +28,22 @@ namespace SkreetOs
         public bool WorktreeReady { get; internal set; }
         public bool Launched { get; internal set; }
         public bool Waiting { get; internal set; }      // it failed because its task waits on others: Retry can start it anyway
-        internal bool Retried, Owed, StartWaiting;
+        internal bool Retried, Owed;
+        internal bool StartWaiting;                    // you said to start it anyway; used up at the next look
+        HashSet<long> accepted = new();                // the tasks it waited on when you said so
         public bool MakesWorktree => Request.Worktree || Owed;
         internal void MayGoOn() { if (!Retried && Request.Halted?.Invoke() is string why) throw new InvalidOperationException(why + "."); }
 
         // An agent that starts now, on a task that waits on others, needs your word for it (TaskDependencies.cs). Schedules don't: they run and tell you.
         internal void MayStart()
         {
-            if (!Request.Launch || Request.StartUtc != null || Request.StartWaiting || StartWaiting || (TaskId ?? Request.TaskId) is not long id) return;
+            if (!Request.Launch || Request.StartUtc != null || (TaskId ?? Request.TaskId) is not long id) return;
             // Not through Try: a database that can't be read now must not look like a task that doesn't wait. Retry looks again.
-            if (TaskDependencies.Problem(SkreetStore.Shared?.GetTask(id)) is string why) throw new TaskWaitingException(why);
+            var task = SkreetStore.Shared?.GetTask(id);
+            var open = TaskDependencies.Open(task);
+            // Your word is for what it waits on now, not for what is added or reopened before a later Retry.
+            if (StartWaiting) (accepted, StartWaiting) = (open.Select(d => d.Id).ToHashSet(), false);
+            if (open.Any(d => !accepted.Contains(d.Id))) throw new TaskWaitingException(TaskDependencies.Problem(task));
         }
 
         public string Label => (TaskKey != null ? TaskKey + " · " : "") + Util.OneLine(Request.Title ?? Request.Prompt ?? "New task", 70);
@@ -103,7 +109,7 @@ namespace SkreetOs
             LaunchJob job;
             lock (gate)
             {
-                job = new LaunchJob { Id = nextId++, Request = request, Draft = draft };
+                job = new LaunchJob { Id = nextId++, Request = request, Draft = draft, StartWaiting = request.StartWaiting };
                 // Resubmitting an edited failed job replaces its row.
                 if (draft?.JobId is long old) jobs.RemoveAll(j => j.Id == old && j.State == LaunchState.Failed);
                 jobs.Add(job);

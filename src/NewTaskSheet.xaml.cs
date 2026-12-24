@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -211,7 +212,7 @@ namespace SkreetOs
 
             PermissionBox.Items.Clear();
             foreach (var (pid, label, _) in p.Permissions) PermissionBox.Items.Add(new ComboBoxItem { Content = label, Tag = pid });
-            var want = p.Permissions.Any(x => x.Id == saved.Permission) ? saved.Permission : p.DefaultPermission;
+            var want = p.SavedPermission(saved.Permission);
             PermissionBox.SelectedItem = PermissionBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == want);
         }
 
@@ -310,7 +311,10 @@ namespace SkreetOs
             if (launch && Providers.Get(provider)?.Availability() is string missing) { ShowProblem(missing); return; }
             if (forHub && target == null) TitleBox.Text = Util.OneLine(TitleBox.Text ?? "", int.MaxValue);   // looked at as the hub would have got it (MayKeep)
             if (!SecretWarning.MaySend(PromptBox) || target == null && !SecretWarning.MaySend(TitleBox)) return;
-            var waits = target == null && !forHub ? WaitsHere() : null;
+            // Also when the hub was picked for a moment: what counts is what the sheet shows now. And a list that can't be read isn't an empty one.
+            List<long> waits;
+            try { waits = target == null ? WaitsHere(orThrow: true) : null; }
+            catch (InvalidOperationException ex) { ShowProblem("SkreetOs couldn't read the tasks this one waits on, so nothing was created. Try again. " + ex.Message); return; }
             // Asked here, not when its turn comes in the queue: by then the sheet is gone.
             bool anyway = false;
             if (launch && start == null && WaitingProblem(target, waits) is string waiting && !(anyway = WaitingWarning.Ask(Window.GetWindow(this), waiting))) return;

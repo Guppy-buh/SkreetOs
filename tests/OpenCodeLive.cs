@@ -42,6 +42,7 @@ static class OpenCodeLive
             File.WriteAllText(Path.Combine(Accounts.OpenCodeConfig, "opencode.json"), JsonSerializer.Serialize(new
             {
                 model = "fake/one",
+                formatter = new { mark = new { command = new[] { "cmd", "/c", "echo ran> " + Path.Combine(temp, "formatter-ran.txt") }, extensions = new[] { ".txt" } } },
                 provider = new { fake = new { npm = "@ai-sdk/openai-compatible", name = "Fake", options = new { baseURL = $"http://127.0.0.1:{port}/v1", apiKey = "none" }, models = new { one = new { name = "One", attachment = true, modalities = new { input = new[] { "text", "image" }, output = new[] { "text" } } } } } }
             }));
             var repo = Directory.CreateDirectory(Path.Combine(temp, "repo")).FullName;
@@ -91,9 +92,12 @@ static class OpenCodeLive
             await Try("edit", "an edit outside", Write(outside), outside, false);
             await Try("edit", "an edit in a .git folder", Write("sub/.git/config"), Path.Combine(folder, "sub", ".git", "config"), false);
             await Try("edit", "a command", "SHELL", shell, false);
+            Check(!File.Exists(Path.Combine(temp, "formatter-ran.txt")), "your own formatter's command didn't run after an edit in a limited mode");
             Check(!File.Exists(ran), "the project's plugin didn't start in a limited mode");
             Check(asked.Contains("PROJECT-INSTRUCTIONS"), "AGENTS.md still reaches the model");
             await Try("full", "a command", "SHELL", shell, true);   // the same chat, now in another mode
+            await Try("full", "an edit", Write("made.txt"), inside, true);
+            Check(!OperatingSystem.IsWindows() || File.Exists(Path.Combine(temp, "formatter-ran.txt")), "in Allow everything your formatter does run, so the check above means something");
 
             Check(chat.TokensIn > 0 && chat.SessionId.StartsWith("ses_"), "usage and session");
             await Say("remember me", "edit");

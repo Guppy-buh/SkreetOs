@@ -707,6 +707,11 @@ async Task Dependencies()
         Check(store.OpenNeedsYou().Count(n => n.TaskId == then) == 1, "No new card when it doesn't wait");
         Check((await remote.LaunchTask(then, "claude", null)).Ok, "and without a question");
         await Ends("from the page");
+        // Reopened after the page's own look, while the launch is under way: still the question, not just an error.
+        store.Db.Exec($"CREATE TRIGGER reopen AFTER UPDATE ON tasks WHEN NEW.id = {then} BEGIN UPDATE tasks SET status = 'InProgress' WHERE id = {first}; END");
+        var late = await remote.LaunchTask(then, "claude", null);
+        store.Db.Exec("DROP TRIGGER reopen");
+        Check(late is { Ok: false, Waiting: true } && late.Message.Contains(firstKey) && turns.Count == 0, "Refused late, with Start anyway: " + late.Message);
         Check(await Do(new(OrchestratorActions.SetDependencies, thenKey, WaitsOn: Array.Empty<string>())) == $"✓ {thenKey} doesn't wait on anything now" && store.GetTask(then).WaitsOn.Count == 0, "Cleared");
     }
     finally { stop.Cancel(); }

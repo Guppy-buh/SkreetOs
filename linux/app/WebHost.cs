@@ -502,6 +502,8 @@ namespace SkreetOs
             if (await job.Completion)
                 return launch ? new(true, $"Started an agent on {job.TaskKey}", agents.LastOrDefault(a => a.TaskId == job.TaskId) is Agent a ? IdOf(a) : null) : Did($"Created {job.TaskKey}");
             launches.Dismiss(job.Id);
+            // Its task began to wait after the page's own look (LaunchTask): the same question.
+            if (job.Waiting && job.Request.TaskId != null) return new(false, job.Error, Waiting: true);
             return Couldnt((job.Error ?? "It couldn't be started").TrimEnd('.') + "." + (job.TaskKey != null ? $" {job.TaskKey} is saved; start its agent from there" + (job.Request.Files?.Count > 0 ? ", then add the photos in its chat." : ".") : ""));
         }
 

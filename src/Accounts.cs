@@ -49,6 +49,16 @@ namespace SkreetOs
         {
             foreach (var x in Xdg) yield return Path.Combine(Platform.Home, Path.Combine(x.Usual.Split('/')), "opencode");
             yield return Path.Combine(Platform.Home, ".opencode");
+            // Or where the computer account's own variables put them. Not when they lead to Work's: a terminal where you signed in to Work has those.
+            foreach (var x in Xdg) if (Elsewhere(x.Variable) is string moved) yield return Path.Combine(moved, "opencode");
+            foreach (var name in new[] { "OPENCODE_DB", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR" }) if (Elsewhere(name) is string own) yield return own;
+
+            static string Elsewhere(string variable)
+            {
+                if (Environment.GetEnvironmentVariable(variable) is not string path || !Path.IsPathFullyQualified(path)) return null;
+                var work = Path.GetFullPath(Platform.DataDirOf(Profile.Work)) + Path.DirectorySeparatorChar;
+                return Path.GetFullPath(path).StartsWith(work, Platform.PathComparison) ? null : path;
+            }
         }
 
         // The variables OpenCode has to start with for this profile: none for Personal.

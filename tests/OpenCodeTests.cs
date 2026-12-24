@@ -120,6 +120,7 @@ static class OpenCodeTests
             // Locked for longer than SkreetOs waits: the list from before, not half of one.
             db.Exec("PRAGMA journal_mode = DELETE");
             db.Exec("BEGIN EXCLUSIVE");
+            Check(!File.Exists(file + "-wal") && Problem(() => new OpenCodeSource().List(folder))?.Contains("tries again") == true, "without a -wal file its locks count too");
             File.WriteAllText(file + "-wal", "");   // in use, as far as anyone can see
             Check(source.List(folder).Count == 3, "locked: what was there before");
             Check(Problem(() => new OpenCodeSource().List(folder))?.Contains("tries again") == true, "locked from the start: says so");
@@ -134,6 +135,19 @@ static class OpenCodeTests
         var written = File.GetLastWriteTimeUtc(file);
         Check(source.List(folder).Count == 3 && source.Get(folder, source.List(folder).Single(s => s.Id == "ses_one")).Count == 4, "read while OpenCode is closed");
         Check(File.ReadAllBytes(file).SequenceEqual(before) && File.GetLastWriteTimeUtc(file) == written && Directory.GetFiles(folder).Length == 1, "reading leaves no trace");
+
+        // OpenCode starts and writes just while the file is read without locks: read again, with them.
+        SqliteDb started = null;
+        WinSqlite.ReadAsFile = () => { if (started != null) return; started = new SqliteDb(file); Session(started, "ses_late", "Just now"); };
+        try { Check(WinSqlite.QueryForeign(file, "SELECT id FROM session_v2").Count == 4, "a chat that begins during the read is there"); }
+        finally { WinSqlite.ReadAsFile = null; started?.Dispose(); }
+
+#if WINDOWS   // the alerts about chats outside SkreetOs are only in the window
+        // Its database isn't a log: lines in it that look like Claude's don't make a chat "working".
+        var log = Path.Combine(folder, "looks-like-a-log.db");
+        File.WriteAllText(log, "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n");
+        Check(TurnProbe.Read(new SessionInfo { Source = "claude", FilePath = log }) == TurnState.Working && TurnProbe.Read(new SessionInfo { Source = "opencode", FilePath = log }) == TurnState.Unknown, "no turn state from a database");
+#endif
 
         var other = Directory.CreateDirectory(Path.Combine(temp, "newer")).FullName;
         using (var db = new SqliteDb(Path.Combine(other, "opencode.db"))) db.Exec("CREATE TABLE session_v3 (id text)");
@@ -224,9 +238,14 @@ static class OpenCodeTests
                 Check(rules[0] == ("*", "*", "deny") && allowed.SequenceEqual(edits ? new[] { "edit", "glob", "grep", "read" } : new[] { "glob", "grep", "read" }) && rules.All(r => r.Effect is "allow" or "deny"),
                       $"{o.Permission}: everything is refused but what the mode names");
                 Check(psi.Environment["OPENCODE_DISABLE_PROJECT_CONFIG"] == "1" && psi.ArgumentList.Contains("--standalone") && !psi.ArgumentList.Contains("--auto"), "no project settings, a server of its own, nothing approved by itself");
+                Check(ConfigOf(psi).GetProperty("formatter").ValueKind == JsonValueKind.False, "no formatter commands after an edit");
             }
             Check(After(Turn(new() { Permission = "edit" }), "--agent") != After(Turn(new() { Permission = "edit" }), "--agent"), "a project can't know the agent's name");
             var full = Turn(new() { Permission = "full" });
+            var saved = Providers.Get("opencode");
+            Check(saved.SavedPermission("yolo") == "read-only" && saved.SavedPermission(null) == "edit" && saved.SavedPermission("full") == "full", "a saved mode it doesn't know is read-only in the window too");
+            Check(Providers.Get("codex").SavedPermission("yolo") == Providers.Get("codex").DefaultPermission, "the other agents as before");
+            Check(saved.InstallHint.Contains("@opencode/cli") || saved.InstallHint.Contains("/v2/"), "the hint is for OpenCode 2");
             Check(After(full, "--agent") == "build" && !full.ArgumentList.Contains("--auto"), "Allow all is OpenCode's own agent, without --auto");
 
             var instructions = ConfigOf(Turn(new() { Permission = "edit" })).GetProperty("instructions").EnumerateArray().Select(i => i.GetString()).ToList();
@@ -329,6 +348,19 @@ static class OpenCodeTests
             Check(OpenCodeProvider.SignInCommand().Contains(Path.GetDirectoryName(Accounts.OpenCodeData)), "signing in goes to Work's folder");
             foreach (var folder in new[] { ".local/share/opencode", ".config/opencode", ".local/state/opencode", ".opencode" })
                 Check(Profiles.Refusal(Path.Combine(home, folder)) != null, "Work refuses Personal's " + folder);
+            // Personal's folders moved elsewhere by its variables; and Work's own, in a terminal where you signed in to Work.
+            var usual = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+            try
+            {
+                var moved = Path.Combine(home, "moved");
+                Check(Profiles.Refusal(Path.Combine(moved, "opencode")) == null, "an ordinary folder");
+                Environment.SetEnvironmentVariable("XDG_DATA_HOME", moved);
+                Check(Profiles.Refusal(Path.Combine(moved, "opencode", "opencode.db")) != null && Profiles.Refusal(Path.Combine(moved, "project")) == null, "Work refuses Personal's moved OpenCode folder, and only that");
+                Check(Profiles.Refusal(Path.Combine(home, "personal.db")) != null, "and its database set by OPENCODE_DB");
+                Environment.SetEnvironmentVariable("XDG_DATA_HOME", Path.GetDirectoryName(Accounts.OpenCodeData));
+                Check(Profiles.Refusal(Accounts.OpenCodeData) == null, "but never its own");
+            }
+            finally { Environment.SetEnvironmentVariable("XDG_DATA_HOME", usual); }
         }
         finally { Environment.SetEnvironmentVariable("OPENCODE_DB", null); OpenCodeProvider.ExeForTests = null; }
     }

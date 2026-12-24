@@ -19,6 +19,8 @@ namespace SkreetOs
         public abstract string Speaker { get; }       // who replies in the chat, e.g. "Claude"
         public abstract (string Id, string Label, string Short)[] Permissions { get; }
         public abstract string DefaultPermission { get; }
+        internal virtual string UnknownPermission => DefaultPermission;   // for a saved mode that it doesn't have (any more)
+        internal string SavedPermission(string id) => string.IsNullOrEmpty(id) ? DefaultPermission : Permissions.Any(p => p.Id == id) ? id : UnknownPermission;
         public abstract string UnattendedPermission { get; }   // automations and helper runs never get more than this
         public virtual string[] QuickModels => Array.Empty<string>();  // model menu shortcuts (besides models seen in history)
         public virtual string FixedDefaultModel => null;   // SkreetOs's own default; null = the CLI's

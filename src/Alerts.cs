@@ -17,6 +17,7 @@ namespace SkreetOs
         {
             try
             {
+                if (s.Source == "opencode") return TurnState.Unknown;   // a database, not a log with lines
                 if (string.IsNullOrEmpty(s.FilePath) || !File.Exists(s.FilePath)) return TurnState.Unknown;
                 var lines = TailLines(s.FilePath, 256 * 1024);
                 HashSet<string> answered = null;   // tool results at the end of a Claude log, waiting to be matched to their call

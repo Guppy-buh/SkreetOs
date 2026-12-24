@@ -339,7 +339,7 @@ namespace SkreetOs
         {
             if (s == null) return;
             if (Providers.IsChat(s.Tool)) SelectFramework(s.Tool);
-            if (!string.IsNullOrEmpty(s.Permission) && Perms.Any(p => p.Id == s.Permission)) perm = s.Permission;
+            if (!string.IsNullOrEmpty(s.Permission) && s.Tool == Tool) perm = Provider.SavedPermission(s.Permission);
             if (!string.IsNullOrWhiteSpace(s.Model)) modelPick = s.Model;
             if (!string.IsNullOrWhiteSpace(s.Effort)) effort = s.Effort;
             if (TaskWorktrees.KeepsFolder(s.Folder)) folder = s.Folder;

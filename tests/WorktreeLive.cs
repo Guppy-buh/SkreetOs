@@ -375,6 +375,16 @@ static class WorktreeLive
         Folder(plain);
         Check(In<TextBlock>("WaitsText").Text == firstKey, "and come back with the folder");
         (In<TextBox>("PromptBox").Text, In<TextBox>("TitleBox").Text) = ("Third", "Comes last");
+        // The hub picked for a moment, and back.
+        var where = typeof(NewTaskSheet).GetMethod("PickWhere", Hidden);
+        where.Invoke(sheet, new object[] { "somewhere" });
+        where.Invoke(sheet, new object[] { null });
+        Check(In<TextBlock>("WaitsText").Text == firstKey, "still ticked after a look at the hub");
+        // A list that can't be read isn't an empty one: nothing is filed without it.
+        store.Db.Exec("ALTER TABLE task_dependencies RENAME TO away");
+        Click(In<Button>("SubmitBtn"));
+        store.Db.Exec("ALTER TABLE away RENAME TO task_dependencies");
+        Check(sheet.IsOpen && In<TextBlock>("Problem").Text.Contains("nothing was created") && !store.ListTasks(false).Any(t => t.Title == "Comes last"), "not filed while its list can't be read: " + In<TextBlock>("Problem").Text);
         Click(In<Button>("SubmitBtn"));
         Until(() => store.ListTasks(false).Any(t => t.Title == "Comes last"), "the task to be filed");
         Check(Titled("Comes last").WaitsOn.Single().Id == first, "filed with what it waits on");

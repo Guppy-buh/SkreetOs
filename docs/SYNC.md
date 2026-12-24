@@ -1127,7 +1127,9 @@ message changed.
   has its own line ([7.3](#73-records)). Any other PC that's connected then gets one `changes` message without records, for the new position.
 
 An older SkreetOs that opens a version 12 database keeps working: the migration only adds a table. It ignores the links, and starts agents without
-asking. An older version that finds a `replica.db` of version 3 makes a new one and gets everything again.
+asking. An older version that finds a `replica.db` of version 3 makes a new one and gets everything again. What it can't get again are the numbers
+of tasks that were deleted before: a hub that goes back to an older version forgets them. That only matters for a PC whose database is then restored
+from an old backup; it could give such a number out again.
 
 Tests: `tests/DependencyTests.cs` (any order, both update orders, an older PC, the record as an older version reads it) and
 `tests/SyncCommandsTests.cs` (the phone's launch). The older side is imitated by dropping the field; no older build is run.

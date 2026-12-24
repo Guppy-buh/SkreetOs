@@ -168,13 +168,31 @@ namespace SkreetOs
 
         // For a database another program owns and may be using: waits a moment while it's locked, and fails rather than return
         // only part of the rows. A read-only connection still creates the -wal and -shm files when they aren't there (nobody
-        // has the database open), so it's read as a plain unchanging file then.
+        // has the database open), so it's read as a plain unchanging file then. That takes no locks, so only a database in WAL
+        // mode is read that way (another kind has no such files), and it's read again if its owner began to write meanwhile.
+        internal static Action ReadAsFile;   // tests: right after such a read
         public static List<Dictionary<string, string>> QueryForeign(string file, string sql)
         {
             var full = Path.GetFullPath(file);
-            var alone = !File.Exists(full + "-wal") && !full.StartsWith(@"\\", StringComparison.Ordinal);
-            var name = !alone ? full : "file:///" + string.Join("/", full.Replace(Path.DirectorySeparatorChar, '/').TrimStart('/').Split('/').Select(Uri.EscapeDataString)) + "?immutable=1";
-            return Query(name, sql, SQLITE_OPEN_READONLY | (alone ? SQLITE_OPEN_URI : 0), waitMs: 2000);
+            var alone = !File.Exists(full + "-wal") && !full.StartsWith(@"\\", StringComparison.Ordinal) && IsWal(full);
+            if (!alone) return Query(full, sql, SQLITE_OPEN_READONLY, waitMs: 2000);
+            var before = Look();
+            var name = "file:///" + string.Join("/", full.Replace(Path.DirectorySeparatorChar, '/').TrimStart('/').Split('/').Select(Uri.EscapeDataString)) + "?immutable=1";
+            List<Dictionary<string, string>> rows = null;
+            try { rows = Query(name, sql, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, waitMs: 2000); }
+            catch (Exception) when (Look() != before) { }
+            ReadAsFile?.Invoke();
+            return rows != null && Look() == before ? rows : Query(full, sql, SQLITE_OPEN_READONLY, waitMs: 2000);
+
+            (bool, long, DateTime) Look() => new FileInfo(full) is { Exists: true } f ? (File.Exists(full + "-wal"), f.Length, f.LastWriteTimeUtc) : default;
+        }
+
+        // Byte 18 of a database's header: 2 = WAL.
+        static bool IsWal(string file)
+        {
+            using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            f.Position = 18;
+            return f.ReadByte() == 2;
         }
 
         public static List<Dictionary<string, string>> Query(string file, string sql) => Query(file, sql, SQLITE_OPEN_READONLY, waitMs: 0);

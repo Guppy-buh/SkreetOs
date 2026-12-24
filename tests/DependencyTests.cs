@@ -211,6 +211,22 @@ static class DependencyTests
             whileMaking = () => b.Status(first, TaskState.InProgress);
             var late = q.Enqueue(Ask(then, worktree: true));
             Check(!Ends(late) && late.Waiting && launched == so + 1, "looked at again right before the start");
+
+            // Start anyway is for what it waited on then: the worktree fails, another task is added, and Retry isn't a yes to that one.
+            long added = b.Add("Added later");
+            whileMaking = () => throw new InvalidOperationException("no worktree");
+            var once = q.Enqueue(Ask(then, anyway: true, worktree: true));
+            Check(!Ends(once) && !once.Waiting && launched == so + 1, "the worktree failed");
+            whileMaking = null;
+            b.Set(then, first, added);
+            Check(q.Retry(once.Id) && !Ends(once) && once.Waiting && once.Error.Contains(b[added].Key) && launched == so + 1, "a task added since is asked about: " + once.Error);
+            Check(q.Retry(once.Id, startWaiting: true) && Ends(once) && launched == so + 2, "and Start anyway counts for both");
+            // Without a new one, Retry goes on with the yes it had.
+            whileMaking = () => throw new InvalidOperationException("no worktree");
+            var same = q.Enqueue(Ask(then, anyway: true, worktree: true));
+            Check(!Ends(same), "the worktree failed again");
+            whileMaking = null;
+            Check(q.Retry(same.Id) && Ends(same) && launched == so + 3, "the same tasks aren't asked about twice");
         });
 
         var drafts = Path.Combine(dir, "drafts.json");

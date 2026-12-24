@@ -35,11 +35,12 @@ namespace SkreetOs
         };
         public override string DefaultPermission => Edit;
         public override string UnattendedPermission => ReadOnly;
+        internal override string UnknownPermission => ReadOnly;
         public override bool AttachesImages => true;
         public override bool ChatsPerFolder => true;     // a resumed chat keeps working in the folder it began in
         public override bool NeedsFileFolders => true;
-        public override string InstallHint => OperatingSystem.IsWindows() ? "npm install -g opencode-ai, or OpenCode Desktop from https://opencode.ai/download"
-                                                                          : "curl -fsSL https://opencode.ai/install | bash";
+        public override string InstallHint => OperatingSystem.IsWindows() ? "npm install -g @opencode/cli, or OpenCode Desktop from https://opencode.ai/download"
+                                                                          : "curl -fsSL https://opencode.ai/v2/install | bash";
 
         internal static string ExeForTests;
 
@@ -85,7 +86,7 @@ namespace SkreetOs
             {
                 var agent = "skreetos-" + Guid.NewGuid().ToString("N");
                 psi.Environment["OPENCODE_DISABLE_PROJECT_CONFIG"] = "1";
-                psi.Environment["OPENCODE_CONFIG_CONTENT"] = Config(agent, Rules(mode == Edit, psi.WorkingDirectory, t.Dirs), psi.WorkingDirectory);
+                psi.Environment["OPENCODE_CONFIG_CONTENT"] = Config(agent, Rules(mode == Edit, psi.WorkingDirectory, t.Dirs), psi.WorkingDirectory, limited: true);
                 psi.ArgumentList.Add("--agent"); psi.ArgumentList.Add(agent);
             }
 
@@ -131,10 +132,12 @@ namespace SkreetOs
 
         static string Slashes(string path) => Platform.TrimEnd(path).Replace('\\', '/');
 
-        static string Config(string agent, object rules, string folder)
+        static string Config(string agent, object rules, string folder, bool limited = false)
         {
             var config = new Dictionary<string, object> { ["instructions"] = Instructions(folder) };
             config["agents"] = new Dictionary<string, object> { [agent] = new { mode = "primary", permissions = rules } };
+            // Formatters are commands that run after an edit, whatever the rules say. Your own settings may have turned them on.
+            if (limited) config["formatter"] = false;
             // OpenCode fills in {env:NAME} and {file:path} wherever they stand, a folder's name included.
             return JsonSerializer.Serialize(config).Replace("{env:", "\\u007benv:").Replace("{file:", "\\u007bfile:");
         }

@@ -62,6 +62,7 @@
     <Compile Include="../../src/ModelPlugins.cs" LinkBase="Engine" />
     <Compile Include="../../src/Models.cs" LinkBase="Engine" />
     <Compile Include="../../src/NewTaskDrafts.cs" LinkBase="Engine" />
+    <Compile Include="../../src/OpenCode.cs" LinkBase="Engine" />
     <Compile Include="../../src/Orchestrator.cs" LinkBase="Engine" />
     <Compile Include="../../src/PlanFile.cs" LinkBase="Engine" />
     <Compile Include="../../src/PlanUsage.cs" LinkBase="Engine" />

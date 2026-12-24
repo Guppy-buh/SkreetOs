@@ -170,7 +170,7 @@ namespace SkreetOs
                 App.Config.ContextSuggest, v => App.Config.ContextSuggest = v);
             Setting("Add my facts to chats",
                 $"Under {ContextSelection.BudgetTokens} tokens per chat, newest first: the task's facts, this project's, then About me, each with a fair share so none crowds out the others. " +
-                "Claude Code gets them added to its system prompt; Codex gets them as developer instructions; Gemini gets them at the top of a new chat. " +
+                "Claude Code gets them added to its system prompt; Codex gets them as developer instructions; Gemini and OpenCode get them at the top of a new chat. " +
                 "Every chat checks every fact again: one that looks like a secret or tries to steer the agent is held back, and one already in the agent's CLAUDE.md, AGENTS.md or GEMINI.md is skipped.",
                 App.Config.ContextInject, v => App.Config.ContextInject = v);
             var folderBtn = new Button { Content = "Open context folder", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0), ToolTip = ContextStore.Dir };

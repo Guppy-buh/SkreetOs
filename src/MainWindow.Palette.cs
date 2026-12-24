@@ -209,7 +209,7 @@ namespace SkreetOs
         PaletteItem ChatItem(SessionInfo s)
         {
             bool subagent = s.Kind == "subagent";
-            bool continuable = !subagent && (s.Source == "claude" || s.Source == "codex");
+            bool continuable = s.CanContinue;
             var where = string.Join(" · ", new[] { s.SourceName, s.ProjectShort }.Where(x => !string.IsNullOrEmpty(x)));
             var title = Util.OneLine(s.Title, 90);
             return new PaletteItem
@@ -227,7 +227,7 @@ namespace SkreetOs
         // continue open in the transcript drawer.
         void OpenChatFromPalette(SessionInfo s)
         {
-            if (s.Kind == "subagent" || !(s.Source == "claude" || s.Source == "codex")) { SelectSession(s); return; }
+            if (!s.CanContinue) { SelectSession(s); return; }
             CloseDrawer();
             Tabs.SelectedItem = ChatTab;
             var open = panes.FirstOrDefault(p => p.Chat.SessionId == s.Id);

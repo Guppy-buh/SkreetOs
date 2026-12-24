@@ -31,6 +31,7 @@ namespace SkreetOs
         internal static IEnumerable<string> UserBins(string home)
         {
             yield return Path.Combine(home, ".local", "bin");          // Claude Code's own installer
+            yield return Path.Combine(home, ".opencode", "bin");       // OpenCode's own installer
             yield return Path.Combine(home, ".npm-global", "bin");     // npm config set prefix ~/.npm-global
             foreach (var bin in NvmBins(Path.Combine(home, ".nvm"))) yield return bin;
             yield return Path.Combine(home, ".volta", "bin");

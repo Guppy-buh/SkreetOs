@@ -136,7 +136,7 @@ detail of an approval goes only to a PC that can answer it.
 
 | Never syncs | Why |
 |---|---|
-| `~/.claude`, `~/.codex`, `~/.gemini`, `~/.claude.json`, git credentials, SSH keys, environment variables, MCP settings | Sign-ins and keys. You sign in on each computer yourself |
+| `~/.claude`, `~/.codex`, `~/.gemini`, `~/.local/share/opencode`, `~/.claude.json`, git credentials, SSH keys, environment variables, MCP settings | Sign-ins and keys. You sign in on each computer yourself |
 | Account names, emails and plan names | They identify an account. Usage numbers do sync, as the `usage` record ([section 20](#20-usage-per-pc)): counts, percentages and times only |
 | Hook tokens, device tokens, token hashes, paired device lists, private keys | Access to SkreetOs itself |
 | `config.json` as a whole, and every setting in it | Paths, windows, permission modes and devices belong to one computer (**D5**) |

@@ -261,7 +261,7 @@ namespace SkreetOs
             OpenFolderBtn.IsEnabled = Directory.Exists(s.Project ?? "");
             OpenFileBtn.IsEnabled = File.Exists(s.FilePath ?? "");
             ParentBtn.Visibility = s.Kind == "subagent" && s.ParentId != null && last.Sessions.Any(x => x.Source == s.Source && x.Id == s.ParentId) ? Visibility.Visible : Visibility.Collapsed;
-            ContinueBtn.Visibility = s.Kind == "chat" && (s.Source == "claude" || s.Source == "codex") ? Visibility.Visible : Visibility.Collapsed;
+            ContinueBtn.Visibility = s.CanContinue ? Visibility.Visible : Visibility.Collapsed;
 
             var sv = FindScroll(MessagesList);
             bool atBottom = sv == null || sv.VerticalOffset >= sv.ScrollableHeight - 4;

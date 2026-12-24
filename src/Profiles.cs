@@ -291,6 +291,7 @@ namespace SkreetOs
             if (other == Profile.Work) { yield return Platform.LocalDirOf(other); yield break; }
             yield return Path.Combine(Platform.LocalDirOf(other), "phone");   // the rest of that folder is the install's (hook, voices)
             foreach (var dir in new[] { ".agent-dashboard", ".claude", ".codex", ".gemini" }) yield return Path.Combine(Platform.Home, dir);
+            foreach (var dir in Accounts.PersonalOpenCode()) yield return dir;
         }
 
         // Why this profile may not use a folder, or null when it may. orAbove: also refuse a folder that contains one of the

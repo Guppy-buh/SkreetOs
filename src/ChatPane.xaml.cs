@@ -277,6 +277,14 @@ namespace SkreetOs
                     using var d = JsonDocument.Parse(File.ReadAllText(p));
                     return d.RootElement.ValueKind == JsonValueKind.Object ? Util.Str(d.RootElement, key == "effort" ? "effortLevel" : key) : null;
                 }
+                if (tool == "opencode" && key == "model")
+                    foreach (var name in new[] { "opencode.json", "opencode.jsonc" })
+                    {
+                        var p = Path.Combine(Accounts.OpenCodeConfig, name);
+                        if (!File.Exists(p)) continue;
+                        using var d = JsonDocument.Parse(File.ReadAllText(p), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+                        if (Util.Str(d.RootElement, "model") is string m) return m;
+                    }
             }
             catch { }
             return null;
@@ -589,6 +597,7 @@ namespace SkreetOs
             var moreItem = Item("More models", enabled: !Busy);
             foreach (var (id, label, tip) in more)
                 moreItem.Items.Add(Item(label, () => PickModel(id), check: string.Equals(current, id, StringComparison.OrdinalIgnoreCase), tip: tip ?? id));
+            if (Tool == "opencode") AddOpenCodeModels(m, moreItem, current);
             if (moreItem.Items.Count > 0) moreItem.Items.Add(new Separator());
             var box = new TextBox { Width = 180, Text = current ?? "", ToolTip = "Type a model name and press Enter" };
             var typed = new MenuItem { Header = box, StaysOpenOnClick = true };
@@ -603,6 +612,33 @@ namespace SkreetOs
             moreItem.Items.Add(typed);
             m.Items.Add(moreItem);
             Show(ModelBtn, m);
+        }
+
+        // OpenCode's own model list, one submenu per provider connected in it (OpenRouter alone has hundreds).
+        void AddOpenCodeModels(ContextMenu menu, MenuItem more, string current)
+        {
+            void Fill(int at)
+            {
+                foreach (var provider in OpenCodeProvider.KnownModels.GroupBy(x => x.Split('/')[0]).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+                {
+                    var sub = Item(provider.Key, tip: provider.Count() + " models");
+                    foreach (var id in provider)
+                        sub.Items.Add(Item(id.Substring(provider.Key.Length + 1), () => PickModel(id), check: string.Equals(current, id, StringComparison.Ordinal), tip: id));
+                    more.Items.Insert(at++, sub);
+                }
+                if (OpenCodeProvider.KnownModels.Count == 0) more.Items.Insert(at, Item("OpenCode didn't list its models. Type one below.", enabled: false));
+            }
+            var start = more.Items.Count;
+            var asked = OpenCodeProvider.Models();
+            if (asked.IsCompleted || OpenCodeProvider.KnownModels.Count > 0) { Fill(start); return; }
+            var waiting = Item("Asking OpenCode for its models…", enabled: false);
+            more.Items.Add(waiting);
+            asked.ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            {
+                if (!menu.IsOpen) return;
+                more.Items.Remove(waiting);
+                Fill(start);
+            }), TaskScheduler.Default);
         }
 
         string[] EffortChoices()
@@ -813,7 +849,7 @@ namespace SkreetOs
             if (matches.Count == 0)
                 slashList.Items.Add(new ListBoxItem
                 {
-                    Content = all.Count == 0 ? (Tool == "claude" ? "No skills or commands installed" : "No Codex skills installed") : "No match",
+                    Content = all.Count == 0 ? (Tool == "claude" ? "No skills or commands installed" : Tool == "codex" ? "No Codex skills installed" : "SkreetOs doesn't list " + ToolName + "'s commands") : "No match",
                     IsEnabled = false
                 });
             foreach (var c in matches)
@@ -1127,7 +1163,7 @@ namespace SkreetOs
             var prompt = WithAttachments(raw, images);
             if (typed) CaptureFacts(raw);
 
-            // Claude and Gemini store chats per folder, so continuing a chat from another folder isn't possible.
+            // Claude, Gemini and OpenCode keep a chat in its folder, so continuing a chat from another folder isn't possible.
             if (Provider.ChatsPerFolder && Chat.SessionId != null && chatFolder != null &&
                 !string.Equals(chatFolder.TrimEnd('\\'), Folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
             {
@@ -1341,7 +1377,7 @@ namespace SkreetOs
         void UpdateUsage()
         {
             var info = Chat.SessionId == null ? null : sessions.FirstOrDefault(s => s.Id == Chat.SessionId && s.Source == Chat.Tool);
-            long used = Chat.Tool == "claude" && Chat.ContextTokens > 0 ? Chat.ContextTokens : info?.ContextTokens ?? 0;
+            long used = Chat.Tool is "claude" or "opencode" && Chat.ContextTokens > 0 ? Chat.ContextTokens : info?.ContextTokens ?? 0;
             var model = Chat.Messages.LastOrDefault(x => !x.IsUser && !string.IsNullOrEmpty(x.Model))?.Model ?? info?.Model ?? Model ?? defaultModel ?? "";
             long window = info?.ContextWindow > 0 ? info.ContextWindow : Providers.Or(Chat.Tool).ContextWindow(model, used);
             double frac = Math.Clamp(used / (double)window, 0, 1);

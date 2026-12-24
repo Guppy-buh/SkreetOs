@@ -8,7 +8,7 @@ using System.Text.Json;
 
 namespace SkreetOs
 {
-    // One agent CLI that a chat pane can drive (Claude Code, Codex, Gemini CLI). Each turn runs the CLI once with the
+    // One agent CLI that a chat pane can drive (Claude Code, Codex, Gemini CLI, OpenCode). Each turn runs the CLI once with the
     // prompt on stdin and parses its JSON-lines output. To add another CLI: subclass ChatProvider and list it in
     // Providers.All; the pane's menus, permissions, models and history pick it up from here.
     public abstract class ChatProvider
@@ -34,6 +34,7 @@ namespace SkreetOs
         public virtual string InstallHint => null;
 
         public abstract string Availability();          // null = ready, else what's missing
+        internal virtual bool AcceptsModel(string model) => ChatRunner.IsModelId(model);
 
         // Fills in psi.FileName and its arguments. May rewrite t.Prompt and t.Speaker.
         internal abstract void Build(ProcessStartInfo psi, TurnPlan t);
@@ -61,7 +62,7 @@ namespace SkreetOs
 
     public static class Providers
     {
-        public static readonly ChatProvider[] All = { new ClaudeProvider(), new CodexProvider(), new GeminiProvider() };
+        public static readonly ChatProvider[] All = { new ClaudeProvider(), new CodexProvider(), new GeminiProvider(), new OpenCodeProvider() };
         public static ChatProvider Get(string id) => All.FirstOrDefault(p => p.Id == id);
         public static string DefaultChat(Profile profile) => profile == Profile.Work ? "codex" : "claude";
         public static bool IsChat(string id) => Get(id) != null;

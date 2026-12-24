@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -200,6 +201,7 @@ namespace SkreetOs
             if (savedModel != null) ModelBox.SelectedItem = savedModel;
             else if (!string.IsNullOrWhiteSpace(saved.Model)) ModelBox.Text = saved.Model;
             else ModelBox.SelectedIndex = 0;
+            if (id == "opencode") _ = AddOpenCodeModels();
 
             EffortBox.Items.Clear();
             EffortBox.Items.Add(new ComboBoxItem { Content = "Default", Tag = null });
@@ -211,6 +213,15 @@ namespace SkreetOs
             foreach (var (pid, label, _) in p.Permissions) PermissionBox.Items.Add(new ComboBoxItem { Content = label, Tag = pid });
             var want = p.Permissions.Any(x => x.Id == saved.Permission) ? saved.Permission : p.DefaultPermission;
             PermissionBox.SelectedItem = PermissionBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == want);
+        }
+
+        // OpenCode's own list, once it has answered. What you picked or typed meanwhile stays.
+        async Task AddOpenCodeModels()
+        {
+            var models = await OpenCodeProvider.Models();
+            if (provider != "opencode") return;
+            var have = ModelBox.Items.Cast<ComboBoxItem>().Select(i => (string)i.Tag).ToHashSet();
+            foreach (var m in models.Where(m => !have.Contains(m))) ModelBox.Items.Add(new ComboBoxItem { Content = m, Tag = m });
         }
 
         string PickedModel()

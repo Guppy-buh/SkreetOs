@@ -350,15 +350,121 @@ namespace SkreetOs
         }
     }
 
-    // ---------------- OpenCode (JSON storage layout) ----------------
+    // ---------------- OpenCode ----------------
+    // OpenCode 2 keeps its chats in opencode.db (SQLite), read here and never written. Versions before that kept JSON files
+    // under storage/. Both are shown; a chat in both comes from the database. The folder is the one holding opencode.db, but
+    // its storage folder (what SkreetOs asked for before) or the database itself work as well.
     public class OpenCodeSource : Source
     {
         public override string Id => "opencode";
         public override string Name => "OpenCode";
         public override string Vendor => "Any provider";
         public override string Note => "OpenCode sessions. Uses whichever AI providers you log into inside OpenCode.";
-        public override string DefaultPath => Path.Combine(Accounts.OpenCodeData, "storage");
-        public override bool Detect(string root) => Directory.Exists(Path.Combine(root, "session"));
+        public override string DefaultPath => Accounts.OpenCodeData;
+        public override bool Detect(string root) => Where(root) is var (db, json) && (File.Exists(db) || Directory.Exists(Path.Combine(json, "session")));
+
+        static (string Db, string Json) Where(string root)
+        {
+            root = Platform.TrimEnd(root);
+            var data = root.EndsWith(".db", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(root).Equals("storage", StringComparison.OrdinalIgnoreCase)
+                       || Directory.Exists(Path.Combine(root, "session")) ? Path.GetDirectoryName(root) ?? root : root;
+            var json = data != root && Directory.Exists(root) ? root : Path.Combine(data, "storage");
+            return (root.EndsWith(".db", StringComparison.OrdinalIgnoreCase) ? root : Path.Combine(data, "opencode.db"), json);
+        }
+
+        // ---------------- opencode.db: session_v2, session_message and session_part (as of OpenCode 2.6.4) ----------------
+        readonly Dictionary<string, List<SessionInfo>> lastRead = new();
+
+        List<SessionInfo> ListDb(string db)
+        {
+            // The database can sit beside the folder that was checked, so it's checked itself.
+            if (!File.Exists(db) || Profiles.Refusal(db) != null) return new List<SessionInfo>();
+            try
+            {
+                if (WinSqlite.QueryForeign(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('session_v2', 'session_message', 'session_part')").Count < 3)
+                    throw new Exception("This version of OpenCode keeps its chats in a way SkreetOs can't read yet.");
+                var list = WinSqlite.QueryForeign(db, """
+                    SELECT s.id, s.parent_id, s.directory, s.title, s.model, s.tokens_input + s.tokens_output AS tokens, s.time_created, s.time_updated,
+                           (SELECT count(*) FROM session_message m WHERE m.session_id = s.id AND m.type IN ('user', 'assistant')) AS messages
+                    FROM session_v2 s
+                    """).Select(r =>
+                {
+                    var s = NewSession(db);
+                    s.Id = r["id"]; s.ParentId = r["parent_id"]; s.Kind = s.ParentId != null ? "subagent" : "chat"; s.AgentType = s.ParentId != null ? "subagent" : null;
+                    s.Title = Titled(r["title"]); s.Project = r["directory"]?.Replace('/', Path.DirectorySeparatorChar) ?? "";
+                    s.Model = Parsed(r["model"], ModelOf) ?? "";
+                    s.Started = Util.FromMs(Long(r["time_created"])); s.Updated = Util.FromMs(Long(r["time_updated"])) ?? default;
+                    s.Messages = (int)Long(r["messages"]); s.Tokens = Long(r["tokens"]);
+                    return s;
+                }).ToList();
+                lock (lastRead) lastRead[db] = list;
+                return list;
+            }
+            catch (Exception ex) when (ex.Message.Contains("locked", StringComparison.OrdinalIgnoreCase))
+            {
+                // OpenCode is busy writing: what was there a moment ago, until the next look.
+                lock (lastRead) if (lastRead.TryGetValue(db, out var before)) return before;
+                throw new Exception("OpenCode is using its database right now. SkreetOs tries again by itself.");
+            }
+        }
+
+        static List<ChatMessage> GetDb(string db, string id)
+        {
+            if (Profiles.Refusal(db) is string why) throw new ProfileException(why);
+            var session = WinSqlite.Quote(id);
+            var parts = WinSqlite.QueryForeign(db, "SELECT message_id, data FROM session_part WHERE session_id = " + session + " ORDER BY message_id, ordinal").ToLookup(r => r["message_id"], r => r["data"]);
+            var list = new List<ChatMessage>();
+            foreach (var row in WinSqlite.QueryForeign(db, "SELECT id, type, time_created, data FROM session_message WHERE session_id = " + session + " AND type IN ('user', 'assistant') ORDER BY seq"))
+            {
+                var user = row["type"] == "user";
+                var texts = new List<string>(); var tools = new List<ToolCall>();
+                void Part(JsonElement p)
+                {
+                    if (Util.Str(p, "type") == "text" && !Util.Bool(p, "synthetic") && !string.IsNullOrWhiteSpace(Util.Str(p, "text"))) texts.Add(Util.Str(p, "text"));
+                    else if (Util.Str(p, "type") == "tool")
+                        tools.Add(new ToolCall { Name = Util.Str(p, "name") ?? "", Input = Util.Has(p, "state", out var st) && Util.Has(st, "input", out var i) ? Util.Brief(i) : "" });
+                }
+                var model = Parsed(row["data"], m =>
+                {
+                    if (!string.IsNullOrWhiteSpace(Util.Str(m, "text"))) texts.Add(Util.Str(m, "text"));
+                    if (!parts.Contains(row["id"]) && Util.Has(m, "content", out var content) && content.ValueKind == JsonValueKind.Array)
+                        foreach (var p in content.EnumerateArray()) Part(p);
+                    if (Util.Has(m, "error", out var e) && Util.Str(e, "message") is string failed) texts.Add("OpenCode reported an error: " + failed);
+                    return Util.Has(m, "model", out var used) ? ModelOf(used) : null;
+                });
+                foreach (var data in parts[row["id"]]) Parsed(data, p => { Part(p); return ""; });
+                var text = string.Join("\n\n", texts);
+                if (user) text = ContextStore.StripInjected(text);
+                if (text == "" && tools.Count == 0) continue;
+                list.Add(new ChatMessage { Role = user ? "user" : "assistant", Text = Util.Clip(text), Tools = tools, Ts = Util.FromMs(Long(row["time_created"])), Model = model ?? "", Speaker = "OpenCode" });
+            }
+            return list;
+        }
+
+        static long Long(string s) => long.TryParse(s, out var n) ? n : 0;
+        static string ModelOf(JsonElement m) => Util.Str(m, "providerID") is string provider && Util.Str(m, "id") is string model ? provider + "/" + model : null;
+        static string Titled(string title) => ContextStore.StripInjected(title) is string t && t.Trim() != "" ? t : "(untitled)";
+
+        // One damaged row doesn't take the rest of the chat with it.
+        static string Parsed(string json, Func<JsonElement, string> read)
+        {
+            try { using var d = JsonDocument.Parse(json ?? ""); return read(d.RootElement); }
+            catch (JsonException) { return null; }
+        }
+
+        public override List<SessionInfo> List(string root)
+        {
+            var (db, json) = Where(root);
+            var list = ListDb(db);
+            var have = list.Select(s => s.Id).ToHashSet();
+            if (Directory.Exists(json) && Profiles.Refusal(json) == null) list = list.Concat(ListJson(json).Where(s => !have.Contains(s.Id))).ToList();
+            return list;
+        }
+
+        public override List<ChatMessage> Get(string root, SessionInfo s) =>
+            (s.FilePath ?? "").EndsWith(".db", StringComparison.OrdinalIgnoreCase) ? GetDb(s.FilePath, s.Id) : GetJson(Where(root).Json, s);
+
+        // ---------------- the JSON files ----------------
 
         static List<JsonElement> ReadDir(string dir)
         {
@@ -373,7 +479,7 @@ namespace SkreetOs
 
         static long TimeOf(JsonElement e, string which) => Util.Has(e, "time", out var t) ? Util.Num(t, which) : 0;
 
-        public override List<SessionInfo> List(string root)
+        List<SessionInfo> ListJson(string root)
         {
             var list = new List<SessionInfo>();
             foreach (var f in Util.Files(Path.Combine(root, "session"), "*.json", 2))
@@ -392,7 +498,7 @@ namespace SkreetOs
                         var parent = Util.Str(e, "parentID");
                         var s = NewSession(f);
                         s.Id = id; s.Kind = parent != null ? "subagent" : "chat"; s.ParentId = parent; s.AgentType = parent != null ? "subagent" : null;
-                        s.Title = Util.Str(e, "title") ?? "(untitled)"; s.Project = Util.Str(e, "directory") ?? "";
+                        s.Title = Titled(Util.Str(e, "title")); s.Project = Util.Str(e, "directory") ?? "";
                         s.Model = last.ValueKind == JsonValueKind.Object ? (Util.Str(last, "providerID") + "/" + Util.Str(last, "modelID")) : "";
                         s.Started = Util.FromMs(TimeOf(e, "created"));
                         s.Updated = Util.FromMs(TimeOf(e, "updated")) ?? fi.LastWriteTimeUtc;
@@ -405,7 +511,7 @@ namespace SkreetOs
             return list;
         }
 
-        public override List<ChatMessage> Get(string root, SessionInfo s)
+        static List<ChatMessage> GetJson(string root, SessionInfo s)
         {
             var outList = new List<ChatMessage>();
             foreach (var m in ReadDir(Path.Combine(root, "message", s.Id)).OrderBy(m => TimeOf(m, "created")))
@@ -417,6 +523,7 @@ namespace SkreetOs
                     Name = Util.Str(p, "tool"),
                     Input = Util.Has(p, "state", out var st) && Util.Has(st, "input", out var inp) ? Util.Brief(inp) : ""
                 }).ToList();
+                if (Util.Str(m, "role") == "user") text = ContextStore.StripInjected(text);
                 if (text == "" && tools.Count == 0) continue;
                 outList.Add(new ChatMessage
                 {

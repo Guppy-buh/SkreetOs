@@ -1297,13 +1297,14 @@ namespace SkreetOs
             PillLabel.Text = Tones.Pill(tone, ToneSinceUtc);
             PillLabel.Foreground = Tones.Brush(tone);
             Pill.Background = Tones.Brush(tone, soft: true);
+            System.Windows.Automation.AutomationProperties.SetName(Pill, "Status: " + Tones.Label(tone));   // no age: it changes every second
             Pill.ToolTip = tone switch
             {
-                AgentTone.NeedsYou => RunDetail ?? "Asking for permission",
-                AgentTone.Review => "New reply. Click the pane to mark it read.",
-                AgentTone.Error => "The last turn stopped with an error.",
-                _ => null
-            };
+                AgentTone.NeedsYou => (RunDetail ?? "Asking for permission") + "\n",
+                AgentTone.Review => "New reply. Click the pane to mark it read.\n",
+                AgentTone.Error => "The last turn stopped with an error.\n",
+                _ => ""
+            } + "Click here for actions";
         }
 
         public void UpdateHeader()

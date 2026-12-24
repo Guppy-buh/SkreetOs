@@ -29,6 +29,7 @@ Built with WPF on .NET 10.
 - Each pane runs **Claude Code**, **Codex** or **Gemini CLI**. Pick one from the pane's model menu.
 - Codex chats default to **GPT-6.3 Astra** with **medium** reasoning effort.
 - Panes show live status, such as working, done or **Needs you**, reported by Claude Code hooks.
+- **Status menu:** click or right-click the status label in a pane's header (or Tab to it and press Enter, Space or the menu key) for what you can do right now: **Stop**, **Move to QA**, **Move to Resolved** (with the usual **Undo**), **Review changes**, **Open terminal** and **Go to task**. Only what applies is listed. The task items need a pane that works on a task, **Review changes** needs the task to have a worktree, and a task can't be moved while one of its agents is working.
 - **Helper models** add a short live status line to the pane header. They are small calls with no tools: Claude Haiku, Codex at low effort, or Gemini Flash-Lite. Under **Settings → Context → Helper models** you choose the order they're tried in and turn each one on or off. One that hits a usage limit or needs you to sign in is skipped for 10 minutes.
 - **Pane size:** Ctrl+mouse wheel resizes one pane (60–200%) and Ctrl+Shift+wheel resizes all of them. Ctrl+0 / Ctrl+Shift+0 reset the size, and Ctrl+plus/minus step it. Each pane remembers its size.
 - Each pane stays scrolled to the newest message, including after a resize or reopening it.

@@ -69,6 +69,8 @@ static class ChatPaneIdTests
             Check(pane.ChatUid != started, "a copy has its own id");
             pane.SaveChat();
             Check(One("SELECT session_id FROM chats WHERE uid=?", pane.ChatUid) == null && store.ChatUidFor("codex", "session-1") == started, "and doesn't take the original's session");
+
+            StatusMenuTests.RunPane(store, dir);   // needs the application made above
         }
         finally { store.Dispose(); }
     }

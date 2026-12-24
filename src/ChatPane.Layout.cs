@@ -41,7 +41,7 @@ namespace SkreetOs
         {
             while (d != null && d != HeaderBar)
             {
-                if (d is ButtonBase || d is TextBoxBase || d == Pill) return false;
+                if (d is ButtonBase || d is TextBoxBase) return false;   // the status pill is a button too
                 d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
             }
             return d == HeaderBar;

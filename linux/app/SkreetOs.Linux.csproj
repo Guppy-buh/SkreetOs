@@ -86,6 +86,7 @@
     <Compile Include="../../src/TaskChats.cs" LinkBase="Engine" />
     <Compile Include="../../src/TaskLaunchQueue.cs" LinkBase="Engine" />
     <Compile Include="../../src/TaskRules.cs" LinkBase="Engine" />
+    <Compile Include="../../src/TaskWorktrees.cs" LinkBase="Engine" />
     <Compile Include="../../src/Terminal/TerminalTypes.cs" LinkBase="Engine" />
     <Compile Include="../../src/ToolInfo.cs" LinkBase="Engine" />
     <Compile Include="../../src/UsageReport.cs" LinkBase="Engine" />

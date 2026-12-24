@@ -29,7 +29,7 @@ namespace SkreetOs
         public string Branch { get; init; }           // "skreetos/AGE-012"
         public string BaseBranch { get; init; }       // the branch it came from and merges back into
         public string BaseCommit { get; init; }       // the commit it came from: Review diffs against this
-        public string WorkFolder => Worktree != null && System.IO.Directory.Exists(Worktree) ? Worktree : ProjectFolder;
+        public string WorkFolder => string.IsNullOrEmpty(Worktree) ? ProjectFolder : Worktree;   // may be gone (TaskWorktrees.cs): never the project folder instead
         public List<AgentItem> Agents { get; init; } = new();
         public ScheduleItem NextSchedule { get; set; }
         public bool IsClosed => Domain.IsClosed(Status);
@@ -167,8 +167,15 @@ namespace SkreetOs
 
         // For a restored worktree: false (and nothing changed) if the task has one already.
         public bool SetWorktreeIfNone(long task, string worktree, string branch, string baseBranch, string baseCommit) =>
-            Db.Exec("UPDATE tasks SET worktree=?, branch=?, base_branch=?, base_commit=?, updated_at=? WHERE id=? AND worktree IS NULL",
-                    worktree, branch, baseBranch, baseCommit, DateTime.UtcNow, task) > 0;
+            SwapWorktree(task, null, worktree, branch, baseBranch, baseCommit);
+
+        // After removing this one: a worktree restored or made meanwhile stays on the task.
+        public bool ClearWorktree(long task, string was) => SwapWorktree(task, was, null, null, null, null);
+
+        // Only if its worktree is still this one (null = none).
+        public bool SwapWorktree(long task, string was, string worktree, string branch, string baseBranch, string baseCommit) =>
+            Db.Exec("UPDATE tasks SET worktree=?, branch=?, base_branch=?, base_commit=?, updated_at=? WHERE id=? AND worktree IS ?",
+                    worktree, branch, baseBranch, baseCommit, DateTime.UtcNow, task, was) > 0;
 
         // Tasks with a worktree, open ones first (the Review page's list).
         public List<TaskItem> TasksWithWorktrees() =>

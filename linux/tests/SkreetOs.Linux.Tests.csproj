@@ -32,6 +32,7 @@
     <!-- Core logic that builds on Linux too: the orchestrator and the New task launch queue (SKR-5006). -->
     <Compile Include="../../tests/OrchestratorTests.cs" Link="OrchestratorTests.cs" />
     <Compile Include="../../tests/TaskLaunchTests.cs" Link="TaskLaunchTests.cs" />
+    <Compile Include="../../tests/TaskWorktreeTests.cs" Link="TaskWorktreeTests.cs" />
     <!-- The real hook, copied beside the tests so they can run it. -->
     <ProjectReference Include="../hook/SkreetOs.Hook.Linux.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>

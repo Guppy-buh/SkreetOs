@@ -63,11 +63,12 @@ unhandled errors, buttons and menu items with no handler, settings that are save
   `IOrchestratorHost.Execute` / `CreateFor` (Linux).
 - **Differences**:
   - `create_task` falls back to `Config.ChatFolder` on Windows but must have a known folder on Linux.
-  - `create_task` says `Worktree = false` explicitly on Windows.
   - `message_agent` is fire-and-forget on Windows, with the result arriving later through `Note`, but synchronous on
     Linux.
-  - `launch_agent` reports the launch queue's error on Linux but only "Couldn't start" on Windows.
-- **Tests**: `OrchestratorTests` uses a `FakeHost`, so neither real `Execute` is tested. That includes `KnownFolder`,
+- **Settled since (SKR-046)**: both give `create_task` a worktree by the same rule (`TaskWorktrees.ForOrchestrator`), and
+  both report the launch queue's error.
+- **Tests**: worktrees and missing worktrees are tested through both real `Execute`s (`Worktrees()` in
+  `linux/tests/Program.cs`, and `tests/WorktreeLive.cs`, run with `--worktrees`). The rest isn't, including `KnownFolder`,
   which is the safety check that stops a model from pointing an agent at an arbitrary folder.
 - **Suggested approach**: move the shared rules into one WPF-free `OrchestratorExecutor` in `src/`: task lookup,
   provider fallback, folder vetting, time parsing and result wording. It would sit behind a small interface (find task,
@@ -78,8 +79,8 @@ unhandled errors, buttons and menu items with no handler, settings that are save
 ### 4. Agent launching is tested only with fake steps
 - **Where**: `TaskLaunchTests` drives `TaskLaunchQueue` with fake `LaunchSteps`. The real steps aren't covered:
   `MainWindow.Tasks.cs` (filing, making the worktree, opening the pane) and `linux/app/WebHost.cs` (`FileTask`,
-  `MakeWorktree`, `StartAgent`). The one exception is a single queue case in `linux/tests/Program.cs` (around line
-  519).
+  `MakeWorktree`, `StartAgent`). The exceptions are in `linux/tests/Program.cs`: one queue case, and `Worktrees()`, which
+  runs the hub's real steps against temporary git repositories with a pretend CLI. On Windows, opening the pane isn't.
 - **Suggested approach**: on Linux, a test that runs `WebHost`'s real steps against a temporary git repository with a
   fake CLI on `PATH` (as `ServerChecks` does for Codex). It would check that the task is filed, the worktree and branch
   are made, the agent starts with the right folder, model and permission, and that a failure in each step leaves the

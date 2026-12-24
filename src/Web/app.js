@@ -67,7 +67,7 @@ function busy(b, on) {
 }
 
 // Runs a change with its button busy, and says how it went. The answer when it worked, else false.
-const act = (button, path, body) => attempt(button, { ...body }, b => api(path, b), r => { toast(r.message || 'Done'); return r; });
+const act = (button, path, body, most) => attempt(button, { ...body }, b => api(path, b, most), r => { toast(r.message || 'Done'); return r; });
 
 // body: what was checked is what Send anyway sends, even if you keep typing.
 async function attempt(button, body, send, done) {
@@ -264,6 +264,9 @@ async function loadDetail(id) {
   try { want.data = await api('tasks/' + id); } catch (e) { want.problem = e.message; }
   if (detail === want && view.name === 'task') redraw();
 }
+
+// Its worktree folder is gone: restores it, or gives it up for the project folder. Then the page looks at the task again.
+const fixWorktree = async (b, id, use) => { if (await act(b, `tasks/${id}/worktree`, { use }, 600000)) loadDetail(id); };
 
 // A task's prompt and folder on their way, or why they couldn't be read.
 const detailState = d => d?.problem ? h('p.problem', { role: 'alert' }, "Couldn't load its prompt: " + d.problem) : spinner('Loading its prompt…');
@@ -676,8 +679,15 @@ const views = {
           const go = b => act(b, `tasks/${t.id}/move`, { to });
           return to === 'Cancelled' ? confirmButton('cancel ' + t.id, '.bad', 'Cancelled', 'Tap again to cancel the task', go) : button('', columns[to], go);
         })),
-        !running && h('p.section', null, closed(t) ? 'Reopen it with a new agent' : 'Start an agent on its prompt'),
-        !running && h('div.row', null, state.options.providers.map(p =>
+        d?.lost && h('p.section', null, 'Its worktree is missing'),
+        d?.lost && h('div.card', null,
+          h('p', null, "The task's own worktree folder is gone, so no agent starts on it: it would change your real project folder."),
+          h('p.meta', null, d.lost.archive ? 'Its archive has ' + d.lost.archive + '.' : "There's no archive of it to restore."),
+          h('div.row', null,
+            d.lost.archive && button('.main', 'Restore its worktree', b => fixWorktree(b, t.id, 'archive')),
+            confirmButton('project ' + t.id, '', 'Use the project folder', 'Tap again to use the project folder', b => fixWorktree(b, t.id, 'project')))),
+        !running && !d?.lost && h('p.section', null, closed(t) ? 'Reopen it with a new agent' : 'Start an agent on its prompt'),
+        !running && !d?.lost && h('div.row', null, state.options.providers.map(p =>
           confirmButton('launch ' + t.id + p.id, '', p.name, 'Tap again to start ' + p.name, b => act(b, `tasks/${t.id}/launch`, { provider: p.id })))),
         d?.prompt && h('p.section', null, 'Prompt'), d?.prompt && h('pre.wrap', null, d.prompt),
         d?.folder && h('p.section', null, 'Folder'), d?.folder && h('p.mono.meta', null, d.folder),
@@ -821,9 +831,10 @@ const views = {
     if (there ? !agents.some(p => p.id === d.provider) : !d.provider) d.provider = there ? '' : o.provider;
     if (there && !there.projects.some(p => p.uid === d.project)) d.project = there.projects[0]?.uid;
     const stored = there ? 'v2/chats/' : 'agents/';
+    const tree = there ? null : worktreeBox(d);
     const keep = k => e => { d[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; };
-    const pick = (k, items) => h('select', { onchange: keep(k) }, items.map(([v, text]) => h('option', { value: v, selected: v === d[k] }, text)));
-    const known = h('input', { value: d.folder || '', required: true, spellcheck: false, autocapitalize: 'off', placeholder: '~/projects/app', oninput: keep('folder') });
+    const pick = (k, items, then) => h('select', { onchange: e => { keep(k)(e); then?.(); } }, items.map(([v, text]) => h('option', { value: v, selected: v === d[k] }, text)));
+    const known = h('input', { value: d.folder || '', required: true, spellcheck: false, autocapitalize: 'off', placeholder: '~/projects/app', oninput: e => { d.folder = e.target.value; tree?.look(400); } });
     const files = h('div.files', { role: 'group', 'aria-label': 'Attached files', hidden: true });
     known.setAttribute('list', 'folders');   // the property is read-only
     const submit = h('button.main' + (sending.has('new') ? '.busy' : ''), { disabled: gone || !!there && !there.projects.length || sending.has('new'), 'aria-busy': sending.has('new') && 'true', title: pointer() && 'Create task (Ctrl+Enter)' }, 'Create task');
@@ -838,8 +849,8 @@ const views = {
         const send = e.target.querySelector('button.main'), { computer: at, project, ...own } = d, ids = sent.map(f => f.id);
         sending.add('new');   // the form may be drawn again meanwhile, with a button that works
         let r;
-        try { r = !there ? await act(send, 'tasks', { ...own, launch, files: ids })
-          : await order(send, there.uid, 'task.create', { project: d.project, prompt: d.prompt, title: d.title, priority: d.priority, provider: d.provider, launch, worktree: d.worktree },
+        try { r = !there ? await act(send, 'tasks', { ...own, worktree: tree.wanted(), launch, files: ids })
+          : await order(send, there.uid, 'task.create', { project: d.project, prompt: d.prompt, title: d.title, priority: d.priority, provider: d.provider, launch, worktree: !!d.worktree },
               { files: ids, ...ids.length && { draft: d.draft } }, 'new'); }
         finally { sending.delete('new'); }
         const again = () => { if (view.name === 'new' && !send.isConnected) draw(); };   // drawn meanwhile, with its button off
@@ -876,11 +887,12 @@ const views = {
         there ? h('label', null, 'Project', there.projects.length ? pick('project', there.projects.map(p => [p.uid, p.name])) : h('p.note', null, `${there.name} has no projects yet. Start one there first.`))
           : o.anyFolder
           ? h('label', null, 'Project folder', known, h('datalist', { id: 'folders' }, o.folders.map(f => h('option', { value: f }))))
-          : h('label', null, 'Project folder', pick('folder', o.folders.map(f => [f, folderName(f) + ' · ' + f]))),
+          : h('label', null, 'Project folder', pick('folder', o.folders.map(f => [f, folderName(f) + ' · ' + f]), () => tree.look())),
         h('label', null, 'Priority', pick('priority', [['', 'Automatic'], ['critical', 'Critical'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']])),
         h('label', null, 'Agent', pick('provider', agents.map(p => [p.id, p.name]))),
         h('label.check', null, h('input', { type: 'checkbox', checked: d.launch, onchange: keep('launch') }), 'Start the agent now'),
-        h('label.check', null, h('input', { type: 'checkbox', checked: d.worktree, onchange: keep('worktree') }), 'Work in its own git worktree'))]
+        tree ? tree.nodes : [h('label.check', null, h('input', { type: 'checkbox', checked: !!d.worktree, onchange: keep('worktree') }), 'Work in its own git worktree'),
+          d.launch && h('p.meta', null, `For a git repository only. This page can't see whether that project on ${there.name} is one.`)])]
     };
   },
 
@@ -1242,7 +1254,32 @@ const maxFile = 2 * 1024 ** 3, maxFiles = 20;   // as in RemoteUploads.cs
 const size = n => n < 1024 ** 2 ? Math.max(1, Math.round(n / 1024)) + ' KB' : n < 1024 ** 3 ? (n / 1024 ** 2).toFixed(1) + ' MB' : (n / 1024 ** 3).toFixed(1) + ' GB';
 
 // Unlike crypto.randomUUID, this also works without HTTPS. RemoteUploads.IsDraft knows the shape.
-const newDraft = () => ({ prompt: '', title: '', priority: '', launch: true, worktree: false, draft: draftId() });
+// The worktree box for a folder here: on for a git folder, off and disabled (with the reason) for one that can't have a worktree. What you
+// pick wins. It changes in place, so typing a folder isn't interrupted.
+function worktreeBox(d) {
+  let known = null, turn = 0, timer;   // known: the answer for the folder as it is now
+  const tick = h('input', { type: 'checkbox', onchange: e => { d.worktree = e.target.checked; } }), why = h('p.meta', { role: 'status' });
+  const show = () => {
+    tick.disabled = !!known && !known.can;
+    tick.checked = known ? known.can && (d.worktree ?? true) : !!d.worktree;
+    why.textContent = known && !known.can ? known.problem : '';
+    why.hidden = !why.textContent;
+  };
+  const look = (wait = 0) => {
+    const mine = ++turn, folder = d.folder;
+    known = null; show();
+    clearTimeout(timer);
+    if (folder) timer = setTimeout(async () => {
+      const answer = await api('worktree?folder=' + encodeURIComponent(folder)).catch(() => null);   // no answer: SkreetOs decides when it's sent
+      if (mine === turn) { known = answer; show(); }
+    }, wait);
+  };
+  look();
+  // null: not known yet and nothing picked, so SkreetOs looks at the folder itself
+  return { nodes: [h('label.check', null, tick, 'Work in its own git worktree'), why], look, wanted: () => known && !known.can ? false : d.worktree ?? (known ? true : null) };
+}
+
+const newDraft = () => ({ prompt: '', title: '', priority: '', launch: true, worktree: null, draft: draftId() });   // worktree: what you picked, null = it follows the folder
 const draftId = () => 'new-' + [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 
 function showFiles() {

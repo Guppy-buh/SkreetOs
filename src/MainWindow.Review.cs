@@ -113,7 +113,7 @@ namespace SkreetOs
             reviewFilesSig = filesSig;
             ReviewFiles.Children.Clear();
             if (task != null && !Directory.Exists(task.Worktree ?? ""))
-                ReviewFiles.Children.Add(new TextBlock { Text = "The worktree folder is gone. Discard clears it from the task.", Foreground = Res("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6) });
+                ReviewFiles.Children.Add(new TextBlock { Text = "The worktree folder is gone. Discard clears it from the task, whose agents then work in the project folder. To restore it, right-click the task.", Foreground = Res("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(6) });
             else if (task != null && reviewChanges.Count == 0)
                 ReviewFiles.Children.Add(new TextBlock { Text = "No changes yet.", Foreground = Res("Muted"), FontSize = 12, Margin = new Thickness(6) });
             foreach (var c in reviewChanges) ReviewFiles.Children.Add(ReviewFileRow(c, c.Path == reviewFile));
@@ -252,7 +252,7 @@ namespace SkreetOs
             if (result.Merged && result.Removed)
             {
                 TaskUndo undo = null;
-                SkreetStore.Try(s => { s.ClearWorktree(task.Id); undo = s.CloseTask(task.Id, TaskState.Resolved, byUser: true); });
+                SkreetStore.Try(s => { s.ClearWorktree(task.Id, task.Worktree); undo = s.CloseTask(task.Id, TaskState.Resolved, byUser: true); });
                 OfferUndo(undo, "Undo reopens the task; the merge stays");
                 AddAlert(null, "info", $"{task.Key} merged into {task.BaseBranch}.");
                 ShowReviewMessage($"Merged into {task.BaseBranch}." + (result.Problem != null ? " " + result.Problem : ""), error: result.Problem != null);
@@ -281,7 +281,7 @@ namespace SkreetOs
             reviewActing = false;
             if (result.Removed)
             {
-                SkreetStore.Try(s => s.ClearWorktree(task.Id));
+                SkreetStore.Try(s => s.ClearWorktree(task.Id, task.Worktree));
                 ShowReviewMessage($"Discarded {task.Branch}." + (result.Archive != null ? $" A copy of its work is saved in {result.Archive}." : "")
                     + (result.Problem != null ? " " + result.Problem : ""), error: result.Problem != null);
                 reviewTaskId = null;
@@ -326,7 +326,7 @@ namespace SkreetOs
                 {
                     if (o.Result.Removed)
                     {
-                        SkreetStore.Try(s => s.ClearWorktree(o.Task.Id));
+                        SkreetStore.Try(s => s.ClearWorktree(o.Task.Id, o.Task.Worktree));
                         OfferRestore(o.Task.Id);   // only if you reopened it while this ran
                         if (o.Result.Problem != null) AddAlert(null, "info", $"{o.Task.Key}: worktree cleaned up. {o.Result.Problem}");
                     }

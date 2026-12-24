@@ -20,7 +20,7 @@ test('it opens on Agents, also after pairing', () => {
 
 test('on startup it drops the page a reload or the Home Screen app brings back, keeping only a pairing link', () => {
   const end = app.slice(app.lastIndexOf("navigator.serviceWorker.register"));
-  assert.match(end, /if \(!location\.hash\.startsWith\('#pair='\)\) history\.replaceState\(null, '', '#agents'\);\nstart\(\);\s*$/);
+  assert.match(end, /if \(!location\.hash\.startsWith\('#pair='\)\) history\.replaceState\(null, '', '#agents'\);\r?\nstart\(\);\s*$/);
 });
 
 test('the button at the top of a list starts a new task, not a new agent', () => {

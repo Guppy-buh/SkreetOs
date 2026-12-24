@@ -28,6 +28,7 @@ namespace SkreetOs
         public DateTime? PhoneUtc { get; init; }    // asked for from the phone, then; null = here
         public string PcName { get; init; }         // not from the phone but from this PC (only on a hub)
         internal Func<string> Halted { get; init; }  // asked before each step: why it may not go on, null = it may. A retry is yours, so it isn't asked
+        public bool UseProjectFolder { get; init; } // you chose the project folder for a task whose worktree is gone (TaskWorktrees.cs)
         public string RestoreArchive { get; init; } // restore this archived worktree instead (WorktreeRestore.cs); null = none
     }
 
@@ -40,7 +41,7 @@ namespace SkreetOs
         public string Folder { get; set; }
         public string Priority { get; set; }
         public bool Launch { get; set; } = true;
-        public bool Worktree { get; set; }
+        public bool? OwnWorktree { get; set; }     // what you picked yourself for the worktree box; null = it follows the folder
         public bool SkipRestore { get; set; }      // you unticked "Restore its archived worktree"
         public string Provider { get; set; }
         public string Model { get; set; }          // the model box's text; null = Default

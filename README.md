@@ -63,7 +63,9 @@ A **Codex** chat set to **Can edit in folder** never shows these cards, in Perso
   - **Keep** hides a suggestion until the task changes. Pinned and scheduled tasks, tasks that need you and tasks with a working agent are never suggested.
 
 ### Worktrees and Review
-- Tick **Work in its own git worktree** and the agent works on its own branch (`skreetos/<KEY>`) under `%USERPROFILE%\.skreetos\worktrees`, so your checkout is never touched.
+- With **Work in its own git worktree** ticked, the agent works on its own branch (`skreetos/<KEY>`) under `%USERPROFILE%\.skreetos\worktrees`, so your checkout is never touched. New task ticks it for a git folder. It's off, with the reason, for a folder that can't have one: no git repository, no commits yet, or a folder that isn't in the last commit. It follows the folder until you tick or untick it yourself.
+- A worktree starts from the last commit, without your uncommitted changes.
+- **If a task's worktree folder is missing**, no agent starts, continues or is scheduled on it, on this PC or the hub, so none ends up in your real project folder. Start an agent on the task, or right-click it, to restore the worktree from its archive (if there is one) or to choose the project folder. Choosing the project folder keeps the branch and the archive. A one-off scheduled agent waits and tries again every 5 minutes.
 - The **Review** page lists those tasks with the files changed (+/− counts) and a coloured diff.
 - **Open plan** shows the project's plan file in place of the diff and follows changes to it. It uses the selected task's project (its worktree first), or the project of the chat pane you used last. It looks for `PLAN.md`, `IMPLEMENTATION_PLAN.md` or `IMPLEMENTATION-PLAN.md` in the project folder, `docs` and `.claude`, then for the newest `.md` file in `docs\plans`, `plans` or `.claude\plans`.
 - **Commit and merge** commits the worktree, merges it into the branch it came from (if a merge conflicts, it is undone), removes the worktree and resolves the task. **Discard** deletes the worktree and its branch. Both need a second click to confirm.
@@ -72,6 +74,7 @@ A **Codex** chat set to **Can edit in folder** never shows these cards, in Perso
 
 ### Orchestrator
 - A single chat (sidebar → **Orchestrator**) that sees every task and agent. It creates tasks, writes a full brief for each agent, starts agents (in parallel where possible), follows up and reschedules.
+- Each task it creates gets its own git worktree when the folder can have one, so its agents don't get in each other's way or touch your checkout. Finished ones are on the **Review** page. Ask for the shared project folder if you want an agent to work there.
 - It raises **NEEDS YOU** cards for decisions only you can make. They appear on the Orchestrator page and at the top of the task queue, with **Open**, **Reply** and **Done** buttons.
 - With **Watch agents** on, it also reacts when agents finish, ask a question or fail, using at most a few model turns per hour.
 
@@ -98,6 +101,7 @@ A **Codex** chat set to **Can edit in folder** never shows these cards, in Perso
 - The hub's phone page: the task queue, agents and their chats, **Needs you**, live approvals, the orchestrator and **Usage** (plan limits and tokens, and each PC's as it last sent it). You can create, start and move tasks, message or stop agents, and answer approvals, on the hub and on each PC that allowed it. It updates live and reconnects by itself.
 - **Photos, videos and files:** in an agent's chat, tap **+** to pick from your photo library, take a photo or video, or choose files. Up to 20 per message and 2 GB each, with thumbnails, upload progress and **Retry**.
 - **Review changes** on a task with its own worktree shows its changed files, their +/− counts and a coloured diff. It's read-only: merging and discarding stay on the PC.
+- **New task** ticks the worktree box for git folders on the hub, as on the PC. For a project on another computer the page can't tell, so there you tick it yourself. If a hub task's worktree folder is missing, its page offers to restore it or to use the project folder.
 - A PC does nothing from the phone until you click **Allow control from my phone** on its hub card (**Settings → Connections → SkreetOs hub**). Setup: [docs/LINUX.md](docs/LINUX.md#always-on-steam-machine-hub-skr-023). The short version, what each connection status means and what to check when the phone or a PC can't reach the hub: [docs/phone-hub-setup.md](docs/phone-hub-setup.md).
 - Windows has no phone access of its own: the phone always goes through the hub, so a PC can't be reached while the hub is down.
 

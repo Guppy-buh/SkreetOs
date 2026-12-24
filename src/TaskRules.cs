@@ -22,15 +22,17 @@ namespace SkreetOs
             Domain.Priorities.Contains(p?.Trim().ToLowerInvariant()) ? p.Trim().ToLowerInvariant() : null;
 
         // Where a task's agent works: the matching folder inside its worktree (the project may be a subfolder of the
-        // repository), else the project folder itself.
+        // repository), or the project folder itself if it has none. Throws when its worktree is gone: never the real folder instead.
         public static string AgentFolder(TaskItem t)
         {
-            if (!Directory.Exists(t.Worktree ?? "")) return t.ProjectFolder;
+            if (string.IsNullOrEmpty(t.Worktree)) return t.ProjectFolder;
+            if (TaskWorktrees.Problem(t) is string gone) throw new WorktreeMissingException(gone);
             var root = Git.RepoRoot(t.ProjectFolder);
             if (root == null) return t.Worktree;
             var rel = Path.GetRelativePath(root, t.ProjectFolder);
             var inside = rel == "." ? t.Worktree : Path.Combine(t.Worktree, rel);
-            return Directory.Exists(inside) ? inside : t.Worktree;
+            // Reached through a link, the project can seem to be outside its repository, and rel would lead out of the worktree.
+            return Directory.Exists(inside) && Git.IsSameOrUnder(inside, t.Worktree) ? inside : t.Worktree;
         }
 
         // The key goes first so a follow-up that names it ("AGE-012: also add tests") finds the task again.

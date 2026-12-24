@@ -981,7 +981,7 @@ namespace SkreetOs
             SavePanes();
         }
 
-        // kind: done (pane replied) · finished (chat elsewhere) · subagent · started · waiting · permission · error · info
+        // kind: done (pane replied) · finished (chat elsewhere) · subagent · started · early (a schedule started a task that waits on others) · waiting · permission · error · info
         void AddAlert(ChatPane pane, string kind, string text, SessionInfo session = null, string who = null, string approvalId = null)
         {
             // Permission alerts are live requests only (Approvals.cs, approvalId), and only while they still wait
@@ -997,6 +997,7 @@ namespace SkreetOs
                 "finished" => (AgentTone.Review, "Chat finished"),
                 "subagent" => (AgentTone.Review, "Subagent finished"),
                 "started" => (AgentTone.Working, "New chat"),
+                "early" => (AgentTone.Working, "Started early"),
                 "info" => (AgentTone.Working, "Done"),
                 "waiting" => (AgentTone.Working, "Still running"),
                 "permission" => (AgentTone.NeedsYou, "Needs you"),
@@ -1022,7 +1023,7 @@ namespace SkreetOs
             var cfg = App.Config.Alerts;
             if (cfg.Sound)
             {
-                if (kind == "error" || kind == "permission") Chime.Attention();
+                if (kind is "error" or "permission" or "early") Chime.Attention();
                 else if (kind == "started" || kind == "info" || kind == "waiting" || kind == "needs") Chime.Soft();
                 else Chime.Done();
             }

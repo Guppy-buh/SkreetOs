@@ -85,6 +85,8 @@
     <Compile Include="../../src/Store.Pairing.cs" LinkBase="Engine" />
     <Compile Include="../../src/Store.Sync.cs" LinkBase="Engine" />
     <Compile Include="../../src/Store.Tasks.cs" LinkBase="Engine" />
+    <Compile Include="../../src/Store.Dependencies.cs" LinkBase="Engine" />
+    <Compile Include="../../src/TaskDependencies.cs" LinkBase="Engine" />
     <Compile Include="../../src/TaskChats.cs" LinkBase="Engine" />
     <Compile Include="../../src/TaskLaunchQueue.cs" LinkBase="Engine" />
     <Compile Include="../../src/TaskRules.cs" LinkBase="Engine" />

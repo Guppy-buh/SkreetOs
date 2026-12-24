@@ -207,8 +207,9 @@ internal sealed record SyncProject(string Name, string Prefix, string Folder, st
 
 internal sealed record SyncTask(Guid ProjectUid, string Key, string Title, string Summary, string Prompt, string Status, string Priority,
     bool Pinned, string OrderKey, string Branch, string BaseBranch, bool HasWorktree, DateTime Created,
-    DateTime Updated, DateTime? Closed) : SyncData
+    DateTime Updated, DateTime? Closed, Guid[] WaitsOn = null) : SyncData
 {
+    internal const int MostWaits = 100;
     public string Key { get; } = SyncText.Clean(Key);
     public string Title { get; } = SyncText.TaskText(Title, title: true);
     public string Summary { get; } = SyncText.TaskText(Summary);
@@ -218,6 +219,10 @@ internal sealed record SyncTask(Guid ProjectUid, string Key, string Title, strin
     public string OrderKey { get; } = SyncText.Clean(OrderKey);
     public string Branch { get; } = SyncText.Clean(Branch);
     public string BaseBranch { get; } = SyncText.Clean(BaseBranch);
+    // The uids of the tasks it depends on, also resolved ones. Left out when there are none, as an older version does. One may name a task that
+    // comes later, or never did: that's for whoever shows it (SyncShown).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid[] WaitsOn { get; } = WaitsOn is { Length: > 0 } ? WaitsOn.Distinct().Take(MostWaits).ToArray() : null;
 
     internal static SyncTask From(Guid projectUid, TaskItem t) =>
         new(projectUid, t.Key, t.Title, t.Summary, t.Prompt, t.Status.ToString(), t.Priority, t.Pinned,

@@ -65,17 +65,20 @@ namespace SkreetOs
         string When = null,                 // ISO-8601 local time for schedule
         string Reason = null,
         string Text = null,
-        bool? Worktree = null);             // create_task: its own git worktree; null = yes, if the folder can have one
+        bool? Worktree = null,              // create_task: its own git worktree; null = yes, if the folder can have one
+        IReadOnlyList<string> WaitsOn = null,   // set_dependencies: the keys of all tasks it waits for; empty = none, null = the model didn't say
+        bool? StartAnyway = null);          // launch_agent: the person asked to start it although it waits on others
 
     public static class OrchestratorActions
     {
         public const string CreateTask = "create_task";    // Title, Prompt, Folder?, Priority?, Provider?; Status "launch" starts an agent now; Worktree?
-        public const string LaunchAgent = "launch_agent";  // TaskKey, Prompt, Provider?
+        public const string LaunchAgent = "launch_agent";  // TaskKey, Prompt, Provider?, StartAnyway?
         public const string MessageAgent = "message_agent";// TaskKey, Text: a follow-up to the task's open pane
         public const string MoveTask = "move_task";        // TaskKey, Status (backlog, in_progress, qa, resolved, cancelled)
         public const string Schedule = "schedule";         // TaskKey, When, Prompt
+        public const string SetDependencies = "set_dependencies";   // TaskKey, WaitsOn (TaskDependencies.cs)
         public const string NeedsYou = "needs_you";        // TaskKey?, Reason, Text
-        public static readonly string[] Types = { CreateTask, LaunchAgent, MessageAgent, MoveTask, Schedule, NeedsYou };
+        public static readonly string[] Types = { CreateTask, LaunchAgent, MessageAgent, MoveTask, Schedule, SetDependencies, NeedsYou };
     }
 
     // What the orchestrator can see and do. MainWindow implements it; tests use a fake. Called on the UI thread.

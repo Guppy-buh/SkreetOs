@@ -53,6 +53,7 @@ static class SyncStoreTests
         foreach (var (record, type) in SyncData.Types.Where(t => t.Value is not ("computer" or "usage")))
         {
             var fields = record.GetProperties().Where(p => p.Name != "EqualityContract").Select(p => System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(p.Name))
+                .Where(f => type + "." + f != "task.waits_on")   // has a table of its own, with its own triggers (DependencyTests)
                 .Select(f => names.GetValueOrDefault(type + "." + f, f));
             Check(fields.ToHashSet().SetEquals(tables[type]), $"a change to any field of a {type}, and to nothing else, is a change: {string.Join(",", fields.Order())} / {string.Join(",", tables[type].Order())}");
         }

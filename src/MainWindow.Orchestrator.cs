@@ -101,7 +101,7 @@ namespace SkreetOs
             {
                 var pane = panes.FirstOrDefault(p => p.TaskId == t.Id);
                 var agent = pane == null ? "no open agent" : $"agent {pane.PaneName}: {(pane.Busy ? "working" : pane.State)}" + (pane.RunDetail is string d ? " (" + d + ")" : "");
-                sb.AppendLine($"- {t.Key} [{StatusName(t.Status)}, {t.Priority}] {t.Title} · {t.ProjectName} · {agent}" + (t.Branch != null ? " · branch " + t.Branch : "") + (TaskWorktrees.IsMissing(t) ? " · worktree folder missing" : ""));
+                sb.AppendLine($"- {t.Key} [{StatusName(t.Status)}, {t.Priority}] {t.Title} · {t.ProjectName} · {agent}" + (t.Branch != null ? " · branch " + t.Branch : "") + (TaskWorktrees.IsMissing(t) ? " · worktree folder missing" : "") + TaskDependencies.ForOrchestrator(t));
                 if (!string.IsNullOrWhiteSpace(t.Summary)) sb.AppendLine("  " + Util.OneLine(t.Summary, 200));
             }
             var others = panes.Where(p => p.TaskId == null && p.Chat?.SessionId != null).Take(8).ToList();
@@ -158,9 +158,10 @@ namespace SkreetOs
                         var provider = ProviderOrDefault(a.Provider);
                         var prefs = App.Config.Tasks.For(provider);
                         if (TaskWorktrees.Problem(t) is string gone) return "✗ " + gone;
+                        if (a.StartAnyway != true && TaskDependencies.Problem(LaunchStore().GetTask(t.Id)) is string waits) return "✗ Not started: " + waits;
                         var job = await SubmitTask(new NewTaskRequest
                         {
-                            TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder, OwedWorktree = true,
+                            TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder, OwedWorktree = true, StartWaiting = a.StartAnyway == true,
                             Launch = true, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
                         });
                         return job.State == LaunchState.Done ? $"✓ Started an agent on {t.Key}" : $"✗ Couldn't start an agent on {t.Key}: {job.Error}";
@@ -180,6 +181,12 @@ namespace SkreetOs
                             if (task.IsFaulted) orch?.Note("✗ Couldn't send to " + key + "'s agent: " + task.Exception?.GetBaseException().Message);
                         }, TaskScheduler.FromCurrentSynchronizationContext());
                         return $"✓ Sent to {t.Key}'s agent";
+                    }
+                    case OrchestratorActions.SetDependencies:
+                    {
+                        var set = TaskDependencies.Execute(SkreetStore.Shared, a);
+                        RefreshTasks();
+                        return set;
                     }
                     case OrchestratorActions.MoveTask:
                     {

@@ -101,6 +101,12 @@ namespace SkreetOs
                 name = $"sync_{table}_delete";
                 yield return (name, $"CREATE TRIGGER {name} AFTER DELETE ON {table} BEGIN {Line(type, "OLD.uid", 1)}; END");
             }
+            // What a task waits for is part of its record. Deleted with the task itself: then its own line says so, and this finds no row.
+            foreach (var (when, row) in new[] { ("insert", "NEW"), ("delete", "OLD") })
+            {
+                var name = "sync_task_dependencies_" + when;
+                yield return (name, $"CREATE TRIGGER {name} AFTER {when.ToUpperInvariant()} ON task_dependencies BEGIN {Line("task", "uid", 0)} FROM tasks WHERE id = {row}.task_id; END");
+            }
         }
 
         Dictionary<string, string> CurrentTriggers() =>
@@ -156,10 +162,11 @@ namespace SkreetOs
         // The type of a line that is only a place in the list, for a database where nothing has changed yet. It's never sent.
         internal const string StartLine = "start";
 
-        // Where a snapshot begins: the newest change, or a line made for it. Tracking must be on.
-        internal SyncPosition SnapshotPosition() => Position() ?? Db.InTransaction(() =>
+        // Where a snapshot begins: a line made for it. Its own each time, because a hub passes the copy on: a PC that has an earlier copy ending
+        // at the newest change would look up to date there, also when the hub needed this one for what that copy lacks (docs/SYNC.md 21).
+        internal SyncPosition SnapshotPosition() => Db.InTransaction(() =>
         {
-            if (Position() == null) AddChange(StartLine, NewUid());
+            AddChange(StartLine, NewUid());
             return Position();
         });
 

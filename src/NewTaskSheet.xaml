@@ -96,6 +96,15 @@
                                 <WrapPanel x:Name="PriorityChips"/>
                             </StackPanel>
 
+                            <!-- other tasks of this project that have to be resolved first (WaitsOnPicker.cs) -->
+                            <StackPanel x:Name="WaitsRow" Margin="0,8,0,0">
+                                <TextBlock Text="Waits on" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                                <Button x:Name="WaitsBtn" HorizontalAlignment="Left" Padding="10,4" Click="Waits_Click"
+                                        ToolTip="Tasks in this project that have to be resolved before an agent starts on this one">
+                                    <TextBlock x:Name="WaitsText" Text="Nothing" TextTrimming="CharacterEllipsis" MaxWidth="540"/>
+                                </Button>
+                            </StackPanel>
+
                             <!-- agent -->
                             <Border Height="1" Background="{StaticResource Line}" Margin="0,14,0,10"/>
                             <CheckBox x:Name="LaunchCheck" Content="Launch an agent now" IsChecked="True"

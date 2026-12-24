@@ -86,6 +86,8 @@ try
     Group("New task launch queue");
     TaskWorktreeTests.Run(temp);
     Group("Task worktrees");
+    DependencyTests.Run(temp);
+    Group("Task dependencies");
     Database();
     Group("Database");
     TaskMoveTests.Run();
@@ -119,6 +121,8 @@ try
     Group("Agent");
     await HubCommands();
     Group("The hub's own commands");
+    await Dependencies();
+    Group("The hub's waiting tasks");
     await Worktrees();
     Group("The hub's worktrees");
     await Permission();
@@ -612,6 +616,96 @@ async Task HubCommands()
     }
     finally { await hub.StopAsync(); }
     stop.Cancel();
+}
+
+// A task that waits on another, with the real WebHost and a pretend CLI: every way of starting an agent on it.
+async Task Dependencies()
+{
+    using var stop = new CancellationTokenSource();
+    try
+    {
+        var folder = Folder("hub-waits");
+        var loop = StartLoop(stop.Token);
+        App.Config = new AppConfig();
+        App.Config.Tasks.Folder = folder;
+        var turns = new BlockingCollection<TaskCompletionSource<int>>();
+        var services = new AgentServices
+        {
+            Loop = loop, Helpers = false, Availability = tool => tool == "claude" ? null : "Not installed.",
+            Run = (chat, _, _, _, _, _, started, _, _) =>
+            {
+                var end = new TaskCompletionSource<int>();
+                chat.SessionId = Guid.NewGuid().ToString();
+                started(null);
+                turns.Add(end);
+                return end.Task;
+            }
+        };
+        var store = SkreetStore.Shared;
+        var host = await loop.Do(() => new WebHost(services));
+        IRemoteHost remote = host;
+        Task<string> Do(OrchestratorAction a) => loop.Do(() => ((IOrchestratorHost)host).Execute(a));
+        async Task Ends(string what)
+        {
+            Check(turns.TryTake(out var turn, 30_000), "An agent starts: " + what);
+            turn.SetResult(0);
+            await Until(() => loop.Do(() => host.Agents.All(a => !a.Busy)).Result, "the agent to finish");
+        }
+        async Task<RemoteTask> Card(long id)
+        {
+            RemoteTask card = null;
+            await loop.Do(() => { typeof(WebHost).GetMethod("Refresh", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(host, null); return 0; });
+            card = (await remote.State()).Tasks.Single(t => t.Id == id);
+            return card;
+        }
+        var project = store.ProjectFor(folder);
+        var (first, firstKey) = store.CreateTask(project, "Comes first");
+        var (then, thenKey) = store.CreateTask(project, "Comes then");
+        store.SetPrompt(then, "Do the second part");
+
+        // Set by the orchestrator, shown on the page and in its snapshot.
+        var said = await Do(new(OrchestratorActions.SetDependencies, thenKey, WaitsOn: new[] { firstKey }));
+        Check(said == $"✓ {thenKey} depends on {firstKey}" && (await Card(then)).Waits is { Attention: false } line && line.Text == "Waits on " + firstKey && (await Card(first)).Waits == null, "Set, and on its card: " + said);
+        Check(((IOrchestratorHost)host).Snapshot().Contains($"waits on {firstKey} [Backlog]"), "The orchestrator sees it");
+
+        // Refused by the orchestrator and on the page, until you say so.
+        said = await Do(new(OrchestratorActions.LaunchAgent, thenKey, Prompt: "Go"));
+        Check(said == $"✗ Not started: {thenKey} still waits on {firstKey} (Backlog)." && turns.Count == 0, "The orchestrator's launch: " + said);
+        var asked = await remote.LaunchTask(then, "claude", null);
+        Check(asked is { Ok: false, Waiting: true } && asked.Message.Contains(firstKey) && turns.Count == 0 && store.GetTask(then).Status == TaskState.Backlog, "The page's launch: " + asked.Message);
+        Check((await remote.LaunchTask(then, "claude", null, startWaiting: true)).Ok, "Start anyway on the page");
+        await Ends("from the page");
+        said = await Do(new(OrchestratorActions.LaunchAgent, thenKey, Prompt: "Go", StartAnyway: true));
+        Check(said.StartsWith("✓"), "Start anyway through the orchestrator: " + said);
+        await Ends("from the orchestrator");
+
+        // A schedule runs, and says so on a card; twice it's still one card.
+        var due = typeof(WebHost).GetMethod("RunDueSchedules", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        for (int i = 0; i < 2; i++)
+        {
+            store.AddSchedule(then, DateTime.UtcNow.AddMinutes(-1), "none", "claude", null, null, null);
+            await loop.Do(() => { due.Invoke(host, null); return 0; });
+            await Ends("from the schedule");
+        }
+        Check(store.OpenNeedsYou().Single(n => n.TaskId == then).Text == $"{thenKey}'s schedule started its agent while it still waits on {firstKey}.", "One card about it");
+
+        // Cancelled needs attention. Resolved: nothing starts by itself, and then it starts like any other.
+        store.MoveTask(first, TaskState.Cancelled, byUser: true);
+        Check((await Card(then)).Waits is { Attention: true }, "Cancelled needs attention");
+        store.MoveTask(first, TaskState.InProgress, byUser: true);
+        store.MoveTask(first, TaskState.Resolved, byUser: true);
+        Check((await Card(then)).Waits == null, "Resolved: the line is gone");
+        await Task.Delay(300);
+        Check(turns.Count == 0 && await loop.Do(() => host.Agents.All(a => !a.Busy)), "Nothing starts by itself");
+        store.AddSchedule(then, DateTime.UtcNow.AddMinutes(-1), "none", "claude", null, null, null);
+        await loop.Do(() => { due.Invoke(host, null); return 0; });
+        await Ends("from the schedule");
+        Check(store.OpenNeedsYou().Count(n => n.TaskId == then) == 1, "No new card when it doesn't wait");
+        Check((await remote.LaunchTask(then, "claude", null)).Ok, "and without a question");
+        await Ends("from the page");
+        Check(await Do(new(OrchestratorActions.SetDependencies, thenKey, WaitsOn: Array.Empty<string>())) == $"✓ {thenKey} doesn't wait on anything now" && store.GetTask(then).WaitsOn.Count == 0, "Cleared");
+    }
+    finally { stop.Cancel(); }
 }
 
 // Safe worktrees on the hub, with the real WebHost, git and orchestrator, a pretend model and a pretend CLI: a task whose worktree is

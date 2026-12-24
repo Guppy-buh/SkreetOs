@@ -97,7 +97,7 @@ data        the fields below
 |---|---|---|
 | `computer` | name, platform, SkreetOs version, key block ([6.3](#63-task-keys)), installed agents (id and name only) | the app |
 | `project` | name, prefix, folder (for display only), repo (host and path of the git remote, e.g. `github.com/me/app`) | `projects` |
-| `task` | project uid, key, title, summary, prompt, status, priority, pinned, order key, branch, base branch, has a worktree (yes/no), created, updated, closed | `tasks` |
+| `task` | project uid, key, title, summary, prompt, status, priority, pinned, order key, branch, base branch, has a worktree (yes/no), created, updated, closed, waits on (the uids of the tasks it depends on; left out when there are none, [section 21](#21-tasks-that-wait-on-other-tasks)) | `tasks`, `task_dependencies` |
 | `agent` | task uid, chat uid, provider, model, effort, permission mode, title, activity, updated | `agents` |
 | `schedule` | task uid, next time, repeat, provider, enabled. For display: a replica never starts anything | `schedules` |
 | `need` | task uid, agent, reason, text, created, resolved | `needs_you` |
@@ -353,7 +353,8 @@ Owner side:
 continues from there. If not, it sends a **snapshot**: `snapshot.begin`, all records, `snapshot.end`. The owner takes its
 current position **before** reading the first record and sends it in `snapshot.begin`. Changes made while the snapshot is
 being sent come afterwards as ordinary changes from that position, so nothing changed or deleted in the meantime is
-skipped. The receiver builds the snapshot on the side and swaps it in at the end, so a broken snapshot leaves the old copy
+skipped. That position is a line made for this snapshot, so no two snapshots end at the same one ([section 21](#21-tasks-that-wait-on-other-tasks) says
+why). The receiver builds the snapshot on the side and swaps it in at the end, so a broken snapshot leaves the old copy
 in place. This one rule covers a first
 sync, a long absence, a pruned change list, and a `skreetos.db` restored from a backup. In the last case `rev` alone would
 look valid while the history behind it differs.
@@ -445,7 +446,7 @@ before it could start, and its result always replaces whatever the hub showed, i
 | Command | If the owner is offline | Notes |
 |---|---|---|
 | `chat.send` (text, attachments) | waits up to 24 h (**D1**) | Queued behind a running turn, as now |
-| `task.launch` | waits up to 24 h (**D1**) | Uses the **owner's** saved model and permission mode |
+| `task.launch` | waits up to 24 h (**D1**) | Uses the **owner's** saved model and permission mode. Refused while the task waits on others, unless it carries `startWaiting` ([21](#21-tasks-that-wait-on-other-tasks)) |
 | `orchestrator.send` | waits up to 24 h (**D1**) | Refused if it's busy, as now |
 | `orchestrator.clear` | refused at once | Deletes its chat for good. Refused if it's busy |
 | `chat.stop` | refused at once | Stopping something hours later would hit another turn. Carries the turn's id |
@@ -1087,4 +1088,47 @@ Each PC sends what Settings → Usage measures, so the hub knows every PC's usag
   - The hub's own usage is its `GET /api/usage`. The Linux app measures none, and says so.
 - **Older versions.** A PC that doesn't send it (an older SkreetOs, or no scan yet) shows `available: false` with the reason *That PC hasn't sent
   its usage yet*. An older hub doesn't know the type and skips it ([7.7](#77-versions)), so the protocol stays 1.4.
+
+## 21. Tasks that wait on other tasks
+
+A task can wait on tasks of the same project (SKR-051). What it waits on is part of its `task` record, so it has the same owner and nothing
+else about sync changes: no merges, no new message, no new record type.
+
+- **In the owner's database** (migration 12): `task_dependencies(task_id, depends_on)`. A trigger on it writes a `task` line, so adding or
+  removing a link sends that task again. A deleted task takes its links with it.
+- **In the record:** `waitsOn`, the uids of all tasks it depends on, also resolved ones. Whoever shows the task works out the line from those
+  tasks' own records. So resolving, reopening or cancelling one is one changed record, not one for each task that waits.
+- **Any order.** A uid may name a task that isn't in the copy yet. It's kept, and the line says *a task that isn't here yet* until it arrives.
+  Loops, other projects and duplicates are refused where the link is made, by the owner. A copy never follows links from task to task, so
+  it can't get stuck in one.
+- **Starting an agent** is decided by the owner, with its own records. `task.launch` on a waiting task is refused and names what it waits on.
+  `startWaiting: true` starts it anyway. The page sends it only after your yes, and only for a task whose record says that it waits. A closed task
+  shows no line, but asks the same, because an agent would reopen it.
+- **Read-only from elsewhere.** The phone and other PCs show the line. Links are changed on the computer that owns the task.
+
+### While only one side is updated
+
+The protocol stays **1.4**. By the rule in [7.7](#77-versions), a field a receiver doesn't know is ignored, and that's all an older version meets. No
+message changed.
+
+| Hub | PC | What happens |
+|---|---|---|
+| older | newer | The hub drops the field, so the phone and the other PCs show no line. The PC still knows: a launch from the phone is refused with the reason. There's no *Start anyway* on the phone until the hub is updated; start it on the PC |
+| newer | older | The PC sends no field, because it has no dependencies. Nothing to show, everything else as before. An older PC refuses `startWaiting` as an unknown field, and never gets it, since none of its tasks wait |
+| older hub, newer PC | another PC, any version | The other PC gets the tasks through the hub, so without the field |
+
+**After the update nobody has to do anything.** What an older version dropped has to be sent again, although nothing changed since:
+
+- **A PC that is updated** has other triggers than before, so its change list starts over and the hub gets a snapshot.
+- **A hub or PC whose copies were written by an older version** (`replica.db` version 1 or 2, now 3) keeps showing them, but marks where each one
+  ends with an id its owner doesn't know. So the owner, or the hub for another PC's records, sends a snapshot.
+- **A PC that was updated before its hub** has a copy in the new format, though without the field. When the hub then gets its new snapshot,
+  that one has a position of its own, so the PC's old position isn't in the hub's list and it gets a snapshot too. That's why each snapshot
+  has its own line ([7.3](#73-records)). Any other PC that's connected then gets one `changes` message without records, for the new position.
+
+An older SkreetOs that opens a version 12 database keeps working: the migration only adds a table. It ignores the links, and starts agents without
+asking. An older version that finds a `replica.db` of version 3 makes a new one and gets everything again.
+
+Tests: `tests/DependencyTests.cs` (any order, both update orders, an older PC, the record as an older version reads it) and
+`tests/SyncCommandsTests.cs` (the phone's launch). The older side is imitated by dropping the field; no older build is run.
 

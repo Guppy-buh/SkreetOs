@@ -152,7 +152,8 @@ static class SyncOwnerTests
         store.Db.Exec("DELETE FROM sync_changes");
         var owner = new SyncOwner(store, Me);
         var at = owner.Snapshot().At;
-        Check(at != null && store.HasPosition(at) && owner.Snapshot().At == at && (string)store.Db.Scalar("SELECT type FROM sync_changes") == "start", "a line to begin at, once");
+        Check(at != null && store.HasPosition(at) && store.Db.Query("SELECT type FROM sync_changes").Select(l => (string)l["type"]).SequenceEqual(new[] { "start" }), "a line to begin at");
+        Check(owner.Snapshot().At is var later && later != at && later.Rev > at.Rev && store.HasPosition(at), "each snapshot has its own, so a hub that needed another one passes that on too (docs/SYNC.md 21)");
         var copy = Whole(owner);
         Check(copy.Count == 8 && copy.Keys.All(k => !k.StartsWith("start")), "it isn't a record");
         store.AddOrchestratorMessage("you", "Later");

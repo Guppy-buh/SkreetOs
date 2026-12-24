@@ -512,18 +512,29 @@ static class SyncReplicaTests
         MadeAgain("scribbled", Scribble);
         MadeAgain("cut off", f => { using var s = new FileStream(f, FileMode.Open); s.SetLength(s.Length / 2); });
         MadeAgain("later pages", f => { using var s = new FileStream(f, FileMode.Open); s.Position = s.Length / 2; s.Write(new byte[s.Length / 2]); });
-        MadeAgain("newer version", f => { using var db = new SqliteDb(f); db.Exec("PRAGMA user_version=3"); });
+        MadeAgain("newer version", f => { using var db = new SqliteDb(f); db.Exec("PRAGMA user_version=4"); });
 
-        // From the version before chat text: the records stay, and messages fit in.
-        var before = NewFile("version 1");
-        using (var copy = Open(before)) Snapshot(copy, owner);
-        using (var db = new SqliteDb(before)) foreach (var sql in new[] { "DROP TABLE texts", "DROP TABLE messages", "PRAGMA user_version=1" }) db.Exec(sql);
-        using (var copy = Open(before))
+        // From the version before chat text (1) and the one before tasks that wait on others (2): the records and messages stay to look at, and the
+        // owner is asked for everything again, once.
+        foreach (var version in new[] { 1, 2 })
         {
-            Equal(copy, owner, "the records of version 1");
-            var chat = Guid.NewGuid();
-            copy.SaveText(owner.Owner, chat, Guid.NewGuid(), 0, [new SyncMessage("user", null, "Hello", Now, null)], start: true, more: false, Now);
-            Check(copy.Text(owner.Owner, chat, 10) is { First: 0, Messages: [{ Text: "Hello" }] }, "and its messages");
+            var before = NewFile("version " + version);
+            var chat = ((ISyncRecord)owner.Set(new SyncChat("1", "codex", null, "Talk", null, null, Now, Now, null))).Uid;
+            void Say(SyncReplica copy) => copy.SaveText(owner.Owner, chat, Guid.NewGuid(), 0, [new SyncMessage("user", null, "Hello", Now, null)], start: true, more: false, Now);
+            bool Said(SyncReplica copy) => copy.Text(owner.Owner, chat, 10) is { First: 0, Messages: [{ Text: "Hello" }] };
+            using (var copy = Open(before)) { Snapshot(copy, owner); if (version == 2) Say(copy); }
+            using (var db = new SqliteDb(before)) foreach (var sql in version == 1 ? new[] { "DROP TABLE texts", "DROP TABLE messages", "PRAGMA user_version=1" } : new[] { "PRAGMA user_version=2" }) db.Exec(sql);
+            using (var copy = Open(before))
+            {
+                Check(Json(copy.Records(owner.Owner)) == Json(owner.Now.Values), $"the records of version {version} stay");
+                if (version == 1) Say(copy);
+                Check(Said(copy), "and its messages");
+                Check(owner.After(copy.Position(owner.Owner)) == null && copy.Source(owner.Owner).After(owner.Position) == null, "but its owner sends everything again, and so does whoever passes it on");
+                Sync(copy, owner);
+                Equal(copy, owner, $"version {version} after that");
+                Check(Said(copy), "with its messages");
+            }
+            using (var copy = Open(before)) Check(copy.Position(owner.Owner) == owner.Position, "once, not at each start");
         }
 
         // Noticed while it's in use: the next session gets a new copy, without a restart.

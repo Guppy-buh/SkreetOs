@@ -87,6 +87,8 @@ namespace SkreetOs
         public IReadOnlyList<Line> Agents => Lines(T);
         public string More => T.Agents?.Count > 3 ? $"+{T.Agents.Count - 3} more agents" : null;
         public string Branch => T.Branch == null ? null : "⎇ " + T.Branch;
+        public string Waits => T.Waits?.Text;
+        public Brush WaitsInk => OthersLook.Res(T.Waits?.Attention == true ? "Warning" : "Muted");
         public string Schedule => T.Schedule == null ? null : "⏱ " + T.Schedule;
         public override string Spoken => Say(T);
 
@@ -95,7 +97,7 @@ namespace SkreetOs
             (t.Agents ?? Array.Empty<RemoteOtherAgent>()).Reverse().OrderByDescending(a => a.Tone != null).Take(3).Select(a => new Line(a.Text, OthersLook.Tone(a.Tone))).ToList();
 
         internal static string Say(RemoteOtherTask t) =>
-            $"{t.Key}, {t.Title}, {OthersText.Status(t.Status)}, {t.Priority ?? "medium"} priority{(t.Pinned ? ", pinned" : "")}" + string.Concat((t.Agents ?? Array.Empty<RemoteOtherAgent>()).TakeLast(3).Select(a => ", " + a.Text));
+            $"{t.Key}, {t.Title}, {OthersText.Status(t.Status)}, {t.Priority ?? "medium"} priority{(t.Pinned ? ", pinned" : "")}{(t.Waits == null ? "" : ", " + t.Waits.Text)}" + string.Concat((t.Agents ?? Array.Empty<RemoteOtherAgent>()).TakeLast(3).Select(a => ", " + a.Text));
     }
 
     internal sealed class OthersChat : OthersRow

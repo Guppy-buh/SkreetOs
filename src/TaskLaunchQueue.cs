@@ -27,9 +27,18 @@ namespace SkreetOs
         public bool Filed { get; internal set; }
         public bool WorktreeReady { get; internal set; }
         public bool Launched { get; internal set; }
-        internal bool Retried, Owed;
+        public bool Waiting { get; internal set; }      // it failed because its task waits on others: Retry can start it anyway
+        internal bool Retried, Owed, StartWaiting;
         public bool MakesWorktree => Request.Worktree || Owed;
         internal void MayGoOn() { if (!Retried && Request.Halted?.Invoke() is string why) throw new InvalidOperationException(why + "."); }
+
+        // An agent that starts now, on a task that waits on others, needs your word for it (TaskDependencies.cs). Schedules don't: they run and tell you.
+        internal void MayStart()
+        {
+            if (!Request.Launch || Request.StartUtc != null || Request.StartWaiting || StartWaiting || (TaskId ?? Request.TaskId) is not long id) return;
+            // Not through Try: a database that can't be read now must not look like a task that doesn't wait. Retry looks again.
+            if (TaskDependencies.Problem(SkreetStore.Shared?.GetTask(id)) is string why) throw new TaskWaitingException(why);
+        }
 
         public string Label => (TaskKey != null ? TaskKey + " · " : "") + Util.OneLine(Request.Title ?? Request.Prompt ?? "New task", 70);
 
@@ -104,7 +113,8 @@ namespace SkreetOs
             return job;
         }
 
-        public bool Retry(long id)
+        // startWaiting: also if its task still waits on others.
+        public bool Retry(long id, bool startWaiting = false)
         {
             lock (gate)
             {
@@ -113,6 +123,8 @@ namespace SkreetOs
                 job.State = LaunchState.Queued;
                 job.Error = null;
                 job.Retried = true;
+                job.Waiting = false;
+                job.StartWaiting |= startWaiting;
                 job.Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 // back of the line, behind anything submitted meanwhile
                 jobs.Remove(job);
@@ -174,6 +186,7 @@ namespace SkreetOs
             try
             {
                 job.MayGoOn();
+                job.MayStart();   // before it's filed: that reopens a closed task and saves the prompt
                 // Now, not when it was queued: the job before it may have failed to make the worktree.
                 if (!job.WorktreeReady) job.Owed = job.Request.OwedWorktree && (job.TaskId ?? job.Request.TaskId) is long old && OwesWorktree(old);
                 if (!job.Filed) { await steps.File(job); job.Filed = true; }
@@ -191,6 +204,7 @@ namespace SkreetOs
                 if (!job.Launched)
                 {
                     job.MayGoOn();   // a worktree may have taken a while
+                    job.MayStart();
                     Set(job, LaunchState.Launching);
                     await steps.Launch(job);
                     job.Launched = true;
@@ -199,6 +213,7 @@ namespace SkreetOs
             catch (Exception ex)
             {
                 job.Error = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
+                job.Waiting = ex is TaskWaitingException;
                 job.FinishedUtc = DateTime.UtcNow;
                 if (job.MakesWorktree && !job.WorktreeReady && job.TaskId is long without) Owe(without, true);
                 Set(job, LaunchState.Failed);

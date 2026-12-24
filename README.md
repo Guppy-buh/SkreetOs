@@ -57,6 +57,9 @@ A **Codex** chat set to **Can edit in folder** never shows these cards, in Perso
 - The **Tasks** page is a board with Backlog, In progress, QA and Resolved columns.
 - **New task** (the rail's +, Ctrl+Shift+N or Ctrl+K) creates a task from a prompt. A helper model names it and sets its priority if you leave those blank.
 - A task can start a Claude, Codex or Gemini agent right away or on a schedule (once, hourly, daily, weekdays or weekly). When the agent finishes cleanly, the task moves to **QA**. Only you can resolve, cancel or reopen a task.
+- **A task can wait on others** in the same project: right-click it → **Waits on…**, or pick them in New task. The card then says, for example, *Waits on SKR-041* until that task is **resolved** (QA isn't enough, and reopening it brings the line back). A cancelled one is marked *needs attention*, because it will never be resolved: take it off the list or start anyway.
+  - Starting an agent on a waiting task asks first: **Start anyway** or **Cancel**. A schedule still runs, and raises an alert. A follow-up to an agent that's already on the task isn't held back.
+  - Nothing starts by itself when the wait is over. A task can't wait on itself, and loops are refused.
 - Mentioning a task key (like `AGE-012`) in a new prompt offers to add that prompt to the task.
 - Completing or cancelling a task shows **Undo** above the status bar for 10 minutes. It puts the task back as it was, including its schedules. (After **Commit and merge** it only reopens the task: the merge stays.)
 - **Clean up** on the Tasks page suggests tasks that look finished, and why. Nothing happens until you click:
@@ -77,6 +80,7 @@ A **Codex** chat set to **Can edit in folder** never shows these cards, in Perso
 ### Orchestrator
 - A single chat (sidebar → **Orchestrator**) that sees every task and agent. It creates tasks, writes a full brief for each agent, starts agents (in parallel where possible), follows up and reschedules.
 - Each task it creates gets its own git worktree when the folder can have one, so its agents don't get in each other's way or touch your checkout. Finished ones are on the **Review** page. Ask for the shared project folder if you want an agent to work there.
+- It sees which tasks wait on others, and can set or clear that when you ask. It's refused when it tries to start a waiting task and tells you what it waits on, unless you ask it to start that task anyway.
 - It raises **NEEDS YOU** cards for decisions only you can make. They appear on the Orchestrator page and at the top of the task queue, with **Open**, **Reply** and **Done** buttons.
 - With **Watch agents** on, it also reacts when agents finish, ask a question or fail, using at most a few model turns per hour.
 
@@ -106,6 +110,7 @@ A **Codex** chat set to **Can edit in folder** never shows these cards, in Perso
 - **Files an agent names** in a chat of the hub itself open as read-only text, at the line it named. Only text files in that chat's own folder or worktree are shown: no `.git`, no `.env`, keys or other likely secrets, nothing over 1 MB. Chats of your PCs say that their files can't be opened there.
 - **Review changes** on a task with its own worktree shows its changed files, their +/− counts and a coloured diff. It's read-only: merging and discarding stay on the PC.
 - **New task** ticks the worktree box for git folders on the hub, as on the PC. For a project on another computer the page can't tell, so there you tick it yourself. If a hub task's worktree folder is missing, its page offers to restore it or to use the project folder.
+- A task that waits on others says so on its card. The phone only shows it; you change it on the computer the task is on. Starting its agent asks **Start anyway?** first.
 - A PC does nothing from the phone until you click **Allow control from my phone** on its hub card (**Settings → Connections → SkreetOs hub**). Setup: [docs/LINUX.md](docs/LINUX.md#always-on-steam-machine-hub-skr-023). The short version, what each connection status means and what to check when the phone or a PC can't reach the hub: [docs/phone-hub-setup.md](docs/phone-hub-setup.md).
 - Windows has no phone access of its own: the phone always goes through the hub, so a PC can't be reached while the hub is down.
 

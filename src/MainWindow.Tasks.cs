@@ -24,6 +24,7 @@ namespace SkreetOs
         bool taskDragging;          // a card is being dragged: no redraws until it drops
         TaskItem renaming;          // a card whose title is being edited in place
         bool taskMenuOpen;          // a card's right-click menu is open: redrawing would close it
+        bool pickingWaits;          // the same for its "Waits on" list. Its own flag: the menu it came from may say it closed only after the list opened
         readonly List<ScrollViewer> boardScrolls = new();
         const string TaskFormat = "skreetos-task";
 
@@ -122,7 +123,7 @@ namespace SkreetOs
             TasksSegText.Text = Plural(openTasks.Count, "open task");
             launches?.Prune(TimeSpan.FromMinutes(3), DateTime.UtcNow);
             RenderNotices();   // Undo and restore offers (MainWindow.TaskCare.cs)
-            if (taskDragging || renaming != null || taskMenuOpen) return;
+            if (taskDragging || renaming != null || taskMenuOpen || pickingWaits) return;
             RenderRail();   // kept current while hidden, so it is ready when it slides out
             if (TasksTab.IsSelected) RenderBoard();
         }
@@ -144,6 +145,7 @@ namespace SkreetOs
 
         string CardSig(TaskItem t) =>
             $"{t.Id}/{t.Status}/{t.Priority}/{t.Pinned}/{t.OrderKey}/{t.Title}/{t.Branch}/{t.NextSchedule?.FireUtc.Ticks}/{t.NextSchedule?.Repeat}/" +
+            string.Join(",", t.WaitsOn.Select(d => d.Key + ":" + d.Status)) + "/" +
             string.Join(",", t.Agents.Select(a => AgentLine(a) is var l ? $"{a.Id}:{l.Text}:{l.Tone}" : ""));
 
         // ---------------- rail ----------------
@@ -289,6 +291,13 @@ namespace SkreetOs
                     Text = "\u2387 " + t.Branch, FontSize = 11, Foreground = Res("Faint"), Margin = new Thickness(0, 4, 0, 0),
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     ToolTip = "Works in its own git worktree: " + t.Worktree
+                });
+            if (TaskDependencies.Line(t) is RemoteWaits waits)
+                stack.Children.Add(new TextBlock
+                {
+                    Text = waits.Text, FontSize = 11, Foreground = Res(waits.Attention ? "Warning" : "Muted"), Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap,
+                    ToolTip = string.Join("\n", TaskDependencies.Open(t).Select(d => $"{d.Key} · {d.Title} ({StatusName(d.Status)})")) +
+                              (waits.Attention ? "\nA cancelled task won't be resolved. Take it off the list (right-click, Waits on…) or start this one anyway." : "")
                 });
             if (t.NextSchedule is ScheduleItem next)
                 stack.Children.Add(new TextBlock
@@ -449,6 +458,7 @@ namespace SkreetOs
                     prio.Items.Add(Item(CultureInfo.InvariantCulture.TextInfo.ToTitleCase(p), () => TaskAction(s => s.SetPriority(t.Id, pick)), true, t.Priority == p));
                 }
                 menu.Items.Add(prio);
+                menu.Items.Add(Item("Waits on…", () => PickDependencies(t, card)));
                 menu.Items.Add(Item(t.Pinned ? "Unpin" : "Pin to the top", () => TaskAction(s => s.SetPinned(t.Id, !t.Pinned))));
             }
             if (t.Worktree != null) menu.Items.Add(Item("Review changes…", () => OpenReview(t)));
@@ -463,6 +473,33 @@ namespace SkreetOs
             menu.Items.Add(Item("Copy key " + t.Key, () => { try { Clipboard.SetText(t.Key); } catch { } }));
             menu.Items.Add(Item("Copy prompt", () => { try { Clipboard.SetText(t.Prompt ?? t.Title); } catch { } }, !string.IsNullOrEmpty(t.Prompt)));
         }
+
+        // The list of tasks this one waits on, under its card. Each tick is saved at once.
+        void PickDependencies(TaskItem t, Border card) => Dispatcher.BeginInvoke(new Action(() =>   // once the menu has closed
+        {
+            if (SkreetStore.Shared is not SkreetStore store) return;
+            List<WaitsOnPicker.Choice> choices;
+            try
+            {
+                if (store.GetTask(t.Id) is not TaskItem now) return;
+                choices = WaitsOnPicker.Choices(store, now.ProjectFolder, now.Id, now.WaitsOn.Select(d => d.Id));
+            }
+            catch (InvalidOperationException ex) { AddAlert(null, "error", "SkreetOs couldn't read its tasks: " + ex.Message); return; }
+            pickingWaits = true;   // a redraw would take the card away from under it
+            WaitsOnPicker.Open(card, choices,
+                (id, on) =>
+                {
+                    try
+                    {
+                        // What it is now, not when the list opened: the orchestrator may have changed it meanwhile.
+                        var list = store.GetTask(t.Id)?.WaitsOn.Select(d => d.Id).ToHashSet() ?? new();
+                        if (on) list.Add(id); else list.Remove(id);
+                        return store.SetDependencies(t.Id, list);
+                    }
+                    catch (Exception ex) { return "Couldn't save that: " + ex.Message; }
+                },
+                () => { pickingWaits = false; RefreshTasks(); });
+        }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
         void TaskAction(Action<SkreetStore> change)
         {
@@ -553,7 +590,7 @@ namespace SkreetOs
             launches.Failed += j => Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (j.Draft != null) TaskSheet.Drafts.Failed(j.Id, j.TaskId);
-                AddAlert(null, "error", $"{j.Label}: {(j.Error ?? "failed").TrimEnd('.')}. Retry it from the task rail; what you wrote is kept.");
+                AddAlert(null, "error", $"{j.Label}: {(j.Error ?? "failed").TrimEnd('.')}. {(j.Waiting ? "Start it anyway" : "Retry it")} from the task rail; what you wrote is kept.");
             }));
         }
 
@@ -622,7 +659,9 @@ namespace SkreetOs
                     // Until a helper model names it, the task is titled after its prompt.
                     var placeholder = r.Title ?? Util.OneLine(r.Prompt, 70);
                     // With what to do, or not at all. From here on it's there, whatever goes wrong next.
-                    (id, var key) = store.Db.InTransaction(() => { var made = store.CreateTask(project, placeholder, r.Priority ?? "medium"); store.SetPrompt(made.Item1, r.Prompt); return made; });
+                    (id, var key) = store.Db.InTransaction(() => { var made = store.CreateTask(project, placeholder, r.Priority ?? "medium"); store.SetPrompt(made.Item1, r.Prompt);
+                        if (r.WaitsOn is { Count: > 0 } on && store.SetDependencies(made.Item1, on) is string no) throw new InvalidOperationException(no);
+                        return made; });
                     (job.TaskId, job.TaskKey) = (id, key);
                     if (r.Title == null || r.Priority == null) NameTaskLater(id, r.Prompt, r.Title == null ? placeholder : null, keepPriority: r.Priority != null);
                 }
@@ -722,7 +761,8 @@ namespace SkreetOs
             }
             if (j.State == LaunchState.Failed)
             {
-                buttons.Children.Add(Small("Retry", "Try again from the step that failed", () => launches.Retry(j.Id)));
+                if (j.Waiting) buttons.Children.Add(Small("Start anyway", "Start its agent now, although the task still waits on others", () => launches.Retry(j.Id, startWaiting: true)));
+                else buttons.Children.Add(Small("Retry", "Try again from the step that failed", () => launches.Retry(j.Id)));
                 // Not once its schedule is filed: resubmitting would add a second one (Retry carries on instead).
                 if (j.Draft != null && !j.Scheduled) buttons.Children.Add(Small("Edit", "Open what you wrote in New task to change it", () => EditLaunch(j)));
             }
@@ -894,6 +934,7 @@ namespace SkreetOs
                     // The pane opened quietly; the alert (and its desktop notification) takes you there when clicked.
                     var pane = panes.LastOrDefault(p => p.TaskId == t.Id);
                     AddAlert(pane, "started", $"Scheduled agent started on {t.Key} · {t.Title}");
+                    if (TaskDependencies.ScheduleNote(t) is string note) AddAlert(pane, "early", note);
                     continue;
                 }
                 if (problem != null) { AddAlert(null, "error", $"{t.Key}'s scheduled agent couldn't start: {problem}"); continue; }

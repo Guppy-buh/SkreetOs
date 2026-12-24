@@ -432,6 +432,13 @@ namespace SkreetOs
             termSaveTimer.Start();
         }
 
+        // What a restart or quit would end, one line per program: "node.exe · pwsh in my-app". Every tab, also with the drawer hidden.
+        internal List<string> RunningInTerminals() => terminals.SelectMany(t => t.Running().Select(program =>
+        {
+            var leaf = Path.GetFileName(t.Folder.TrimEnd('\\', '/'));
+            return $"{program} · {ShortShell(t.ShellName)} in {(string.IsNullOrEmpty(leaf) ? t.Folder : leaf)}";
+        })).ToList();
+
         void DisposeTerminals()
         {
             foreach (var t in terminals) t.Dispose();

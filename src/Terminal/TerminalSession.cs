@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows.Threading;
 
@@ -132,6 +134,9 @@ namespace SkreetOs
             Buffer.Feed(Encoding.UTF8.GetBytes("\x1bc"));
             Start();
         }
+
+        // The programs its shell (or one that exited here) started and that still run. Closing this terminal ends them.
+        public IReadOnlyList<string> Running() => (pty?.Running() ?? Array.Empty<string>()).Concat(finished?.Running() ?? Array.Empty<string>()).ToList();
 
         // Types a command into the shell (palette and menu actions), followed by Enter.
         public void Run(string command)

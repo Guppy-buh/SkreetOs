@@ -310,6 +310,9 @@ namespace SkreetOs
                 if (swap != null)
                 {
                     if (!HubUpdates.Accept(Local)) { quit(); return; }
+                    // Written by the updater that started this hub. One from before it reported leaves no file.
+                    var status = UpdateStatus.FileIn(Path.Combine(Platform.DataDir, "main-releases"));
+                    host.Updates = () => UpdateStatus.Load(status) ?? new(UpdateState.Unknown, null, UpdateProblem.NoReport);
                     _ = Task.Run(() => HubUpdates.Commands(loop, host, swap, quit));
                 }
                 await ListenForPcs(sockets[0]);

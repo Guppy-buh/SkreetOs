@@ -30,6 +30,9 @@ namespace SkreetOs
         // True while only this computer can connect: then any folder may be typed in, not just known ones.
         public bool LocalOnly { get; set; } = true;
         internal IReadOnlyList<Agent> Agents => agents;
+        // How this SkreetOs's automatic updates are doing. Off unless a hub's updater started it (HubUpdates.cs).
+        internal Func<UpdateStatus> Updates { get; set; } = () => new(UpdateState.Off);
+        RemoteUpdate UpdateNow() => Updates() is UpdateStatus u ? new(MainUpdates.InstalledVersion, u.State.ToString(), u.Label, u.Detail, u.CheckedUtc) : null;
         internal bool IdleForUpdate => !launches.Busy && !orchestrator.Busy && restoring.Count == 0 && services.ActiveHelpers == 0 &&
             agents.All(a => !a.Busy && a.Queued == 0);
 
@@ -334,7 +337,7 @@ namespace SkreetOs
             return new RemoteState(tasks, list,
                 orchestrator.OpenNeedsYou().Select(n => new RemoteNeed(n.Id, n.TaskId, n.TaskKey, n.Agent, n.Reason, n.Text, n.CreatedUtc, needUids.GetValueOrDefault(n.Id))).ToList(), approvals,
                 new RemoteOrchestrator(orchestrator.Busy, orchestrator.Watching,
-                    orchestrator.History.TakeLast(ShownMessages).Select(m => new RemoteMessage(m.Role, null, m.Text, null, m.AtUtc)).ToList()), Options());
+                    orchestrator.History.TakeLast(ShownMessages).Select(m => new RemoteMessage(m.Role, null, m.Text, null, m.AtUtc)).ToList()), Options(), UpdateNow());
         });
 
         async Task<RemoteTaskDetail> IRemoteHost.TaskDetail(long taskId)

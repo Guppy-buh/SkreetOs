@@ -54,6 +54,18 @@ internal static class MainUpdates
     public static string? InstalledRevision => typeof(MainUpdates).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[^1];
 
+    // This copy for a person: "1.0.0 (f64ecc3)", or just the version when it was built without Git.
+    public static string InstalledVersion => VersionText(typeof(MainUpdates).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
+
+    internal static string VersionText(string? informational)
+    {
+        var parts = (informational ?? "").Split('+');
+        var revision = parts[^1];
+        return parts.Length > 1 && revision.Length == 40 && revision.All(char.IsAsciiHexDigit) ? $"{parts[0]} ({revision[..7]})"
+            : parts[0].Length > 0 ? parts[0] : "unknown";
+    }
+
     public static string? Detect(string lsRemoteOutput, string? current)
     {
         var match = Regex.Match(lsRemoteOutput, @"\A([0-9a-fA-F]{40})\trefs/heads/main(?:\r?\n)?\z");
@@ -62,7 +74,9 @@ internal static class MainUpdates
         return sha.All(c => c == '0') || sha.Equals(current, StringComparison.OrdinalIgnoreCase) ? null : sha;
     }
 
-    public static async Task<string?> FetchAsync(string directory, string? current, CancellationToken token, string? rejected = null)
+    // null: main is what's installed. A rejected main (one that failed here before) throws, saying why: it isn't "up to date".
+    public static async Task<string?> FetchAsync(string directory, string? current, CancellationToken token, string? rejected = null,
+        UpdateProblem rejectedFor = UpdateProblem.DidNotStart)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(5));
@@ -70,12 +84,15 @@ internal static class MainUpdates
         // Keep authenticated Git commands outside any enclosing repository's configuration.
         Directory.CreateDirectory(directory);
         await Git(directory, false, "init", "--quiet");
-        var sha = Detect(await Git(directory, true, "ls-remote", "--refs", Origin, Main), current);
-        if (sha == null || sha == rejected) return null;
+        var listed = await Git(directory, true, "ls-remote", "--refs", Origin, Main);
+        if (Detect(listed, null) == null) throw new UpdateException(UpdateProblem.GitHub, "Main wasn't listed.");
+        var sha = Detect(listed, current);
+        if (sha == null) return null;
+        if (sha == rejected) throw new UpdateException(rejectedFor, "Main was rejected before.");
         await Git(directory, true, "fetch", "--no-tags", "--depth=1", Origin, Main);
         // If the branch moved between requests, defer until the next poll.
         if ((await Git(directory, false, "rev-parse", "FETCH_HEAD")).Trim() != sha)
-            throw new IOException("Main changed during fetch.");
+            throw new UpdateException(UpdateProblem.Moved, "Main changed during fetch.");
         await Git(directory, false, "checkout", "--detach", "--quiet", sha);
         return sha;
 
@@ -121,7 +138,7 @@ internal static class MainUpdates
             try { child.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
             throw;
         }
-        if (child.ExitCode != 0) throw new IOException("Update tool failed.");
+        if (child.ExitCode != 0) throw new UpdateException(UpdateProblem.None, "Update tool failed.");
         return await output;
     }
 }

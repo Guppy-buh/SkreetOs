@@ -475,7 +475,7 @@ namespace SkreetOs
                 sections = new Dictionary<string, string>
                 {
                     ["tasks"] = J(s.Tasks), ["agents"] = J(s.Agents), ["needs"] = J(s.Needs), ["approvals"] = J(s.Approvals),
-                    ["orchestrator"] = J(s.Orchestrator), ["options"] = J(s.Options)
+                    ["orchestrator"] = J(s.Orchestrator), ["update"] = J(s.Update), ["options"] = J(s.Options)
                 };
                 sectionsAt = Environment.TickCount64;
                 sectionsVersion = v;

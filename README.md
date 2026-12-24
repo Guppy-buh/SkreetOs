@@ -90,6 +90,7 @@ A **Codex** chat set to **Can edit in folder** never shows these cards, in Perso
 - Ctrl+Shift+` opens a new tab. Ctrl+wheel changes the font size. Select text to copy it, and Ctrl+V pastes.
 - **Settings → Appearance → Terminal** sets the font (any installed fixed-width font), line height, cursor shape and blinking. Open terminals change at once. A program that asks for its own cursor shape still gets it.
 - You can open a terminal in a pane's folder or a task's worktree from the palette, a task card or the Review page. Open terminals come back on the next launch.
+- If a terminal still runs a program when you restart SkreetOs or choose **Quit** in the tray, SkreetOs names it and asks first. An idle shell doesn't ask. The window's X only hides the window, so terminals go on.
 
 ### Agents, skills, plugins and automations
 - **Settings → Agents & subagents → Directory** searches local agent definitions and installed plugins.
@@ -171,6 +172,8 @@ Each install is either **Personal** or **Work**, chosen on its first start and s
 | `dotnet run --project tests -- --cat --live <folder>` | Checks the cat in a real window off-screen and saves pictures in the folder. |
 
 **Updating while SkreetOs is running:** with SkreetOs closed, `build.ps1` publishes straight into `App\`. While it's running, the build is staged in `App\.update\` and **Restart to apply changes** appears in the bottom-left corner. Nothing restarts until you click it. Then SkreetOs copies the new build in after it closes and starts again (log: `%TEMP%\skreetos-update.log`). **Restart SkreetOs** in the tray, or `App\SkreetOs.exe --restart`, does the same thing.
+
+**Settings → Connections → Updates** shows the running version, the last check and whether SkreetOs is up to date, building, ready to restart, waiting for idle or failed, with a short reason. A hub shows the same on its page under **Usage** ([docs/UPDATES.md](docs/UPDATES.md)).
 
 > `App\` is build output only and is not in git. Never edit or copy files into it by hand. `CLAUDE.md` / `AGENTS.md` give coding agents the same rules.
 

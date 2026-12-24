@@ -20,6 +20,30 @@ root-only drop-in). The environment variable wins when both are set, and both
 are removed from the environment before agents start. Steps:
 [LINUX-DEPLOY-RUNBOOK.md](LINUX-DEPLOY-RUNBOOK.md) Part 3.
 
+## Status
+
+Windows shows it in Settings, Connections, Updates. A hub shows it on its web
+page under Usage, to paired devices only. Both give the running version, the
+last time GitHub was asked and one of these:
+
+- Up to date.
+- Building an update.
+- Ready to restart (Windows): the build is staged.
+- Waiting for idle: on a hub, something is running, so it hasn't checked or
+  switched yet. On Windows, a build is staged but a chat, automation, ECC task
+  or unsent draft holds the restart back.
+- Update failed, with a reason. It stays until a later check gets further.
+- Not checked yet, or automatic updates are off.
+
+The reasons are fixed sentences chosen by the kind of failure (UpdateStatus.cs).
+Tool output, addresses and tokens are never kept or shown.
+
+The hub's supervisor writes main-releases/status.json: a state, a time and a
+reason's name. The hub it runs only reads it. The supervisor is the executable
+you installed and doesn't replace itself, so one from before this feature writes
+no file and the page says "Update status unknown". Rebuild linux/dist and restart
+the service once to get the status.
+
 ## Windows
 
 The installed App folder checks on launch and every five minutes. Set

@@ -41,6 +41,7 @@ namespace SkreetOs
             InitVoiceSettings();   // MainWindow.Voice.cs
             InitSync();   // MainWindow.Sync.cs: pairing with the hub
             InitBackupSettings();   // MainWindow.Backup.cs
+            ConnectionsScroll.IsVisibleChanged += (s, e) => ShowUpdateStatus();   // MainWindow.Updates.cs
             AgentSearch.TextChanged += (s, e) => AgentSearchHint.Visibility = AgentSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             BuildEccButtons();
@@ -68,6 +69,7 @@ namespace SkreetOs
                 MaybeBackUpDatabase();   // once a day, if turned on (MainWindow.Backup.cs)
                 SavePanes();
                 if (IsVisible) RestartUpdate.Visibility = App.UpdateAvailable() ? Visibility.Visible : Visibility.Collapsed;
+                ShowUpdateStatus();
             };
             timer.Start();
         }

@@ -40,6 +40,12 @@ if (args.Contains("--profiles"))
             throw new InvalidOperationException("Update credential reading failed");
         Console.WriteLine("Update credential checks passed.");
     }
+    using (var scratch = new ScratchFolder())
+    {
+        UpdateStatusTests.Run(scratch.Path);
+        await WindowsUpdateTests.Run(scratch.Path);
+        Console.WriteLine("Update status and running terminal checks passed.");
+    }
     if (args.Contains("--main-updates")) return;
 }
 

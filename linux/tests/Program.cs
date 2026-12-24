@@ -63,6 +63,9 @@ try
     nextPoll.SetResult(false);
     Check(await supervisor == null, "No release pending when the worker eventually exits");
     Group("Hub update fetch");
+    UpdateStatusTests.Run(temp);
+    await UpdateStates();
+    Group("Update status");
     Paths();
     Group("Path");
     ProfileDefaults();
@@ -148,6 +151,45 @@ static async Task Until(Func<bool> done, string what)
 {
     for (var sw = Stopwatch.StartNew(); !done(); await Task.Delay(20))
         if (sw.Elapsed > TimeSpan.FromSeconds(20)) throw new Exception("Timed out: " + what);
+}
+// What the hub's updater reports on its way, with fake Git and build steps.
+async Task UpdateStates()
+{
+    const string sha = "0123456789abcdef0123456789abcdef01234567";
+    // idle: the hub's answers in order. The poll ends after `polls` rounds.
+    async Task<(string Seen, string Candidate)> Poll(string name, int polls, Func<string, Task<string>> fetch, Exception build = null, params bool[] idle)
+    {
+        var root = Folder(name);
+        var seen = new List<UpdateStatus>();
+        var answers = new Queue<bool>(idle);
+        int rounds = 0;
+        var candidate = await HubUpdates.Poll(root, () => Task.FromResult(rounds++ < polls), _ => Task.FromResult(answers.Count == 0 || answers.Dequeue()), fetch, CancellationToken.None,
+            new UpdateReporter(seen.Add), (source, _) =>
+            {
+                if (build != null) return Task.FromException(build);
+                Directory.CreateDirectory(Path.Combine(source, "linux", "dist"));
+                return Task.CompletedTask;
+            });
+        Check(seen.All(s => !s.Detail.Contains("ghp_")), "No tool output");
+        return (string.Join(",", seen.Select(s => s.State + (s.Problem == UpdateProblem.None ? "" : ":" + s.Problem))), candidate);
+    }
+    Task<string> New(string source)
+    {
+        Directory.CreateDirectory(Path.Combine(source, "linux", "app"));
+        File.WriteAllText(Path.Combine(source, "linux", "app", "HubUpdates.cs"), "");
+        return Task.FromResult(sha);
+    }
+    Task<string> Fails(Exception ex) => Task.FromException<string>(ex);
+    var leak = new UpdateException(UpdateProblem.None, UpdateStatusTests.Leak);
+
+    Check(await Poll("same", 1, _ => Task.FromResult<string>(null)) is ("UpToDate", null), "Up to date");
+    Check(await Poll("busy", 1, New, null, false) is ("Waiting", null), "Busy: nothing is checked yet");
+    Check(await Poll("busy-after", 1, New, null, true, false) is ("Waiting", null), "Busy after the check: not built yet");
+    Check(await Poll("built", 2, New, null, true, true, false, false) is ("Building,Waiting,Waiting", sha), "Built, then waits for idle");
+    Check(await Poll("broken", 2, New, leak, true, true, false) is ("Building,Failed:Build", null), "A failed build stays on show while busy");
+    Check(await Poll("offline", 1, _ => Fails(leak)) is ("Failed:GitHub", null), "GitHub can't be read");
+    Check(await Poll("rejected", 1, _ => Fails(new UpdateException(UpdateProblem.DidNotStart, ""))) is ("Failed:DidNotStart", null), "A version that didn't start isn't up to date");
+    Check(await Poll("other", 1, source => { Directory.CreateDirectory(source); return Task.FromResult(sha); }) is ("Failed:Incompatible", null), "Main without a hub");
 }
 
 string Folder(string name) => Directory.CreateDirectory(Path.Combine(temp, name)).FullName;
@@ -838,6 +880,15 @@ async Task Web()
         await Ask("state", expect: 401);
         await Ask("usage", expect: 401);
         await Ask("pair", new { code = auth.NewCode(), name = "Test" });
+        // The version and its updates: off here, and whatever the updater last wrote on a hub.
+        var update = (await State()).GetProperty("update");
+        Check(update.GetProperty("state").GetString() == "Off" && update.GetProperty("version").GetString() == MainUpdates.InstalledVersion, "Updates: " + update);
+        var updateFile = Path.Combine(Folder("update-page"), "status.json");
+        new UpdateStatus(UpdateState.Failed, DateTime.UtcNow, UpdateProblem.Build).Save(updateFile);
+        host.Updates = () => UpdateStatus.Load(updateFile);
+        for (int i = 0; i < 50 && update.GetProperty("state").GetString() == "Off"; i++) { await Task.Delay(100); update = (await State()).GetProperty("update"); }   // the state is read once a second
+        Check(update.GetProperty("state").GetString() == "Failed" && update.GetProperty("label").GetString() == "Update failed" &&
+              update.GetProperty("detail").GetString().Contains("didn't build") && update.GetProperty("checkedUtc").GetDateTime() > DateTime.UtcNow.AddMinutes(-5), "Failed update: " + update);
         var usage = await Ask("usage");   // this app measures none (docs/LINUX.md), and says so
         Check(!usage.GetProperty("available").GetBoolean() && usage.GetProperty("reason").GetString() == "Usage is not available on this computer" && usage.GetProperty("plan").GetArrayLength() == 0, "Usage: " + usage);
         // P9: one browser, three independent sign-ins on the same host. Ports don't scope cookies, so a hub sets none and takes none.

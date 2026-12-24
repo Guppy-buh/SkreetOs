@@ -61,8 +61,12 @@ namespace SkreetOs
     // none (an older SkreetOs, or no scan yet) has Available false and says why. The hub's own usage is its GET /api/usage.
     public sealed record RemoteComputerUsage(string Computer, string Name, bool Online, DateTime? LastSeenUtc, RemoteUsage Usage);
 
+    // The running version and its automatic updates (UpdateStatus.cs). Label and Detail are fixed sentences, never a tool's output.
+    public sealed record RemoteUpdate(string Version, string State, string Label, string Detail, DateTime? CheckedUtc);
+
     public sealed record RemoteState(IReadOnlyList<RemoteTask> Tasks, IReadOnlyList<RemoteAgent> Agents, IReadOnlyList<RemoteNeed> Needs,
-                                     IReadOnlyList<RemoteApproval> Approvals, RemoteOrchestrator Orchestrator, RemoteOptions Options);
+                                     IReadOnlyList<RemoteApproval> Approvals, RemoteOrchestrator Orchestrator, RemoteOptions Options,
+                                     RemoteUpdate Update = null);   // null = this host doesn't say
 
     public sealed record RemoteNewTask(string Title, string Prompt, string Folder, string Priority, string Provider, bool Launch, bool? Worktree,   // Worktree: null = its own, if the folder can have one
                                        IReadOnlyList<string> Files = null);   // Files: full paths of what the phone uploaded for its agent

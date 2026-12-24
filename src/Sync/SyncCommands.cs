@@ -12,7 +12,7 @@ namespace SkreetOs
 {
     // An agent the phone asked for. Task: null = a new one. The model and the permission mode are this computer's own saved ones: neither the phone
     // nor the hub can say anything about them.
-    internal sealed record PhoneLaunch(TaskItem Task, string Folder, string Prompt, string Title, string Priority, string Provider, bool Worktree, IReadOnlyList<string> Files);
+    internal sealed record PhoneLaunch(TaskItem Task, string Folder, string Prompt, string Title, string Priority, string Provider, bool Worktree, IReadOnlyList<string> Files, bool StartWaiting = false);
 
     // The app's side of it: MainWindow (MainWindow.Sync.cs), the Linux app (WebHost.cs), a pretend one in tests. Everything but On is only called
     // on the thread On runs things on, which is where the chats are.
@@ -329,7 +329,8 @@ namespace SkreetOs
             var prompt = string.IsNullOrWhiteSpace(t.Prompt) ? t.Title : t.Prompt;
             if (!c.What.Anyway && SecretFilter.Find(prompt) != null) return CommandEnd.Refused($"{t.Key}'s prompt looks like it holds a key, so its agent wasn't started from the phone. Start it there, or take the key out.");
             if ((TaskWorktrees.Problem(t) ?? Trouble(t.ProjectFolder)) is string why) return CommandEnd.Refused(why);
-            return await await host.On(() => host.Launch(new PhoneLaunch(t, t.WorkFolder, prompt, null, null, c.What["provider"], false, Array.Empty<string>()), c));
+            if (!c.What.On("startWaiting") && TaskDependencies.Problem(t) is string waits) return CommandEnd.Refused(waits + " Nothing was started.");
+            return await await host.On(() => host.Launch(new PhoneLaunch(t, t.WorkFolder, prompt, null, null, c.What["provider"], false, Array.Empty<string>(), c.What.On("startWaiting")), c));
         }
 
         async Task<CommandEnd> Create(PhoneCommand c)

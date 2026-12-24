@@ -183,7 +183,7 @@ static class SyncUsageTests
         public Task<RemoteResult> CreateTask(RemoteNewTask task) => Task.FromResult(No);
         public Task<RemoteResult> CreateProject(string name) => Task.FromResult(No);
         public Task<RemoteResult> MoveTask(long taskId, string to) => Task.FromResult(No);
-        public Task<RemoteResult> LaunchTask(long taskId, string provider, string prompt) => Task.FromResult(No);
+        public Task<RemoteResult> LaunchTask(long taskId, string provider, string prompt, bool startWaiting = false) => Task.FromResult(No);
         public Task<RemoteResult> SendToAgent(string agentId, string text, IReadOnlyList<string> files) => Task.FromResult(No);
         public Task<RemoteResult> StopAgent(string agentId) => Task.FromResult(No);
         public Task<RemoteResult> SendToOrchestrator(string text) => Task.FromResult(No);

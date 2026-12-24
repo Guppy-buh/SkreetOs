@@ -180,6 +180,15 @@ if (args.Contains("--others"))
     return;
 }
 
+if (args.Contains("--dependencies"))
+{
+    using var scratch = new ScratchFolder();
+    DependencyTests.Run(scratch.Path);
+    WaitsOnPickerTests.Run(scratch.Path);
+    Console.WriteLine("Task dependency checks passed.");
+    return;
+}
+
 if (args.Contains("--worktrees"))
 {
     using var scratch = new ScratchFolder();
@@ -483,6 +492,7 @@ SecretTests.Run(); Console.WriteLine("Secret warning checks passed.");
 OthersTests.Run();
 ContextTests.Run(temp.Path); Console.WriteLine("Context engine checks passed.");
 TaskLaunchTests.Run(temp.Path); Console.WriteLine("New task launch queue checks passed.");
+DependencyTests.Run(temp.Path); WaitsOnPickerTests.Run(temp.Path); Console.WriteLine("Task dependency checks passed.");
 
 // ---------------- Phase 3: worktrees and review (Git.cs) ----------------
 if (Git.Available)

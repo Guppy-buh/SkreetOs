@@ -42,7 +42,7 @@ namespace SkreetOs
             if (lookSoon == null)
             {
                 lookSoon = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
-                lookSoon.Tick += (_, _) => { lookSoon.Stop(); if (IsOpen) UpdateWorktree(); };
+                lookSoon.Tick += (_, _) => { lookSoon.Stop(); if (IsOpen) { UpdateWorktree(); UpdateWaits(); } };
             }
             lookSoon.Stop();
             lookSoon.Start();

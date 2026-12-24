@@ -33,6 +33,9 @@ real project folder without you knowing.
 
 The orchestrator's tasks, and new ones in a git folder, get a worktree of their own by default.
 
+Which tasks a task waits on is set through the orchestrator here: "APP-002 waits on APP-001". The page shows it and asks before it
+starts an agent on a waiting task. A schedule still runs, and leaves a **Needs you** card about it.
+
 ## Always-on Steam Machine hub (SKR-023)
 
 Use this **instead of steps 1–6** for a dual-profile hub. The desktop instructions below are for

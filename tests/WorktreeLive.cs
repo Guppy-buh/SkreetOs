@@ -54,6 +54,10 @@ static class WorktreeLive
         }
     }
 
+    // Of something that was made but isn't shown.
+    static IEnumerable<Button> LogicalButtons(DependencyObject d) =>
+        LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>().SelectMany(c => LogicalButtons(c).Concat(c is Button b ? new[] { b } : Array.Empty<Button>()));
+
     static void Go(string pictures)
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
@@ -288,6 +292,117 @@ static class WorktreeLive
         Check(In<CheckBox>("ProjectCheck").IsChecked == false, "and back");
         Shoot("task-archived");
         sheet.Close();
+
+        // ---------------- a task that waits on another ----------------
+        // Only what's refused or filed: an agent that really starts would be a real one. The hub's tests start pretend ones (linux/tests).
+        var inPlain = store.ProjectFor(plain);
+        var (first, firstKey) = store.CreateTask(inPlain, "Comes first");
+        var (then, thenKey) = store.CreateTask(inPlain, "Comes then");
+        store.SetPrompt(then, "The second part");
+        said = Finish(w.Execute(new(OrchestratorActions.SetDependencies, thenKey, WaitsOn: new[] { firstKey })));
+        Check(said == $"✓ {thenKey} depends on {firstKey}" && w.Snapshot().Contains($"waits on {firstKey} [Backlog]"), "set by the orchestrator, and in its snapshot: " + said);
+        Named<TabControl>("Tabs").SelectedItem = Named<TabItem>("TasksTab");
+        TextBlock Line() => Inside(Named<DependencyObject>("Board")).OfType<TextBlock>().FirstOrDefault(t => t.Text.StartsWith("Waits on"));
+        void Moved(TaskState to) { Check(store.MoveTask(first, to, byUser: true), "moved to " + to); Call("RefreshTasks"); Wait(0.2); }
+        Until(() => Line()?.Text == "Waits on " + firstKey, "the card's line");
+        Shoot("waits");
+        Moved(TaskState.Cancelled);
+        Check(Line()?.Text == $"Waits on {firstKey} (cancelled) · needs attention", "cancelled: " + Line()?.Text);
+        Shoot("waits-cancelled");
+        Moved(TaskState.InProgress);
+        Moved(TaskState.Resolved);
+        Check(Line() == null, "resolved: the line is gone");
+        Moved(TaskState.InProgress);
+        Check(Line()?.Text == "Waits on " + firstKey, "reopened: it's back");
+
+        var queue = (TaskLaunchQueue)Field("launches");
+        (panes, jobs) = (Panes(), queue.Jobs.Count);
+        said = Finish(w.Execute(new(OrchestratorActions.LaunchAgent, thenKey, Prompt: "Go")));
+        Check(said == $"✗ Not started: {thenKey} still waits on {firstKey} (In progress)." && Panes() == panes && queue.Jobs.Count == jobs, "the orchestrator's launch is refused: " + said);
+
+        // New task on that task asks, and Cancel leaves everything as it was.
+        Call("OpenNewTask", store.GetTask(then), null);
+        Wait(0.3);
+        Check(!In<StackPanel>("WaitsRow").IsVisible, "for a task that's there already it's in the task's menu");
+        In<CheckBox>("LaunchCheck").IsChecked = true;
+        In<TextBox>("PromptBox").Text = "Go on";
+        string warned = null;
+        var cancels = new DispatcherTimer { Interval = TimeSpan.FromSeconds(0.3) };
+        cancels.Tick += (_, _) =>
+        {
+            if (w.OwnedWindows.Cast<Window>().FirstOrDefault(d => d.Title == "Start anyway?") is not Window d) return;
+            cancels.Stop();
+            warned = string.Join("\n", Inside(d).OfType<TextBlock>().Select(t => t.Text));
+            Click(Inside(d).OfType<Button>().Single(b => b.Content as string == "Cancel"));
+            if (d.IsVisible) d.Close();   // never left open: the check would wait forever
+        };
+        if (Providers.Get("claude").Availability() == null)   // without the CLI the sheet says that first
+        {
+            cancels.Start();
+            Click(In<Button>("SubmitBtn"));
+            Check(warned?.Contains($"{thenKey} still waits on {firstKey} (In progress).") == true && sheet.IsOpen && queue.Jobs.Count == jobs && Panes() == panes, "asked, and Cancel starts nothing: " + warned);
+        }
+        else Console.WriteLine("  (the question in New task wasn't checked: Claude isn't installed)");
+        In<TextBox>("PromptBox").Text = "";
+        sheet.Close();
+
+        // One that got into the queue all the same: the rail offers Start anyway in place of Retry.
+        var stuck = queue.Enqueue(new NewTaskRequest { TaskId = then, Prompt = "Go", Folder = plain, Launch = true, Provider = "claude" });
+        Until(() => stuck.State == LaunchState.Failed, "the queue's refusal");
+        var row = (Border)Call("LaunchRow", stuck);
+        Check(stuck.Waiting && Panes() == panes && Inside(row).Concat(LogicalButtons(row)).OfType<Button>().Any(b => b.Content as string == "Start anyway") && !LogicalButtons(row).Any(b => b.Content as string == "Retry"), "Start anyway in the rail");
+        queue.Dismiss(stuck.Id);
+
+        // The picker: under the card, and in New task.
+        Popup Picker(string field) => (Popup)typeof(NewTaskSheet).GetField(field, Hidden).GetValue(sheet);
+        Call("OpenNewTask", null, null);
+        Folder(plain);
+        In<CheckBox>("LaunchCheck").IsChecked = false;
+        Check(In<StackPanel>("WaitsRow").IsVisible && In<TextBlock>("WaitsText").Text == "Nothing", "New task offers it");
+        Click(In<Button>("WaitsBtn"));
+        Wait(0.3);
+        var list = Picker("waitsPopup");
+        Check(list?.IsOpen == true, "the list opens");
+        var ticks = Inside(list.Child).OfType<CheckBox>().ToList();
+        Click(ticks.Single(c => (long)c.Tag == first));
+        Check(In<TextBlock>("WaitsText").Text == firstKey, "what you ticked: " + In<TextBlock>("WaitsText").Text);
+        Shoot("waits-new");
+        list.IsOpen = false;
+        Wait(0.2);
+        Check(Picker("waitsPopup") == null && sheet.IsOpen, "closing the list leaves the sheet open");
+        Folder(repo);
+        Check(In<TextBlock>("WaitsText").Text == "Nothing", "another project's tasks don't count");
+        Folder(plain);
+        Check(In<TextBlock>("WaitsText").Text == firstKey, "and come back with the folder");
+        (In<TextBox>("PromptBox").Text, In<TextBox>("TitleBox").Text) = ("Third", "Comes last");
+        Click(In<Button>("SubmitBtn"));
+        Until(() => store.ListTasks(false).Any(t => t.Title == "Comes last"), "the task to be filed");
+        Check(Titled("Comes last").WaitsOn.Single().Id == first, "filed with what it waits on");
+
+        Call("RefreshTasks");
+        Wait(0.2);
+        sheet.Close();
+        Named<TabControl>("Tabs").SelectedItem = Named<TabItem>("TasksTab");
+        Border Shown() => Inside(Named<DependencyObject>("Board")).OfType<Border>().FirstOrDefault(c => c.ContextMenu != null && Inside(c).OfType<TextBlock>().Any(t => t.Text == "Comes last"));
+        Until(() => Shown() != null, "its card on the board");
+        Call("PickDependencies", Titled("Comes last"), Shown());
+        Until(() => (bool)Field("pickingWaits"), "the list under the card");
+        var open = PresentationSource.CurrentSources.Cast<PresentationSource>().Select(s => s.RootVisual).Where(v => v != null).SelectMany(v => Inside(v)).OfType<CheckBox>().Where(c => c.Tag is long).ToList();
+        Check(open.Count >= 2 && open.Single(c => (long)c.Tag == first).IsChecked == true, "with what's picked now");
+        Click(open.Single(c => (long)c.Tag == then));
+        Check(Titled("Comes last").WaitsOn.Count == 2, "each tick is saved at once");
+        DependencyObject up = open[0];
+        while (up is not Popup) up = LogicalTreeHelper.GetParent(up) ?? throw new InvalidOperationException("the list isn't in a popup");
+        var under = (UIElement)((Popup)up).PlacementTarget;
+        Call("RefreshTasks");
+        Wait(0.3);
+        Check(((Popup)up).IsOpen && PresentationSource.FromVisual(under) != null, "a refresh doesn't take the card away from under it");
+        Click(open.Single(c => (long)c.Tag == then));
+        Click(open.Single(c => (long)c.Tag == first));
+        Check(Titled("Comes last").WaitsOn.Count == 0, "also taking one off");
+        ((Popup)up).IsOpen = false;
+        Until(() => !(bool)Field("pickingWaits"), "the list to close");
+        Named<TabControl>("Tabs").SelectedItem = Named<TabItem>("ChatTab");
 
         // Restored while a pane is still in the project folder: that one doesn't go on there.
         pane.ApplyState(new PaneState { Tool = "claude", Folder = repo, TaskId = right.Id, Name = right.Key });

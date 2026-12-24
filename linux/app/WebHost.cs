@@ -193,7 +193,12 @@ namespace SkreetOs
                 SkreetStore.Try(s => t = s.GetTask(d.TaskId));
                 if (t == null || t.IsClosed) continue;
                 bool owed = launches.OwesWorktree(t.Id), kept = owed || TaskWorktrees.IsMissing(t);
-                if ((owed ? TaskWorktrees.NotMade(t) : Launch(t, d.Provider, d.Model, d.Effort, d.Permission, t.Prompt, byUser: false)) is not string problem) continue;
+                if ((owed ? TaskWorktrees.NotMade(t) : Launch(t, d.Provider, d.Model, d.Effort, d.Permission, t.Prompt, byUser: false)) is not string problem)
+                {
+                    // It runs, but not unnoticed. There are no alerts here besides these cards.
+                    if (TaskDependencies.ScheduleNote(t) is string note) SkreetStore.Try(s => s.AddNeedsYou(t.Id, t.Key, "SkreetOs", "review", note));
+                    continue;
+                }
                 SkreetStore.Try(s =>
                 {
                     // A repeating one has its next time: added each time, they'd all start at once when the worktree is back.
@@ -326,7 +331,7 @@ namespace SkreetOs
             if (ShowUids) SkreetStore.Try(s => (taskUids, needUids) = (s.Uids("tasks"), s.Uids("needs_you")));
             var tasks = open.Concat(closed.Take(ShownClosedTasks)).Select(t => new RemoteTask(
                 t.Id, t.Key, t.Title, t.Status.ToString(), t.Priority, t.Pinned, t.ProjectName, t.Branch, t.NextSchedule is ScheduleItem next ? ScheduleText(next) : null,
-                Enum.GetValues<TaskState>().Where(to => Domain.CanMove(t.Status, to, byUser: true)).Select(to => to.ToString()).ToList(), t.Agents.Select(AgentLine).ToList(), taskUids.GetValueOrDefault(t.Id))).ToList();
+                Enum.GetValues<TaskState>().Where(to => Domain.CanMove(t.Status, to, byUser: true)).Select(to => to.ToString()).ToList(), t.Agents.Select(AgentLine).ToList(), taskUids.GetValueOrDefault(t.Id), TaskDependencies.Line(t))).ToList();
             var list = agents.Select(a => new RemoteAgent(
                 IdOf(a), a.Name, a.Provider.Name, a.LastPrompt, a.Tone.ToString(), Tones.Label(a.Tone), a.Activity, a.Folder, a.TaskId,
                 a.TaskId is long id ? TaskById(id)?.Key : null, a.Queued,
@@ -473,14 +478,15 @@ namespace SkreetOs
             return new(true, "Made " + folder, Folder: folder);
         });
 
-        Task<RemoteResult> IRemoteHost.LaunchTask(long taskId, string provider, string prompt) => loop.Do(async () =>
+        Task<RemoteResult> IRemoteHost.LaunchTask(long taskId, string provider, string prompt, bool startWaiting) => loop.Do(async () =>
         {
             if (TaskById(taskId) is not TaskItem t) return NoTask;
             if (agents.Any(a => a.TaskId == t.Id && a.Busy)) return Couldnt($"{t.Key}'s agent is still working.");
             if (TaskWorktrees.Problem(t) is string gone) return Couldnt(gone);
+            if (!startWaiting && TaskDependencies.Problem(NeedStore().GetTask(t.Id)) is string waits) return new(false, waits, Waiting: true);
             return await Submit(true, provider, (id, prefs) => new NewTaskRequest
             {
-                TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(prompt) ? t.Prompt ?? t.Title : prompt, Folder = t.WorkFolder, OwedWorktree = true,
+                TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(prompt) ? t.Prompt ?? t.Title : prompt, Folder = t.WorkFolder, OwedWorktree = true, StartWaiting = startWaiting,
                 Launch = true, Provider = id, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
             });
         });
@@ -618,7 +624,7 @@ namespace SkreetOs
             var job = launches.Enqueue(new NewTaskRequest
             {
                 TaskId = l.Task?.Id, Prompt = l.Prompt, Folder = l.Folder, Title = l.Title, Priority = l.Priority, Launch = true, Worktree = l.Worktree, OwedWorktree = l.Task != null, Provider = provider,
-                Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc, PcName = c.From, Halted = c.Halted
+                Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc, PcName = c.From, Halted = c.Halted, StartWaiting = l.StartWaiting
             });
             if (await job.Completion) return CommandEnd.Done("Started an agent on " + job.TaskKey);
             launches.Dismiss(job.Id);
@@ -660,7 +666,7 @@ namespace SkreetOs
             {
                 var a = agents.LastOrDefault(a => a.TaskId == t.Id);
                 sb.AppendLine($"- {t.Key} [{TaskRules.StatusName(t.Status)}, {t.Priority}] {t.Title} · {t.ProjectName} · " +
-                    (a == null ? "no open agent" : $"agent {a.Name}: {(a.Busy ? "working" : Tones.Label(a.Tone))}" + (a.Detail is string d ? " (" + d + ")" : "")) + (t.Branch != null ? " · branch " + t.Branch : "") + (TaskWorktrees.IsMissing(t) ? " · worktree folder missing" : ""));
+                    (a == null ? "no open agent" : $"agent {a.Name}: {(a.Busy ? "working" : Tones.Label(a.Tone))}" + (a.Detail is string d ? " (" + d + ")" : "")) + (t.Branch != null ? " · branch " + t.Branch : "") + (TaskWorktrees.IsMissing(t) ? " · worktree folder missing" : "") + TaskDependencies.ForOrchestrator(t));
                 if (!string.IsNullOrWhiteSpace(t.Summary)) sb.AppendLine("  " + Util.OneLine(t.Summary, 200));
             }
             var needs = orchestrator.OpenNeedsYou();
@@ -677,6 +683,12 @@ namespace SkreetOs
             try
             {
                 if (a.Type == OrchestratorActions.CreateTask) return await CreateFor(a);
+                if (a.Type == OrchestratorActions.SetDependencies)
+                {
+                    var set = TaskDependencies.Execute(Store, a);
+                    Refresh();
+                    return set;
+                }
                 if (TaskByKey(a.TaskKey) is not TaskItem t) return "✗ No task " + a.TaskKey;
                 var provider = ProviderOr(a.Provider);
                 var prefs = Config.Tasks.For(provider);
@@ -686,9 +698,10 @@ namespace SkreetOs
                     case OrchestratorActions.LaunchAgent:
                         if (agent?.Busy == true) return $"✗ {t.Key}'s agent is still working";
                         if (TaskWorktrees.Problem(t) is string gone) return "✗ " + gone;
+                        if (a.StartAnyway != true && TaskDependencies.Problem(NeedStore().GetTask(t.Id)) is string waits) return "✗ Not started: " + waits;
                         var job = Enqueue(new NewTaskRequest
                         {
-                            TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder, OwedWorktree = true,
+                            TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder, OwedWorktree = true, StartWaiting = a.StartAnyway == true,
                             Launch = true, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
                         });
                         return await job.Completion ? $"✓ Started an agent on {t.Key}" : $"✗ Couldn't start an agent on {t.Key}: {job.Error}";

@@ -31,6 +31,8 @@ namespace SkreetOs
         public string PcName { get; init; }         // not from the phone but from this PC (only on a hub)
         internal Func<string> Halted { get; init; }  // asked before each step: why it may not go on, null = it may. A retry is yours, so it isn't asked
         public bool UseProjectFolder { get; init; } // you chose the project folder for a task whose worktree is gone (TaskWorktrees.cs)
+        public IReadOnlyList<long> WaitsOn { get; init; }   // a new task: the tasks it waits for (TaskDependencies.cs); null = none
+        public bool StartWaiting { get; init; }     // you were told that the task still waits on others, and start it anyway
         public string RestoreArchive { get; init; } // restore this archived worktree instead (WorktreeRestore.cs); null = none
     }
 
@@ -54,6 +56,7 @@ namespace SkreetOs
         public string Time { get; set; }
         public string Repeat { get; set; }
         public bool Advanced { get; set; }
+        public List<long> WaitsOn { get; set; }    // the tasks a new task waits for; null = none
         public long? ForTaskId { get; set; }       // "Start an agent on" this task; null = a new task
         [JsonIgnore] public long? JobId { get; set; }   // the launch job it came back from (this session only)
 

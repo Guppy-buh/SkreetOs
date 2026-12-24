@@ -58,7 +58,7 @@ namespace SkreetOs
             TaskStatus.Foreground = OthersLook.Status(t.Status);
             Refill(TaskMeta, $"{t.Key}/{t.Pinned}/{t.Priority}", () => Meta(t));
             SetText(TaskTitle, t.Title);
-            ShowText(TaskWhere, string.Join(" · ", new[] { "On " + c?.Name, t.Project, t.Schedule }.Where(x => !string.IsNullOrWhiteSpace(x))));
+            ShowText(TaskWhere, string.Join(" · ", new[] { "On " + c?.Name, t.Project, t.Waits?.Text, t.Schedule }.Where(x => !string.IsNullOrWhiteSpace(x))));
 
             // Nothing to click on another PC's task, nor on the hub's while it can't be asked.
             Show(TaskActions, on);
@@ -150,10 +150,21 @@ namespace SkreetOs
             if (b == PriorityBtn) foreach (var p in Domain.Priorities) Item(OthersText.Title(p), p == t.Priority, () => { if (p != t.Priority) Change(b, t, "task.priority", new() { ["priority"] = p }, t.Priority ?? ""); });
             if (b == StartBtn)
             {
-                Item("As set on the hub", false, () => Change(b, t, "task.launch", new(), null));
-                foreach (var p in Computer(t.Owner).Providers ?? Array.Empty<RemoteProvider>()) Item(p.Name, false, () => Change(b, t, "task.launch", new() { ["provider"] = p.Id }, null));
+                Item("As set on the hub", false, () => Launch(b, t, new()));
+                foreach (var p in Computer(t.Owner).Providers ?? Array.Empty<RemoteProvider>()) Item(p.Name, false, () => Launch(b, t, new() { ["provider"] = p.Id }));
             }
             return menu;
+        }
+
+        // startWaiting only for a task that its computer said waits on others: an older version there doesn't know the word.
+        void Launch(Button from, RemoteOtherTask t, Dictionary<string, object> args)
+        {
+            if ((t.Waits ?? t.WaitsIfReopened) is RemoteWaits waits)
+            {
+                if (!WaitingWarning.Ask(Window.GetWindow(this), $"{t.Key} still w{waits.Text[1..]}.")) return;
+                args["startWaiting"] = true;
+            }
+            Change(from, t, "task.launch", args, null);
         }
 
         void Change(Button from, RemoteOtherTask t, string command, Dictionary<string, object> args, string expect)

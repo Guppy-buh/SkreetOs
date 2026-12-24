@@ -71,7 +71,7 @@ static class SyncRecordsTests
 
     // What a copy should hold: the owner's records as they'd be sent now, without the numbers around them.
     static SortedDictionary<string, string> Of(SkreetStore store, string device) =>
-        Plain(new SyncOwner(store, G(device)).Snapshot().Parts.SelectMany(p => p));
+        Plain(new SyncOwner(store, G(device)).Parts(store.Position() ?? new(1, SkreetStore.NewUid())).SelectMany(p => p));   // not Snapshot(), which makes a line to begin at
     static SortedDictionary<string, string> Of(SyncReplica copy, string device) => Plain(copy.Records(G(device)));
     static SortedDictionary<string, string> Plain(IEnumerable<ISyncRecord> records)
     {
@@ -336,7 +336,7 @@ static class SyncRecordsTests
         var file = pc.Store.FilePath;
         foreach (var t in new[] { "projects", "tasks", "agents", "schedules", "needs_you", "orchestrator_messages" }) pc.Store.Db.Exec($"UPDATE {t} SET uid=NULL");
         foreach (var sql in new[] { "ALTER TABLE projects DROP COLUMN repo", "ALTER TABLE sync_binding DROP COLUMN bound_profile_id", "ALTER TABLE sync_binding DROP COLUMN used_to", "ALTER TABLE sync_binding DROP COLUMN known_to",
-            "ALTER TABLE sync_binding DROP COLUMN synced_at", "ALTER TABLE sync_binding DROP COLUMN chat_text", "ALTER TABLE chats DROP COLUMN sent_at", "DROP TABLE sync_self", "ALTER TABLE sync_binding DROP COLUMN chat_others", "ALTER TABLE sync_computers DROP COLUMN shares_text", "ALTER TABLE sync_computers DROP COLUMN allowed", "ALTER TABLE sync_binding DROP COLUMN control", "ALTER TABLE sync_computers DROP COLUMN control", "DROP TABLE sync_commands", "DROP TABLE sync_command_files", "DROP TABLE sync_command_results", "DROP TABLE sync_keys", "PRAGMA user_version=6" }) pc.Store.Db.Exec(sql);
+            "ALTER TABLE sync_binding DROP COLUMN synced_at", "ALTER TABLE sync_binding DROP COLUMN chat_text", "ALTER TABLE chats DROP COLUMN sent_at", "DROP TABLE sync_self", "ALTER TABLE sync_binding DROP COLUMN chat_others", "ALTER TABLE sync_computers DROP COLUMN shares_text", "ALTER TABLE sync_computers DROP COLUMN allowed", "ALTER TABLE sync_binding DROP COLUMN control", "ALTER TABLE sync_computers DROP COLUMN control", "DROP TABLE sync_commands", "DROP TABLE sync_command_files", "DROP TABLE sync_command_results", "DROP TABLE sync_keys", "DROP TABLE owed_worktrees", "DROP TABLE task_dependencies", "PRAGMA user_version=6" }) pc.Store.Db.Exec(sql);
         pc.Store.Dispose();
         SyncReplica.Delete(SyncReplica.FileFor(pc.Store), Profile.Personal, hub.Sync.ProfileId);
         hub.Sync.Copies.Remove(G(pc.Device));

@@ -32,6 +32,7 @@ namespace SkreetOs
         public string WorkFolder => string.IsNullOrEmpty(Worktree) ? ProjectFolder : Worktree;   // may be gone (TaskWorktrees.cs): never the project folder instead
         public List<AgentItem> Agents { get; init; } = new();
         public ScheduleItem NextSchedule { get; set; }
+        public List<TaskLink> WaitsOn { get; init; } = new();   // every task it depends on, also resolved ones (TaskDependencies.cs)
         public bool IsClosed => Domain.IsClosed(Status);
     }
 
@@ -102,6 +103,7 @@ namespace SkreetOs
                 if (byId.TryGetValue((long)r["task_id"], out var t)) t.Agents.Add(Agent(r));
             foreach (var r in Db.Query($"SELECT * FROM schedules WHERE enabled = 1 AND task_id IN ({ids}) ORDER BY fire_at"))
                 if (byId.TryGetValue((long)r["task_id"], out var t) && t.NextSchedule == null) t.NextSchedule = Schedule(r);
+            LoadDependencies(byId, ids);
             return tasks;
         }
 

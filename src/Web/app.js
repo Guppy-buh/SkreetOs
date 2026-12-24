@@ -55,7 +55,7 @@ async function api(path, body, most = 60000) {
     throw Object.assign(new Error(body ? "Couldn't reach SkreetOs, so this may not have gone through. Check before trying again." : "Couldn't reach SkreetOs."), { lost: true });
   } finally { clearTimeout(timer); }
   if (r.status === 401) signedOut(token);
-  if (!r.ok) throw Object.assign(new Error(data.error || 'SkreetOs answered with an error (' + r.status + ').'), { secret: data.secret });
+  if (!r.ok) throw Object.assign(new Error(data.error || 'SkreetOs answered with an error (' + r.status + ').'), { secret: data.secret, waiting: data.waiting });
   return data;
 }
 
@@ -74,10 +74,15 @@ const act = (button, path, body, most) => attempt(button, { ...body }, b => api(
 async function attempt(button, body, send, done) {
   busy(button, true);
   try {
-    const r = await send(body).catch(async e => {
-      if (!e.secret) throw e;
-      return await sendAnyway(e.secret) ? send({ ...body, sendAnyway: true }) : null;
+    // Each is asked once: a prompt with a key in it, on a task that waits, takes both.
+    const go = () => send(body).catch(async e => {
+      const [say, ask] = e.waiting ? ['startWaiting', () => startAnyway(e.message)] : e.secret ? ['sendAnyway', () => sendAnyway(e.secret)] : [];
+      if (!say || body[say]) throw e;
+      if (!await ask()) return null;
+      body = { ...body, [say]: true };
+      return go();
     });
+    const r = await go();
     return r ? done(r) : false;   // null: Edit, and the text is still in its box
   }
   catch (e) { toast(e.message, true); return false; }
@@ -100,6 +105,19 @@ function sendAnyway(secret) {
     document.body.append(ask);
     ask.showModal();
     edit.focus();
+  });
+}
+
+// The task still waits on others, so no agent was started. True for Start anyway.
+function startAnyway(message) {
+  return new Promise(answer => {
+    const cancel = h('button.main', { type: 'button', onclick: () => ask.close() }, 'Cancel');
+    const ask = h('dialog', { 'aria-label': 'Start anyway?' }, h('h2', null, 'Start anyway?'), h('p', null, message),
+      h('div.row', null, cancel, h('button', { type: 'button', onclick: () => ask.close('start') }, 'Start anyway')));
+    ask.addEventListener('close', () => { ask.remove(); answer(ask.returnValue === 'start'); });
+    document.body.append(ask);
+    ask.showModal();
+    cancel.focus();
   });
 }
 
@@ -240,9 +258,12 @@ const taskMeta = t => h('div.meta', null, h('span.mono', null, t.key), t.pinned 
   h('span' + (t.priority === 'critical' ? '.critical' : t.priority === 'high' ? '.p-high' : ''), null, t.priority),
   h('span', null, t.project), h('span.end', null, columns[t.status]));
 
+// Read-only here: which tasks one waits on is set in SkreetOs on its computer, or by the orchestrator.
+const waitsLine = t => t.waits && h('p.meta' + (t.waits.attention ? '.p-high' : ''), null, t.waits.text);
+
 const taskCard = t => h('a.card', { href: '#task/' + t.id }, taskMeta(t), h('h2', null, t.title),
   t.agents.slice(-2).map(a => h('p.meta', null, h('span.dot.' + (a.tone || 'Idle'), null, a.text))),
-  t.schedule && h('p.meta', null, t.schedule));
+  waitsLine(t), t.schedule && h('p.meta', null, t.schedule));
 
 function approvalCard(p) {
   const left = h('span.end.countdown');
@@ -547,7 +568,7 @@ function renameTask(t) {
 
 const copiedTaskCard = t => h('a.card', { href: '#ptask/' + t.uid }, taskMeta(t), h('h2', null, t.title),
   t.agents.slice(-2).map(a => h('p.meta', null, h('span.dot.' + (a.tone || 'Idle'), null, a.text))),
-  t.schedule && h('p.meta', null, t.schedule), askedLine(t.uid));
+  waitsLine(t), t.schedule && h('p.meta', null, t.schedule), askedLine(t.uid));
 
 const copiedChatCard = c => h('a.card', { href: '#pchat/' + c.uid },
   h('div.meta', null, h('span.dot.' + (c.tone || 'Idle'), null, c.state), c.taskKey && h('span.mono', null, c.taskKey), h('span.end', null, c.tool)),
@@ -713,7 +734,7 @@ const views = {
       title: t.key, tab: 'tasks', back: 'tasks', parts: ['tasks'],
       nodes: [
         h('h2', null, t.title),
-        taskMeta(t),
+        taskMeta(t), waitsLine(t),
         d?.summary && h('p.lead', null, d.summary),
         t.agents.length > 0 && h('p.section', null, 'Agents'),
         t.agents.map(a => h(a.agentId ? 'a.card' : 'div.card', { href: a.agentId && '#agent/' + a.agentId },
@@ -749,10 +770,13 @@ const views = {
     if (copyDetail?.uid !== uid) loadCopiedDetail(uid);
     const d = copyDetail.data, on = usable(t.owner), running = t.agents.some(a => a.tone === 'Working' || a.tone === 'NeedsYou');
     const change = (command, args, expect) => b => order(b, t.owner, command, { task: uid, ...args }, expect == null ? {} : { expect });
+    // startWaiting only for a task whose computer said that it waits: an older version there doesn't know the word.
+    const waits = t.waits || t.waitsIfReopened;
+    const launch = provider => async b => { if (!waits || await startAnyway(t.key + ' ' + waits.text.replace('Waits', 'still waits') + '.')) change('task.launch', { provider, ...waits && { startWaiting: true } })(b); };
     return {
       title: t.key, tab: 'tasks', back: 'tasks', parts: ['otherTasks', 'computers', 'commands'],
       nodes: [
-        c && computerHead(c), h('h2', null, t.title), taskMeta(t), t.schedule && h('p.meta', null, t.schedule), controlNote(t.owner), asked(x => x.about === uid).map(commandCard),
+        c && computerHead(c), h('h2', null, t.title), taskMeta(t), waitsLine(t), t.schedule && h('p.meta', null, t.schedule), controlNote(t.owner), asked(x => x.about === uid).map(commandCard),
         d?.summary && h('p.lead', null, d.summary),
         t.agents.length > 0 && h('p.section', null, 'Agents'),
         t.agents.map(a => h(a.chatUid ? 'a.card' : 'div.card', { href: a.chatUid && '#pchat/' + a.chatUid }, h('span.dot.' + (a.tone || 'Idle'), null, a.text))),
@@ -765,7 +789,7 @@ const views = {
           return to === 'Cancelled' ? confirmButton('cancel ' + uid, '.bad', 'Cancelled', 'Tap again to cancel the task', go) : button('', columns[to], go);
         })),
         on && !running && h('p.section', null, closed(t) ? 'Reopen it with a new agent' : 'Start an agent on its prompt'),
-        on && !running && h('div.row', null, c.providers.map(p => confirmButton('launch ' + uid + p.id, '', p.name, 'Tap again to start ' + p.name, change('task.launch', { provider: p.id })))),
+        on && !running && h('div.row', null, c.providers.map(p => confirmButton('launch ' + uid + p.id, '', p.name, 'Tap again to start ' + p.name, launch(p.id)))),
         on && h('p.section', null, 'Task'),
         on && h('div.row', null, button('', t.pinned ? 'Unpin' : 'Pin', change('task.pin', { pinned: !t.pinned }, String(t.pinned))), button('', 'Rename', () => renameTask(t))),
         on && h('p.section', null, 'Priority'),

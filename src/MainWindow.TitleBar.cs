@@ -117,7 +117,7 @@ namespace SkreetOs
 
             // The task queue also stays out while you use it: a card's menu, a rename or a drag (MainWindow.Tasks.cs),
             // and for as long as it's pinned.
-            if (overLeft || railPinned || taskMenuOpen || renaming != null || taskDragging) railLastHover = now;
+            if (overLeft || railPinned || taskMenuOpen || pickingWaits || renaming != null || taskDragging) railLastHover = now;
             if (railPinned && !railShown) SetTaskRail(true);
             if (overLeft && !railShown) SetTaskRail(true);
             else if (!overLeft && railShown && now - railLastHover >= HideAfter) SetTaskRail(false);

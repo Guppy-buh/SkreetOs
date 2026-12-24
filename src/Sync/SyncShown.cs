@@ -57,12 +57,16 @@ namespace SkreetOs
                 return new($"{Provider(a.Provider)} · {what}{(doing != null ? " · " + doing : "")}", tone, Listed(a.ChatUid) ? Id(a.ChatUid.Value) : null);
             }
 
+            // By the task's lasting id, which may name one that isn't here: it comes later, or it's gone.
+            RemoteWaits Waits(SyncTask t, bool closed) => Closed(t) != closed || t.WaitsOn == null ? null : TaskDependencies.Line(t.WaitsOn.Select(u => ownTasks.GetValueOrDefault(u))
+                .OrderBy(o => o?.Key?.Length).ThenBy(o => o?.Key, StringComparer.Ordinal).Select(o => (o?.Key, o?.Status)));
+
             static bool Closed(SyncTask t) => t.Status is "Resolved" or "Cancelled";
             tasks.AddRange(ownTasks.Where(t => !Closed(t.Value)).OrderByDescending(t => t.Value.Pinned).ThenBy(t => t.Value.OrderKey, StringComparer.Ordinal)
                 .Concat(ownTasks.Where(t => Closed(t.Value)).OrderByDescending(t => t.Value.Closed ?? t.Value.Updated).Take(ClosedTasks))
                 .Select(t => new RemoteOtherTask(Id(t.Key), owner, t.Value.Key, t.Value.Title, t.Value.Status, t.Value.Priority, t.Value.Pinned,
                     projects.GetValueOrDefault(t.Value.ProjectUid)?.Name, t.Value.Branch, schedules.TryGetValue(t.Key, out var s) ? When(s) : null,
-                    agents.TryGetValue(t.Key, out var mine) ? mine.TakeLast(5).Select(Line).ToList() : new List<RemoteOtherAgent>(), Moves(t.Value.Status), t.Value.HasWorktree)));
+                    agents.TryGetValue(t.Key, out var mine) ? mine.TakeLast(5).Select(Line).ToList() : new List<RemoteOtherAgent>(), Moves(t.Value.Status), t.Value.HasWorktree, Waits(t.Value, false), Waits(t.Value, true))));
 
             var since = now - SyncReplica.KeepText;
             chats.AddRange(ownChats.Where(c => live.ContainsKey(c.Key) || c.Value.LastActive >= since).OrderByDescending(c => live.ContainsKey(c.Key)).ThenByDescending(c => c.Value.LastActive).Take(MostChats).Select(c =>

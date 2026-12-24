@@ -334,7 +334,7 @@ namespace SkreetOs
                 case "POST tasks * move": await Done(c, await host.MoveTask(number, Util.Str(body, "to"))); break;
                 case "POST tasks * worktree": await Done(c, await host.FixWorktree(number, Util.Str(body, "use"))); break;
                 case "GET worktree": await Send(c, 200, await host.WorktreeFor(c.Request.Query["folder"].ToString())); break;   // ?folder= one a new task may go in
-                case "POST tasks * launch": await Done(c, await host.LaunchTask(number, Util.Str(body, "provider"), prompt)); break;
+                case "POST tasks * launch": await Done(c, await host.LaunchTask(number, Util.Str(body, "provider"), prompt, Util.Bool(body, "startWaiting"))); break;
                 case "POST agents * messages":
                     await WithFiles(c, device, id, files, paths => host.SendToAgent(id, text ?? "", paths));
                     break;
@@ -561,7 +561,7 @@ namespace SkreetOs
         Task Done(HttpContext c, RemoteResult r)
         {
             Wake();
-            return r.Ok ? Send(c, 200, new { message = r.Message, agentId = r.AgentId, folder = r.Folder }) : Error(c, 409, r.Message);
+            return r.Ok ? Send(c, 200, new { message = r.Message, agentId = r.AgentId, folder = r.Folder }) : r.Waiting ? Send(c, 409, new { error = r.Message, waiting = true }) : Error(c, 409, r.Message);
         }
 
         // src\Web, embedded as "web/<file>". The service worker gets a hash of all of them as its cache's version.

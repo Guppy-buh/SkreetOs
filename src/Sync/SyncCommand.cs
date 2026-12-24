@@ -33,7 +33,8 @@ namespace SkreetOs
             new("approval.answer", null, null, false, false, new Arg("approval", Is.Line), new Arg("choice", Is.Choice)),
             new("orchestrator.send", Day, null, false, false, new Arg("text", Is.Text)),
             new("orchestrator.clear", null, null, false, false),   // forgets its chat for good, so only while you can see what it holds
-            new("task.launch", Day, "task", false, false, new Arg("task", Is.Id), new Arg("provider", Is.Provider, false)),
+            new("task.launch", Day, "task", false, false, new Arg("task", Is.Id), new Arg("provider", Is.Provider, false),
+                new Arg("startWaiting", Is.Flag, false)),   // the person saw that it waits on other tasks, and starts it anyway. Only sent then: an older version refuses what it doesn't know
             new("task.create", Week, "project", false, true, new Arg("project", Is.Id), new Arg("prompt", Is.Text), new Arg("title", Is.Line, false), new Arg("priority", Is.Priority, false),
                 new Arg("provider", Is.Provider, false), new Arg("launch", Is.Flag, false), new Arg("worktree", Is.Flag, false)),
             new("task.move", Week, "task", true, false, new Arg("task", Is.Id), new Arg("to", Is.Column)),

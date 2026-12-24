@@ -49,7 +49,7 @@ internal static class SyncTests
         Fields<SyncInstalledAgent>("id name");
         Fields<SyncComputer>("name platform version keyBlock installedAgents");
         Fields<SyncProject>("name prefix folder repo");
-        Fields<SyncTask>("projectUid key title summary prompt status priority pinned orderKey branch baseBranch hasWorktree created updated closed");
+        Fields<SyncTask>("projectUid key title summary prompt status priority pinned orderKey branch baseBranch hasWorktree created updated closed waitsOn");
         Fields<SyncAgent>("taskUid chatUid provider model effort permissionMode title activity updated");
         Fields<SyncSchedule>("taskUid nextTime repeat provider enabled");
         Fields<SyncNeed>("taskUid agent reason text created resolved");

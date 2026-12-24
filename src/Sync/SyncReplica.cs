@@ -16,9 +16,10 @@ namespace SkreetOs
     // them, and they send everything again, so a damaged file is thrown away. One lock around every call: any thread may use it.
     internal sealed class SyncReplica : IDisposable
     {
-        // Another number: the file is made again, except that 1 only lacks the chat text. The name and the profile_id of the stamp table stay
+        // Another number: the file is made again, except that 1 only lacks the chat text, and that 1 and 2 were written by a version that dropped
+        // what a task waits for: their records stay to look at, and are asked for again (AskAgain). The name and the profile_id of the stamp table stay
         // the same in every version, and so does application_id, or a later version couldn't tell whose file it is.
-        const int Schema = 2;
+        const int Schema = 3;
         const string Tables = """
             CREATE TABLE stamp(
               id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -203,7 +204,7 @@ namespace SkreetOs
             {
                 if (!IsKind(file, kind)) return false;
                 if (StampOf(file) != profileId) throw Refuse($"{file} holds copies from another {Profiles.Name(kind)} hub.");
-                return Look(file, "PRAGMA user_version").FirstOrDefault()?.Values.First() is "1" or "2";
+                return Look(file, "PRAGMA user_version").FirstOrDefault()?.Values.First() is "1" or "2" or "3";
             }
             catch (DamagedException) { return false; }
         }
@@ -262,8 +263,13 @@ namespace SkreetOs
                 opened.Exec("PRAGMA secure_delete=ON");    // what's deleted is overwritten too
                 opened.Exec("PRAGMA temp_store=MEMORY");   // VACUUM would put everything in a temporary file elsewhere
                 if (opened.Scalar("PRAGMA quick_check(1)") as string != "ok") throw new DamagedException("Damaged.");
-                if ((long)opened.Scalar("PRAGMA user_version") == 1)
-                    opened.InTransaction(() => { foreach (var sql in TextTables.Split(';')) opened.Exec(sql); return opened.Exec("PRAGMA user_version=" + Schema); });
+                if (opened.Scalar("PRAGMA user_version") is long version && version < Schema)
+                    opened.InTransaction(() =>
+                    {
+                        if (version == 1) foreach (var sql in TextTables.Split(';')) opened.Exec(sql);
+                        AskAgain(opened);
+                        return opened.Exec("PRAGMA user_version=" + Schema);
+                    });
                 if (opened.Exec(DropUnfinished) > 0) opened.Exec("UPDATE stamp SET unclean=1");
                 // Snapshots that were broken off.
                 if (opened.Scalar("SELECT 1 FROM staging LIMIT 1") != null)
@@ -272,6 +278,19 @@ namespace SkreetOs
             }
             finally { if (db == null) opened.Dispose(); }
             if ((long)db.Scalar("SELECT unclean FROM stamp") != 0) Clean();
+        }
+
+        // Each copy then ends at a change its owner doesn't know, so the owner sends everything again, also to whoever gets it from here. Until
+        // that's here, the records and the chat text stay as they are. The old change lines can't stay: they'd lead past this end.
+        static void AskAgain(SqliteDb db)
+        {
+            foreach (var row in db.Query("SELECT owner, rev FROM owners"))
+            {
+                var (owner, rev, change) = (row["owner"], row["rev"], SkreetStore.NewUid());
+                db.Exec("DELETE FROM lines WHERE owner=?", owner);
+                db.Exec("INSERT INTO lines(owner, rev, change_id, deleted, at) VALUES(?,?,?,0,?)", owner, rev, change, DateTime.UtcNow);
+                db.Exec("UPDATE owners SET change_id=?, seen_rev=rev, seen_change=?, copy=? WHERE owner=?", change, change, SkreetStore.NewUid(), owner);
+            }
         }
 
         // Every call goes through here: one at a time, and SQLite's failures become sentences. The inner exception has SQLite's words

@@ -99,7 +99,7 @@ namespace SkreetOs
                 var job = w.launches.Enqueue(new NewTaskRequest
                 {
                     TaskId = l.Task?.Id, Prompt = l.Prompt, Folder = l.Folder, Title = l.Title, Priority = l.Priority, Launch = true, Worktree = l.Worktree, OwedWorktree = l.Task != null, Provider = provider,
-                    Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc, Halted = c.Halted
+                    Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc, Halted = c.Halted, StartWaiting = l.StartWaiting
                 });
                 if (await job.Completion) return CommandEnd.Done("Started an agent on " + job.TaskKey);
                 var why = (job.Error ?? "It couldn't be started").TrimEnd('.') + ".";

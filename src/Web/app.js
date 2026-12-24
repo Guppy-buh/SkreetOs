@@ -15,6 +15,7 @@ let chat = null, detail = null;   // the open agent's messages, the open task's 
 let copy = null, copyDetail = null, planning = null;   // the same of another computer, and its orchestrator's messages
 let hub = false;                  // the page of a hub: signs in with a header
 let changes = null, diff = null;  // a task's changed files, one file's diff
+let file = null, place = null;    // a file of a chat, and where you were in that chat when you opened it
 const tabKeys = [...$('tabs').querySelectorAll('a')];   // the sections, in order
 const sections = mobileNav($('tabs'), $('fab'), $('fab-backdrop'), composer);   // a phone's way between the sections, instead of the sidebar
 sideBar($('tabs'));   // a computer's: icons that slide in from the right edge
@@ -165,25 +166,47 @@ const agoText = at => { const e = h('span', { title: time(at) }, ago(at)); e.dat
 const folderName = f => (f || '').split(/[\\/]/).filter(Boolean).pop() || f;
 
 // ---------------- markdown, as far as chats need it ----------------
-function inline(text) {
-  const out = [], re = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>")\]]+)/g;
+// link: for a file (files.js), its page's address, or null when it can't be shown. Without it files stay text.
+function inline(text, link) {
+  const out = [], re = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>")\]]+)|\[([^\[\]\n]+)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/g;
   let at = 0, m;
   while ((m = re.exec(text))) {
-    out.push(text.slice(at, m.index));
-    if (m[1]) out.push(h('code', null, m[1]));
-    else if (m[2]) out.push(h('strong', null, m[2]));
+    out.push(...withFiles(text.slice(at, m.index), link));
+    if (m[1]) out.push(fileLink(link, fileRef(m[1]), h('code', null, m[1])) || h('code', null, m[1]));
+    else if (m[2]) out.push(h('strong', null, withFiles(m[2], link)));
+    else if (m[7]) {
+      const a = fileLink(link, linkedFile(m[7]), m[6].replace(/`/g, ''));
+      if (!a) { out.push('['); at = re.lastIndex = m.index + 1; continue; }   // no file: read on inside it, as any other text
+      out.push(a);
+    }
     else out.push(h('a', { href: m[4] || m[5], target: '_blank', rel: 'noopener noreferrer' }, m[3] || m[5]));
     at = re.lastIndex;
   }
-  out.push(text.slice(at));
+  out.push(...withFiles(text.slice(at), link));
   return out;
 }
 
-function markdown(text) {
+function fileLink(link, f, label) {
+  const href = link && f && link(f);
+  return href ? h('a.file-link', { href, onclick: () => { place = { key: view.key, top: main.scrollTop }; } }, label) : null;
+}
+
+function withFiles(text, link) {
+  if (!link) return [text];
+  const out = [];
+  let at = 0;
+  for (const f of fileRefs(text)) {
+    const a = fileLink(link, f, text.substr(f.at, f.length));
+    if (a) { out.push(text.slice(at, f.at), a); at = f.at + f.length; }
+  }
+  return [...out, text.slice(at)];
+}
+
+function markdown(text, link) {
   const root = h('div.md'), lines = (text || '').replace(/\r/g, '').split('\n');
   let para = [], list = null;
   const flush = () => {
-    if (para.length) root.append(h('p', null, para.flatMap((l, i) => i ? [h('br'), ...inline(l)] : inline(l))));
+    if (para.length) root.append(h('p', null, para.flatMap((l, i) => i ? [h('br'), ...inline(l, link)] : inline(l, link))));
     para = []; list = null;
   };
   for (let i = 0; i < lines.length; i++) {
@@ -199,11 +222,11 @@ function markdown(text) {
       const rows = [l];
       while (i + 1 < lines.length && /^\s*\|/.test(lines[i + 1])) rows.push(lines[++i]);
       root.append(h('pre', null, rows.join('\n')));
-    } else if ((m = l.match(/^#{1,6}\s+(.*)/))) { flush(); root.append(h('h3', null, inline(m[1]))); }
+    } else if ((m = l.match(/^#{1,6}\s+(.*)/))) { flush(); root.append(h('h3', null, inline(m[1], link))); }
     else if ((m = l.match(/^\s*(?:[-*+]|(\d+)[.)])\s+(.*)/))) {
       const tag = m[1] ? 'ol' : 'ul';
       if (!list || list.localName !== tag) { flush(); list = h(tag, m[1] ? { start: +m[1] } : null); root.append(list); }
-      list.append(h('li', null, inline(m[2])));
+      list.append(h('li', null, inline(m[2], link)));
     } else if (!l.trim()) { if (para.length) flush(); }
     else { if (list) flush(); para.push(l); }
   }
@@ -236,7 +259,7 @@ function approvalCard(p) {
       p.canStop && button('.bad', 'Deny and stop', answer('stop'))));
 }
 
-function message(m) {
+function message(m, link) {
   if (m.role === 'action') return h('p.msg.action' + (m.text.startsWith('✗') ? '.failed' : ''), null, m.text);
   if (m.role === 'user') {   // attached files show as names: their folder on the PC means nothing here
     const [, text, files] = m.text.match(/^([^]*?)\n\nAttached files:\n((?:- .+(?:\n|$))+)$/) || [null, m.text, ''];
@@ -244,7 +267,7 @@ function message(m) {
       files.split('\n').filter(Boolean).map(f => h('div.sent', null, '📎 ' + folderName(f.slice(2)))));
   }
   const who = m.who || (m.role === 'watch' ? 'Watching' : 'Orchestrator');
-  return h('div.msg', null, h('div.meta', null, h('span', null, who), h('span', null, time(m.atUtc))), m.text && markdown(m.text),
+  return h('div.msg', null, h('div.meta', null, h('span', null, who), h('span', null, time(m.atUtc))), m.text && markdown(m.text, link),
     m.tools?.length > 0 && h('details.tools', null, h('summary', null, m.tools.length === 1 ? m.tools[0].slice(0, 80) : m.tools.length + ' tool calls'), h('pre.wrap', null, m.tools.join('\n'))));
 }
 
@@ -296,6 +319,20 @@ function updateCard(u) {
     h('div.usage-row', null, h('span', null, 'Last update check'), u.checkedUtc ? agoText(u.checkedUtc) : h('span', null, 'none yet')),
     h('div.usage-row', null, h('span', null, 'Updates'), h('span' + ({ Failed: '.dot.Error', Building: '.dot.Working' }[u.state] || ''), null, u.label)),
     u.detail && h('p.usage-note', null, u.detail));
+}
+
+// ---------------- a file an agent named ----------------
+// The page of its chat's links: which can be shown is asked once the messages are drawn (fileBook).
+function chatFiles(a) {
+  const want = chat;
+  want.files ||= fileBook(paths => api(`agents/${a.id}/links`, { paths }), () => chat === want && view.name === 'agent' && redraw());
+  return f => want.files.has(f.path) ? fileHash(a.id, f) : null;
+}
+
+async function loadFile(arg) {
+  const want = file = { arg }, f = fileAt(arg);
+  try { want.data = await api(`agents/${encodeURIComponent(f.chat)}/file?path=${encodeURIComponent(f.path)}&line=${f.line}`); } catch (e) { want.problem = e.message; }
+  if (file === want && view.name === 'file') redraw();
 }
 
 // ---------------- usage ----------------
@@ -761,7 +798,8 @@ const views = {
         !a.rev && h('p.empty', null, !c?.chatText ? `${nameOf(a.owner)} doesn't copy its chat messages. To see them here, turn it on there: Settings → Connections → SkreetOs hub → Also copy chat messages.` : 'No messages of this chat were copied yet.'),
         a.rev && copy.earlier && h('div.row.middle', null, button('', 'Show earlier messages', loadEarlier)),
         a.rev && copy.first > 0 && !copy.earlier && h('p.none', null, 'Older messages are only on that computer.'),
-        a.rev && (copy.messages?.map(message) ?? (copy.problem ? h('p.empty', null, copy.problem) : spinner())),
+        a.rev && (copy.messages?.map(m => message(m)) ?? (copy.problem ? h('p.empty', null, copy.problem) : spinner())),
+        a.rev && copy.messages?.some(m => m.role !== 'user' && fileRefs(m.text).length) && h('p.note', null, `The files named here are on ${nameOf(a.owner)}. They can't be opened on this page.`),
         a.rev && copy.messages && copy.problem && h('p.note', null, 'The newest messages couldn’t be loaded: ' + copy.problem),
         state.otherApprovals.filter(p => p.chatUid === uid).map(copiedApproval),
         asked(x => x.about === uid).map(commandCard),
@@ -784,7 +822,7 @@ const views = {
       nodes: [
         planBar(uid, clearOther(c)),
         computerHead(c), controlNote(uid),
-        planning.messages?.map(message) ?? (planning.problem ? h('p.empty', null, planning.problem) : spinner()),
+        planning.messages?.map(m => message(m)) ?? (planning.problem ? h('p.empty', null, planning.problem) : spinner()),
         planning.messages?.length === 0 && !c.orchestratorBusy && h('p.empty', null, 'Nothing was said to it yet.'),
         c.online && c.orchestratorBusy && h('p.meta', null, h('span.dot.Working', null, 'Thinking…')),
         asked(x => x.owner === uid && x.command.startsWith('orchestrator.')).map(commandCard)
@@ -826,6 +864,28 @@ const views = {
         d?.note && h('p.empty', null, d.note),
         d && !d.lines.length && !d.note && !d.more && h('p.empty', null, 'No line changes to show.'),
         diff.problem ? h('p.problem', { role: 'alert' }, diff.problem) : !d && spinner()
+      ]
+    };
+  },
+
+  // A text file of a chat's folder, read-only, at the line the agent named. A long one comes in parts.
+  file(arg) {
+    if (file?.arg !== arg) loadFile(arg);
+    const want = file, d = want.data, at = fileAt(arg), last = d && d.first + d.lines.length - 1;
+    const part = (label, line) => h('div.row.middle', null, button('', label, () => location.replace(fileHash(at.chat, { path: at.path, line }))));
+    const rows = d && h('div.diff.code', null, d.lines.map((l, i) => h('div' + (d.first + i === d.line ? '.at' : ''), { 'data-line': d.first + i }, l || ' ')));
+    rows?.style.setProperty('--digits', String(last).length);
+    return {
+      title: at.path.split(/[\\/]/).filter(Boolean).pop() || 'File', tab: 'agents', back: 'agent/' + at.chat, parts: [],
+      drawn: () => { if (d && !want.shown) { want.shown = true; main.querySelector('.code .at')?.scrollIntoView({ block: 'center' }); } },
+      nodes: [
+        h('p.meta.mono.path', null, d?.path || at.path),
+        d && h('p.meta', null, d.lines.length < d.total ? `Lines ${d.first}–${last} of ${d.total}` : d.total === 1 ? '1 line' : d.total + ' lines', ' · read-only'),
+        d?.first > 1 && part('Show earlier lines', d.first - 1),
+        d?.lines.length > 0 && rows,
+        d && last < d.total && part('Show later lines', last + 1),
+        d?.total === 0 && h('p.empty', null, 'This file is empty.'),
+        want.problem ? h('p.problem', { role: 'alert' }, want.problem) : !d && spinner()
       ]
     };
   },
@@ -929,7 +989,8 @@ const views = {
     started = null;
     if (chat?.id !== id) chat = { id };
     if (chat.rev !== a.rev) loadChat(a);
-    const working = a.tone === 'Working' || a.tone === 'NeedsYou';
+    const working = a.tone === 'Working' || a.tone === 'NeedsYou', link = chatFiles(a), messages = chat.messages?.map(m => message(m, link));
+    chat.files.look();
     return {
       title: a.name, tab: 'agents', back: 'agents', parts: ['agents', 'approvals'], follow: true,
       composer: { hint: working ? 'Queue a message for after this turn' : 'Message ' + a.name, attach: id, send: (text, files) => act($('send'), `agents/${id}/messages`, { text, files }) },
@@ -937,7 +998,7 @@ const views = {
         h('div.meta', null, h('span.dot.' + a.tone, null, a.state), h('span', null, a.tool), h('span', null, folderName(a.folder)),
           a.taskId && h('a.mono', { href: '#task/' + a.taskId }, a.taskKey || 'Task')),
         chat.messages?.length === 0 && h('p.empty', null, 'A new chat. Send the first message below.'),
-        chat.messages?.map(message) ?? (chat.problem ? h('p.problem', { role: 'alert' }, "Couldn't load this chat: " + chat.problem) : spinner()),
+        messages ?? (chat.problem ? h('p.problem', { role: 'alert' }, "Couldn't load this chat: " + chat.problem) : spinner()),
         chat.messages && chat.problem && h('p.note', null, 'The newest messages couldn’t be loaded: ' + chat.problem),
         state.approvals.filter(p => p.agentId === id).map(approvalCard),
         working && h('p.meta', null, h('span', null, a.activity), a.queued > 0 && h('span', null, a.queued + ' queued')),
@@ -981,7 +1042,7 @@ const views = {
       composer: { hint: 'What do you want done?', busy: o.busy, send: text => act($('send'), 'orchestrator', { text }) },
       nodes: [
         planBar(ownUid(), clearOwn(o)),
-        o.messages.map(message),
+        o.messages.map(m => message(m)),
         o.busy && h('p.meta', null, h('span.dot.Working', null, 'Thinking…')),
         !o.messages.length && !o.busy && (loaded ? h('p.empty', null, 'Describe what you want done. It files the tasks, starts the agents and keeps track.') : spinner())
       ]
@@ -1058,7 +1119,7 @@ function draw() {
   if (!paired) { if (name !== 'pair') [name, rest] = ['pair', []]; }
   else if (name === 'pair' || !Object.hasOwn(views, name)) name = 'agents';   // the page it opens on
   const arg = rest.join('/'), key = name + '/' + arg, same = view.key === key;
-  if (!same) { detail = diff = copyDetail = null; readNow = null; if (changes) changes.stale = true; if (usage) usage.stale = true; }   // read again each time they're opened
+  if (!same) { detail = diff = copyDetail = file = null; readNow = null; if (changes) changes.stale = true; if (usage) usage.stale = true; }   // read again each time they're opened
   const next = views[name](arg);
   const stick = next.follow && (!same || main.scrollHeight - main.scrollTop - main.clientHeight < 80), top = main.scrollTop;
   const open = same ? [...main.querySelectorAll('details')].map(d => d.open) : [];
@@ -1089,10 +1150,13 @@ function draw() {
     $('attach').hidden = !next.composer.attach;
     if (!same) { box.value = drafts[view.draft] || ''; grow(); }
   }
-  const to = stick ? main.scrollHeight - main.clientHeight : same ? top : 0;
+  const back = !same && place?.key === key ? place.top : null;   // from a file to where its link is
+  if (!same && name !== 'file') place = null;
+  const to = back ?? (stick ? main.scrollHeight - main.clientHeight : same ? top : 0);
   if (Math.abs(main.scrollTop - to) > 1) main.scrollTop = to;
   if (!same && paired) main.focus({ preventScroll: true });
   sections.place();   // above the composer, if it came
+  next.drawn?.();
   tick();
 }
 

@@ -312,6 +312,15 @@ namespace SkreetOs
                     else await Error(c, 404, "That chat isn't one of the task's any more.");
                     break;
                 case "GET agents * messages": await Found(c, await host.AgentMessages(id)); break;
+                case "GET agents * file":   // ?path= as its chat named it, &line=. What may be shown: RemoteFiles.cs
+                case "POST agents * links":   // {paths}: which of them can be shown
+                    if (await host.AgentFolders(id) is not RemoteFolders of) { await Found(c, null); break; }
+                    if (post) { var named = Strings(body, "paths"); await Send(c, 200, new { paths = await Task.Run(() => RemoteFiles.Openable(of, named)) }); break; }
+                    int.TryParse(c.Request.Query["line"], out var line);
+                    string wanted = c.Request.Query["path"];
+                    var (shown, status, problem) = await Task.Run(() => RemoteFiles.Read(of, wanted, line));
+                    if (shown != null) await Send(c, 200, shown); else await Error(c, status, problem);
+                    break;
                 case "POST unpair":
                     auth.Remove(device);
                     if (hubProfile == null) c.Response.Cookies.Delete(CookieName(c), Cookie(c));

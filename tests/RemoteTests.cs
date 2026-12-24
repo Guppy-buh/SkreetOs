@@ -197,7 +197,7 @@ internal static class RemoteTests
         try
         {
             // The app's own files: no pairing needed, and nothing private in them.
-            foreach (var (path, type) in new[] { ("/", "text/html"), ("/app.js", "text/javascript"), ("/uploads.js", "text/javascript"), ("/usage.js", "text/javascript"), ("/style.css", "text/css"), ("/sw.js", "text/javascript"),
+            foreach (var (path, type) in new[] { ("/", "text/html"), ("/app.js", "text/javascript"), ("/uploads.js", "text/javascript"), ("/usage.js", "text/javascript"), ("/files.js", "text/javascript"), ("/style.css", "text/css"), ("/sw.js", "text/javascript"),
                                                  ("/manifest.webmanifest", "application/manifest+json"), ("/apple-touch-icon.png", "image/png"), ("/icon-512.png", "image/png") })
             {
                 var a = await Ask(path);
@@ -213,8 +213,8 @@ internal static class RemoteTests
                     await Expect(200, "Manifest icon", icon.GetProperty("src").GetString());
 
             // Nothing without pairing.
-            foreach (var path in new[] { "state", "events", "usage", "tasks/1", "tasks/1/changes", "tasks/1/diff?file=0123456789abcdef", "agents/a-1/messages", "nonsense" }) await Expect(401, "Unpaired GET " + path, "/api/" + path);
-            foreach (var path in new[] { "tasks", "projects", "tasks/1/move", "tasks/1/launch", "agents/a-1/messages", "agents/a-1/files", "agents/a-1/discard", "agents/a-1/stop", "orchestrator", "orchestrator/clear", "needs/5/done", "approvals/ap1", "unpair" })
+            foreach (var path in new[] { "state", "events", "usage", "tasks/1", "tasks/1/changes", "tasks/1/diff?file=0123456789abcdef", "agents/a-1/messages", "agents/a-1/file?path=a.txt", "nonsense" }) await Expect(401, "Unpaired GET " + path, "/api/" + path);
+            foreach (var path in new[] { "tasks", "projects", "tasks/1/move", "tasks/1/launch", "agents/a-1/messages", "agents/a-1/files", "agents/a-1/links", "agents/a-1/discard", "agents/a-1/stop", "orchestrator", "orchestrator/clear", "needs/5/done", "approvals/ap1", "unpair" })
                 await Expect(401, "Unpaired POST " + path, "/api/" + path, new { text = "hi" }, r => { if (path.EndsWith("/files")) r.Content = Bytes(new byte[10]); });
             Check(!Directory.Exists(folder), "An unpaired phone writes nothing");
             Check((await Ask("/api/session")).Body.Contains("false") && host.Calls.Count == 0, "Nothing reached SkreetOs");
@@ -565,6 +565,8 @@ internal static class RemoteTests
             : Task.FromResult(id == 1 ? new RemoteTaskDetail(1, Prompt, null, "C:\\x") : null);
         public Task<RemoteChanges> TaskChanges(long id) => Task.FromResult(RemoteDiffs.List(Reviewed.FirstOrDefault(t => t.Id == id)));
         public Task<RemoteDiff> TaskDiff(long id, string file) => Task.FromResult(RemoteDiffs.Diff(Reviewed.FirstOrDefault(t => t.Id == id), file));
+        public readonly Dictionary<string, RemoteFolders> Folders = new();   // agents whose files can be asked for (FileLinkViewTests)
+        public Task<RemoteFolders> AgentFolders(string id) => Task.FromResult(Folders.GetValueOrDefault(id));
         public Task<IReadOnlyList<RemoteMessage>> AgentMessages(string id) =>
             Task.FromResult<IReadOnlyList<RemoteMessage>>(id == "a-1" ? new[] { new RemoteMessage("agent", "Claude", "Hello", null, null) } : null);
         public Task<RemoteResult> CreateTask(RemoteNewTask t) { Files = t.Files; return Did($"create {t.Title}|{t.Prompt}|{t.Folder}|{t.Priority}|{t.Provider}|{t.Launch}|{t.Worktree}"); }

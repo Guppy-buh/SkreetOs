@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const read = name => readFileSync(new URL('../../src/Web/' + name, import.meta.url), 'utf8');
+const read = name => readFileSync(new URL('../../src/Web/' + name, import.meta.url), 'utf8').replace(/\r\n/g, '\n');   // a Windows checkout may have CRLF
 const html = read('index.html'), app = read('app.js');
 
 const tabs = html.slice(html.indexOf('<nav id="tabs"'), html.indexOf('</nav>'));

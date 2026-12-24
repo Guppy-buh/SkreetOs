@@ -2,7 +2,7 @@ using System.Windows.Threading;
 using SkreetOs;
 
 // A real chat pane keeps its chat's lasting id (ChatPane.Chats.cs). Never shown, no CLI started, scratch database only. Makes the
-// process's one WPF application, so it runs last.
+// process's one WPF application, so it runs last; other checks that need one run on its thread (also).
 static class ChatPaneIdTests
 {
     static void Check(bool condition, string message)
@@ -10,10 +10,10 @@ static class ChatPaneIdTests
         if (!condition) throw new InvalidOperationException("Chat pane ids: " + message);
     }
 
-    public static void Run(string temp)
+    public static void Run(string temp, Action also = null)
     {
         Exception error = null;
-        var thread = new Thread(() => { try { Panes(temp); } catch (Exception ex) { error = ex; } });
+        var thread = new Thread(() => { try { Panes(temp); also?.Invoke(); } catch (Exception ex) { error = ex; } });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();

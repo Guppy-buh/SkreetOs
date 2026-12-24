@@ -33,6 +33,7 @@ Built with WPF on .NET 10.
 - **Helper models** add a short live status line to the pane header. They are small calls with no tools: Claude Haiku, Codex at low effort, or Gemini Flash-Lite. Under **Settings → Context → Helper models** you choose the order they're tried in and turn each one on or off. One that hits a usage limit or needs you to sign in is skipped for 10 minutes.
 - **Pane size:** Ctrl+mouse wheel resizes one pane (60–200%) and Ctrl+Shift+wheel resizes all of them. Ctrl+0 / Ctrl+Shift+0 reset the size, and Ctrl+plus/minus step it. Each pane remembers its size.
 - Each pane stays scrolled to the newest message, including after a resize or reopening it.
+- **Files in a chat are links:** a file an agent names, such as `src\Foo.cs:42`, is clickable when it exists, in backticks and in plain text. If the chat's task changed it, it opens on the **Review** page at that line. Otherwise it opens in its usual program, at the line if that's an editor SkreetOs knows (VS Code and its relatives, Notepad++, Sublime Text, Zed, JetBrains). SkreetOs asks before opening anything outside the chat's folder or worktree. Programs and scripts are shown in Explorer, never run, and network shares aren't opened.
 - **Secret warning:** if a message, an orchestrator request or a task prompt looks like it contains a key or password, SkreetOs asks before sending it: **Edit** or **Send anyway**. Only a masked form is shown. Messages from the phone are checked too.
 - **Ctrl+Shift+J** (or Ctrl+K → **Next agent that needs you**) goes to the next pane with an error, a permission request or an unread reply, most urgent first. Press it again for the one after. If no pane needs you, it opens the status bar's list.
 
@@ -102,6 +103,7 @@ A **Codex** chat set to **Can edit in folder** never shows these cards, in Perso
 ### Your phone, through the hub
 - The hub's phone page: the task queue, agents and their chats, **Needs you**, live approvals, the orchestrator and **Usage** (plan limits and tokens, and each PC's as it last sent it). You can create, start and move tasks, message or stop agents, and answer approvals, on the hub and on each PC that allowed it. It updates live and reconnects by itself.
 - **Photos, videos and files:** in an agent's chat, tap **+** to pick from your photo library, take a photo or video, or choose files. Up to 20 per message and 2 GB each, with thumbnails, upload progress and **Retry**.
+- **Files an agent names** in a chat of the hub itself open as read-only text, at the line it named. Only text files in that chat's own folder or worktree are shown: no `.git`, no `.env`, keys or other likely secrets, nothing over 1 MB. Chats of your PCs say that their files can't be opened there.
 - **Review changes** on a task with its own worktree shows its changed files, their +/− counts and a coloured diff. It's read-only: merging and discarding stay on the PC.
 - **New task** ticks the worktree box for git folders on the hub, as on the PC. For a project on another computer the page can't tell, so there you tick it yourself. If a hub task's worktree folder is missing, its page offers to restore it or to use the project folder.
 - A PC does nothing from the phone until you click **Allow control from my phone** on its hub card (**Settings → Connections → SkreetOs hub**). Setup: [docs/LINUX.md](docs/LINUX.md#always-on-steam-machine-hub-skr-023). The short version, what each connection status means and what to check when the phone or a PC can't reach the hub: [docs/phone-hub-setup.md](docs/phone-hub-setup.md).
@@ -192,7 +194,7 @@ SkreetOs/
 │  ├─ HookGuard.cs      Verifies and installs the hook executable
 │  ├─ StatusPipe.cs     Named-pipe server that receives hook events
 │  ├─ Cat/              The pixel cat: CatSprite (art and colors), CatBrain (what it does), CatLayer (the overlay)
-│  ├─ Remote/           The phone web server (used by Linux and the hub), pairing, network rules, uploads and task diffs
+│  ├─ Remote/           The phone web server (used by Linux and the hub), pairing, network rules, uploads, task diffs and the files a chat names
 │  ├─ Sync/             The SkreetOs hub: pairing, the rules that refuse the wrong one, and the copies of records
 │  ├─ Web/              The phone web app (plain HTML, CSS and JavaScript), served by Linux and the hub
 │  └─ Terminal/         ConPTY, VT parser and terminal view

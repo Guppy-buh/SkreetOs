@@ -153,12 +153,14 @@ namespace SkreetOs
         void RenderInlines(ContainerInline source, InlineCollection output, bool insideLink = false)
         {
             var text = new System.Text.StringBuilder();   // Markdig cuts a_b.cs into pieces
+            var escapes = new System.Collections.Generic.HashSet<int>();   // where it took a backslash: src\.github\a.yml is a path all the same
             foreach (var token in source)
             {
                 if (token is LiteralInline literal)
                 {
+                    if (literal.IsFirstCharacterEscaped) { escapes.Add(text.Length); text.Append('\\'); }
                     text.Append(literal.Content.ToString());
-                    if (token.NextSibling is not LiteralInline) { AddText(text.ToString(), output, insideLink); text.Clear(); }
+                    if (token.NextSibling is not LiteralInline) { AddText(text.ToString(), escapes, output, insideLink); text.Clear(); escapes.Clear(); }
                     continue;
                 }
                 switch (token)
@@ -206,23 +208,25 @@ namespace SkreetOs
             return path;
         }
 
-        void AddText(string text, InlineCollection output, bool insideLink)
+        // escapes: backslashes in text that Markdown means as an escape. They show only in a file's name.
+        void AddText(string text, System.Collections.Generic.HashSet<int> escapes, InlineCollection output, bool insideLink)
         {
             int at = 0;
+            void Plain(int to) { if (string.Concat(text.Substring(at, to - at).Where((_, i) => !escapes.Contains(at + i))) is { Length: > 0 } words) output.Add(new Run(words)); }
             if (!insideLink && !Elsewhere)
                 foreach (var f in FileRefs.Find(text))
                 {
                     if (Existing(f) is not string path) continue;
-                    if (f.Start > at) output.Add(new Run(text.Substring(at, f.Start - at)));
+                    Plain(f.Start);
                     output.Add(LocalLink.Create(path, f.Line, Project, LinkColor, new Run(text.Substring(f.Start, f.Length))));
                     at = f.Start + f.Length;
                 }
-            if (at < text.Length) output.Add(new Run(text.Substring(at)));
+            Plain(text.Length);
         }
 
         Span MakeLink(string target)
         {
-            if (!Elsewhere && LocalLink.Resolve(target, Project, out int line) is string path)
+            if (!Elsewhere && LocalLink.Linked(target, Project, out int line) is string path)
                 return LocalLink.Create(path, line, Project, LinkColor);
             if (!Uri.TryCreate(target, UriKind.Absolute, out var uri) ||
                 (uri.Scheme != "https" && uri.Scheme != "http") || string.IsNullOrEmpty(uri.Host))

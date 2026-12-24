@@ -160,7 +160,7 @@ namespace SkreetOs
                         if (TaskWorktrees.Problem(t) is string gone) return "✗ " + gone;
                         var job = await SubmitTask(new NewTaskRequest
                         {
-                            TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder, Worktree = launches.OwesWorktree(t.Id),
+                            TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder, OwedWorktree = true,
                             Launch = true, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
                         });
                         return job.State == LaunchState.Done ? $"✓ Started an agent on {t.Key}" : $"✗ Couldn't start an agent on {t.Key}: {job.Error}";
@@ -201,7 +201,16 @@ namespace SkreetOs
                         // Not SkreetStore.Try: that drops a failed write, and the orchestrator would then report ✓ for nothing.
                         if (SkreetStore.Shared is not SkreetStore store) return "✗ The task database is unavailable";
                         if (TaskWorktrees.Problem(t) is string gone) return "✗ Not scheduled: " + gone;
-                        if (launches.OwesWorktree(t.Id)) return $"✗ Not scheduled: {t.Key}'s worktree couldn't be made yet. Start an agent on it first.";
+                        if (launches.OwesWorktree(t.Id))
+                        {
+                            // Its worktree is made first, then the schedule.
+                            var job = await SubmitTask(new NewTaskRequest
+                            {
+                                TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder, OwedWorktree = true,
+                                Launch = true, StartUtc = utc, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
+                            });
+                            return job.State == LaunchState.Done ? $"✓ {t.Key} scheduled for {when:ddd d MMM HH:mm}" : $"✗ Not scheduled: {job.Error}";
+                        }
                         if (!string.IsNullOrWhiteSpace(a.Prompt)) store.SetPrompt(t.Id, a.Prompt);
                         store.AddSchedule(t.Id, utc, "none", provider, prefs.Model, prefs.Effort, prefs.Permission);
                         RefreshTasks();

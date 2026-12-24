@@ -786,6 +786,51 @@ async Task Worktrees()
         turn.End.SetResult(0);
         await Idle();
         Check(turns.Count == 0 && await loop.Do(() => host.Agents.Any(a => a.Chat.Messages[^1].Text.Contains("And then"))), "It never went out, and says so");
+
+        // A worktree that can't be made is still owed after a restart, whoever starts the agent, and for a schedule that was there already.
+        var good = Git.WorktreeRoot;
+        Git.WorktreeRoot = Path.Combine(repo, "a.txt", "trees");   // a file is in the way
+        Check(!(await New("Owed", repo, true)).Ok && Titled("Owed").Worktree == null, "It can't be made");
+        host = await loop.Do(() => new WebHost(services));   // SkreetOs started again
+        remote = host;
+        var owed = Titled("Owed");
+        Check(!(await remote.LaunchTask(owed.Id, "claude", null)).Ok && turns.Count == 0, "No agent in the project folder");
+        said = await Do(new(OrchestratorActions.LaunchAgent, owed.Key, Prompt: "Go"));
+        Check(said.StartsWith("✗") && turns.Count == 0, "nor from the orchestrator: " + said);
+        store.AddSchedule(owed.Id, DateTime.UtcNow.AddMinutes(-1), "none", "claude", null, null, null);
+        await loop.Do(() => { due.Invoke(host, null); return 0; });
+        Check(turns.Count == 0 && Titled("Owed").NextSchedule?.FireUtc > DateTime.UtcNow.AddMinutes(3), "nor from a schedule, which is kept");
+        store.CancelSchedules(owed.Id);
+        Git.WorktreeRoot = good;
+        Check((await remote.LaunchTask(owed.Id, "claude", null)).Ok, "Now it can");
+        turn = Next();
+        Check(turn.Folder == Titled("Owed").Worktree && Under(turn.Folder, Git.WorktreeRoot), "and its agent works in it: " + turn.Folder);
+        turn.End.SetResult(0);
+        await Idle();
+
+        // Asked for from another computer, for later: the first agent gets it.
+        var orders = new SyncCommands(store, host, me, () => yes, Folder("hub phone files 2"));
+        orders.Ended += (id, end) => ends[id] = end;
+        async Task<CommandEnd> Order(string command, object wants)
+        {
+            var row = new CommandRow(0, SkreetStore.NewUid(), me, command, null, null, false, yes, CommandState.Delivered, null, DateTime.UtcNow, DateTime.UtcNow.AddHours(1), null);
+            orders.Take(JsonSerializer.SerializeToElement(SyncCommand.Wire("p", row, JsonSerializer.Serialize(wants), null, Array.Empty<SyncFile>(), TimeSpan.FromHours(1)), JsonSerializerOptions.Web), new CommandLine((_, _) => throw new FileNotFoundException(), default));
+            await Until(() => ends.ContainsKey(row.Id), command);
+            return ends[row.Id];
+        }
+        string UidOf(string table, long id) => (string)store.Db.Scalar($"SELECT uid FROM {table} WHERE id=?", id);
+        var inRepo = UidOf("projects", store.ProjectFor(repo));
+        foreach (var own in new[] { true, false })
+        {
+            var title = "From afar " + own;
+            Check((await Order("task.create", new { project = inRepo, prompt = "p", title, worktree = own })).State == CommandState.Done && Titled(title).Worktree == null, "Filed for later");
+            var begun = Order("task.launch", new { task = UidOf("tasks", Titled(title).Id) });
+            turn = Next();
+            Check(own ? turn.Folder == Titled(title).Worktree && turn.Folder != repo : turn.Folder == Titled(title).ProjectFolder && Titled(title).Worktree == null, $"Asked for: {own}, works in {turn.Folder}");
+            turn.End.SetResult(0);
+            Check((await begun).State == CommandState.Done, "started");
+            await Idle();
+        }
         Check(File.ReadAllText(Path.Combine(repo, "a.txt")) == "one\n", "Your checkout isn't touched");
     }
     finally { stop.Cancel(); (WorktreeArchive.Root, Git.WorktreeRoot) = (oldRoot, oldTrees); }

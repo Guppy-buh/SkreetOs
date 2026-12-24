@@ -281,6 +281,7 @@ namespace SkreetOs
             bool launch = LaunchCheck.IsChecked == true || target != null;
             if (MissingWorktree(target) is string gone) { ShowProblem(gone); return; }
             if (launch && !KnowsWorktree()) { ShowProblem("Still checking whether that folder can have a worktree. Try again in a moment."); return; }
+            if (!launch) KnowsWorktree();   // for its first agent, later
             DateTime? start = null;
             if (launch && WhenBox.SelectedIndex == 1)
             {
@@ -306,6 +307,7 @@ namespace SkreetOs
                 Permission = (PermissionBox.SelectedItem as ComboBoxItem)?.Tag as string,
                 StartUtc = start, Repeat = start != null ? (RepeatBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "none" : "none",
                 Worktree = launch && WorktreeCheck.IsChecked == true && target?.Worktree == null,
+                WorktreeLater = !launch && WorktreeCheck.IsChecked == true,
                 UseProjectFolder = forTask != null && ProjectCheck.IsChecked == true,
                 RestoreArchive = RestoreCheck.IsChecked == true ? archive?.Path : null
             };

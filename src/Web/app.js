@@ -1336,7 +1336,7 @@ function worktreeBox(d) {
   const show = () => {
     tick.disabled = !!known && !known.can;
     tick.checked = known ? known.can && (d.worktree ?? true) : !!d.worktree;
-    why.textContent = known && !known.can ? known.problem : '';
+    why.textContent = known?.problem || '';
     why.hidden = !why.textContent;
   };
   const look = (wait = 0) => {

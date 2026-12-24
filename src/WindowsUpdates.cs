@@ -55,7 +55,7 @@ internal static class WindowsUpdates
             if (sha == null) { report.Set(UpdateState.UpToDate); return incompatible; }
             if (ready()) { report.Set(UpdateState.Ready); return incompatible; }
             var script = Path.Combine(source, "build.ps1");
-            if (!File.ReadAllText(script).Contains("$StageFor", StringComparison.Ordinal))
+            if (!File.Exists(script) || !File.ReadAllText(script).Contains("$StageFor", StringComparison.Ordinal))
             {
                 report.Set(UpdateState.Failed, UpdateProblem.Incompatible);
                 return sha;

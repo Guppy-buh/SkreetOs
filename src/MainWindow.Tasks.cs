@@ -604,7 +604,7 @@ namespace SkreetOs
             if (r.UseProjectFolder && r.TaskId is long chosen) TaskWorktrees.UseProjectFolder(store, chosen);
             if (r.Launch && r.RestoreArchive == null && (job.TaskId ?? r.TaskId) is long old && TaskWorktrees.Problem(store.GetTask(old)) is string gone) throw new WorktreeMissingException(gone);
             // A worktree needs a git repository with a commit; check before filing anything.
-            if (r.Worktree && job.Repo == null)
+            if (job.MakesWorktree && job.Repo == null)
             {
                 var (found, problem) = await System.Threading.Tasks.Task.Run(() => TaskWorktrees.Look(r.Folder));
                 job.Repo = found ?? throw new InvalidOperationException(problem + (job.Draft != null ? " Edit it and untick the worktree box." : ""));
@@ -646,7 +646,7 @@ namespace SkreetOs
         }
 
         bool NeedsWorktree(LaunchJob job) =>
-            (job.Request.Worktree || job.Request.RestoreArchive != null) && job.TaskId is long id && SkreetStore.Shared?.GetTask(id) is TaskItem t
+            (job.MakesWorktree || job.Request.RestoreArchive != null) && job.TaskId is long id && SkreetStore.Shared?.GetTask(id) is TaskItem t
             && (t.Worktree == null || job.Request.RestoreArchive != null && TaskWorktrees.IsMissing(t));
 
         // Step 2: the task's worktree, off the UI thread. A worktree made on an earlier try is reused, so a retry
@@ -866,9 +866,18 @@ namespace SkreetOs
                 TaskItem t = null;
                 SkreetStore.Try(s => t = s.GetTask(d.TaskId));
                 if (t == null || t.IsClosed) continue;
+                if (WorktreeBusy(t.Id) != null)   // being archived or restored: in a few minutes, when that's done
+                {
+                    SkreetStore.Try(s => s.AddSchedule(t.Id, DateTime.UtcNow.AddMinutes(5), "none", d.Provider, d.Model, d.Effort, d.Permission));
+                    continue;
+                }
                 var problem = ChatRunner.Availability(d.Provider);
                 bool started = false;
-                try { started = problem == null && LaunchAgent(t, d.Provider, d.Model, d.Effort, d.Permission, t.Prompt, userStarted: false); }
+                try
+                {
+                    if (launches.OwesWorktree(t.Id)) throw new WorktreeMissingException(TaskWorktrees.NotMade(t));
+                    started = problem == null && LaunchAgent(t, d.Provider, d.Model, d.Effort, d.Permission, t.Prompt, userStarted: false);
+                }
                 catch (Exception ex) when (ex is WorktreeMissingException or DirectoryNotFoundException)
                 {
                     // Kept until you settle it: a one-off is tried again, a repeating one has its next time. One card, however often.

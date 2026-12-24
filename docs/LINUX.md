@@ -403,7 +403,7 @@ unmerged work in the worktrees first.
   can't do. So a program running as you could swap it during a turn. SkreetOs marks commands that touch it as high risk.
 - A file an agent names in its chat can be read on the page (`src/Remote/RemoteFiles.cs`), by a paired browser only. SkreetOs follows
   every link first and shows only text files that are really in that chat's own folder or worktree. It refuses `..`, `.git`,
-  files whose name says they hold a password or key (`.env`, `*.pem`, `api-keys.txt`, `appsettings.Production.json`…), a private key in any other file, binaries and
+  files whose name says they hold a password or key (`.env`, `*.pem`, `api-keys.txt`, `secrets.py`, `appsettings.Production.json`…), a private key in any other file, binaries and
   files over 1 MB. A chat that works in your home folder shows none. It goes by names, so a password in an ordinary file is shown.
 
 ## Troubleshooting

@@ -94,7 +94,7 @@ namespace SkreetOs
         {
             if (stopping) return Name + " is stopping. Try again in a moment.";
             if (!Busy && services.Availability(Tool) is string problem) return problem;
-            if (TaskWorktrees.Problem(TaskId) is string gone) return gone;
+            if (TaskWorktrees.Problem(TaskId, Folder) is string gone) return gone;
             if (!Directory.Exists(Folder)) return "Its folder doesn't exist any more.";
             var (prompt, images) = Attach((text ?? "").Trim(), files ?? Array.Empty<string>());
             if (prompt == "") return "Write a message first.";

@@ -177,6 +177,13 @@ namespace SkreetOs
             Db.Exec("UPDATE tasks SET worktree=?, branch=?, base_branch=?, base_commit=?, updated_at=? WHERE id=? AND worktree IS ?",
                     worktree, branch, baseBranch, baseCommit, DateTime.UtcNow, task, was) > 0;
 
+        // Whether its agent has to get a worktree first (TaskLaunchQueue.cs). Once it has one, it isn't owed any more.
+        public bool OwesWorktree(long task) =>
+            Db.Scalar("SELECT 1 FROM owed_worktrees o JOIN tasks t ON t.id = o.task_id WHERE o.task_id=? AND t.worktree IS NULL", task) != null;
+
+        public void OweWorktree(long task, bool owed) =>
+            Db.Exec(owed ? "INSERT OR IGNORE INTO owed_worktrees(task_id) VALUES(?)" : "DELETE FROM owed_worktrees WHERE task_id=?", task);
+
         // Tasks with a worktree, open ones first (the Review page's list).
         public List<TaskItem> TasksWithWorktrees() =>
             Load("t.worktree IS NOT NULL ORDER BY (t.status IN ('Resolved','Cancelled')), t.updated_at DESC LIMIT 100");

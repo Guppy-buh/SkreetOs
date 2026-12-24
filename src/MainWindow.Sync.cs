@@ -98,7 +98,7 @@ namespace SkreetOs
                 var prefs = App.Config.Tasks.For(provider);
                 var job = w.launches.Enqueue(new NewTaskRequest
                 {
-                    TaskId = l.Task?.Id, Prompt = l.Prompt, Folder = l.Folder, Title = l.Title, Priority = l.Priority, Launch = true, Worktree = l.Worktree || l.Task != null && w.launches.OwesWorktree(l.Task.Id), Provider = provider,
+                    TaskId = l.Task?.Id, Prompt = l.Prompt, Folder = l.Folder, Title = l.Title, Priority = l.Priority, Launch = true, Worktree = l.Worktree, OwedWorktree = l.Task != null, Provider = provider,
                     Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc, Halted = c.Halted
                 });
                 if (await job.Completion) return CommandEnd.Done("Started an agent on " + job.TaskKey);

@@ -22,14 +22,22 @@ namespace SkreetOs
         public static string Problem(TaskItem t) => !IsMissing(t) ? null
             : $"{t.Key}'s own worktree folder is missing, so no agent works on it: it would change your real project folder. Open {t.Key} to restore the worktree from its archive, if there is one, or to choose the project folder.";
 
-        public static string Problem(long? task)
+        // folder: where its chat works. One left in the project folder doesn't go on there once the task has its worktree (back).
+        public static string Problem(long? task, string folder = null)
         {
             string problem = null;
             if (task is not long id || SkreetStore.Shared == null) return null;
             bool read = false;
-            SkreetStore.Try(s => { problem = Problem(s.GetTask(id)); read = true; });
+            SkreetStore.Try(s => { var t = s.GetTask(id); problem = Problem(t) ?? Astray(t, folder); read = true; });
             return read ? problem : "SkreetOs couldn't check this task's worktree, because its database is busy. Try again in a moment.";
         }
+
+        // For a schedule on a task whose worktree was asked for and isn't there yet (TaskLaunchQueue.OwesWorktree).
+        public static string NotMade(TaskItem t) => $"{t.Key}'s own worktree couldn't be made yet, so no agent was started in your project folder. Start an agent on {t.Key} to try again.";
+
+        static string Astray(TaskItem t, string folder) =>
+            string.IsNullOrEmpty(t?.Worktree) || string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(t.ProjectFolder) || Git.IsSameOrUnder(folder, t.Worktree) || !Git.IsSameOrUnder(folder, t.ProjectFolder) ? null
+            : $"This chat works in the project folder, but {t.Key} has its own worktree. Start a new agent on {t.Key} to go on there.";
 
         // Its archived work, if the worktree is gone and there's an archive to restore. Reads the disk.
         public static WorktreeArchive.Summary ArchiveFor(TaskItem t) => IsMissing(t) ? WorktreeArchive.Find(t.Key, t.ProjectFolder) : null;
@@ -60,7 +68,9 @@ namespace SkreetOs
             if (head < 0) return (null, GitFailed);   // it took too long or didn't start
             if (head != 0) return (null, "That repository has no commits yet, so it can't have a worktree.");
             // A folder git ignores or doesn't know yet wouldn't be in the worktree, and the agent would find none of its files.
-            if (!Git.InLastCommit(folder)) return (null, "That folder isn't in its repository's last commit, so a worktree wouldn't have its files.");
+            var has = Git.InLastCommit(folder);
+            if (has == null) return (null, GitFailed);
+            if (has == false) return (null, "That folder isn't in its repository's last commit, so a worktree wouldn't have its files.");
             return (repo, null);
         }
 

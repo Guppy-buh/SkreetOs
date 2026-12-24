@@ -24,6 +24,8 @@ namespace SkreetOs
         public DateTime? StartUtc { get; init; }    // null = now
         public string Repeat { get; init; } = "none";
         public bool Worktree { get; init; }         // give the task its own git worktree (if it hasn't one)
+        public bool WorktreeLater { get; init; }    // filed without an agent: its first one gets the worktree then
+        public bool OwedWorktree { get; init; }     // not started from the sheet, so nobody chose: it makes the worktree the task is owed, looked up when its turn comes
         public System.Collections.Generic.IReadOnlyList<string> Files { get; init; }   // photos and files for its first message; null = none
         public DateTime? PhoneUtc { get; init; }    // asked for from the phone, then; null = here
         public string PcName { get; init; }         // not from the phone but from this PC (only on a hub)

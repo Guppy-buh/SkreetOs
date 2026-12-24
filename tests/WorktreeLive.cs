@@ -44,6 +44,16 @@ static class WorktreeLive
         for (int i = 0; !done(); i++) { Check(i < 400, "waited in vain: " + what); Wait(0.05); }
     }
 
+    static IEnumerable<DependencyObject> Inside(DependencyObject d)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+        {
+            var c = VisualTreeHelper.GetChild(d, i);
+            yield return c;
+            foreach (var x in Inside(c)) yield return x;
+        }
+    }
+
     static void Go(string pictures)
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
@@ -69,11 +79,16 @@ static class WorktreeLive
         w.Show();
 
         object Field(string name) => typeof(MainWindow).GetField(name, Hidden).GetValue(w);
-        object Call(string name, params object[] with) => typeof(MainWindow).GetMethod(name, Hidden).Invoke(w, with);
+        object Call(string name, params object[] with)
+        {
+            var method = typeof(MainWindow).GetMethod(name, Hidden);
+            return method.Invoke(w, with.Concat(method.GetParameters().Skip(with.Length).Select(p => p.DefaultValue)).ToArray());   // reflection doesn't fill in what may be left out
+        }
         int Panes() => ((System.Collections.ICollection)Field("panes")).Count;
         T Named<T>(string name) where T : class => w.FindName(name) as T ?? throw new InvalidOperationException("no " + name);
         string Finish(Task<string> doing) { Until(() => doing.IsCompleted, "the orchestrator's action"); return doing.GetAwaiter().GetResult(); }
         TaskItem Titled(string title) => store.GetTask(store.ListTasks(false).Single(t => t.Title == title).Id);
+        void Click(ButtonBase x) { if (x is CheckBox c) c.IsChecked = c.IsChecked != true; x.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
         void Shoot(string name)
         {
             if (pictures == null) return;
@@ -109,6 +124,60 @@ static class WorktreeLive
         Call("OpenReview", store.GetTask(right.Id));
         Until(() => ((List<TaskItem>)Field("reviewTasks")).Any(t => t.Id == right.Id) && Named<Panel>("ReviewTasks").Children.Count >= 2, "the finished task on the Review page");
         Shoot("review");
+        Named<TabControl>("Tabs").SelectedItem = Named<TabItem>("ChatTab");
+
+        // ---------------- a chat's file link into the worktree, and a restart while a command runs there ----------------
+        Directory.CreateDirectory(Path.Combine(right.Worktree, "made"));
+        File.WriteAllLines(Path.Combine(right.Worktree, "made", "long.txt"), Enumerable.Range(1, 300).Select(i => "line " + i));
+        Call("OpenReview", left);
+        Until(() => Named<TextBlock>("ReviewTitle").Text.Contains("Left one") && !(bool)Field("reviewBusy"), "the other task on the Review page");
+        typeof(MainWindow).GetField("discardArmed", Hidden).SetValue(w, DateTime.UtcNow);
+        Named<TabControl>("Tabs").SelectedItem = Named<TabItem>("ChatTab");
+        var linked = LocalLink.Linked("made/long.txt:200", right.Worktree, out int line);
+        Check(linked != null && Git.IsSameOrUnder(linked, right.Worktree) && line == 200, "the link finds the worktree's file: " + linked);
+        w.OpenFileLink(linked, line, right.Worktree);
+        Until(() => Named<TabControl>("Tabs").SelectedItem == Named<TabItem>("ReviewTab") && Named<TextBlock>("ReviewFileName").Text == "made/long.txt" && !(bool)Field("reviewBusy"), "the link's file on the Review page");
+        Wait(0.3);
+        Check(Named<TextBlock>("ReviewTitle").Text.Contains("Right one") && (DateTime)Field("discardArmed") == default, "on its own task, with Discard's first click forgotten");
+        var scroll = Inside(Named<DependencyObject>("ReviewDiff")).OfType<ScrollViewer>().First();
+        var shown = (scroll.VerticalOffset / scroll.ExtentHeight * 300, (scroll.VerticalOffset + scroll.ViewportHeight) / scroll.ExtentHeight * 300);
+        Check(shown.Item1 > 5 && shown.Item1 < 200 && shown.Item2 > 200, $"at the line: {shown}");
+        Shoot("review-link");
+
+        Call("OpenTerminal", right.Worktree);
+        var terminal = ((IEnumerable<TerminalSession>)Field("terminals")).Single();
+        Check(terminal.Folder == right.Worktree, "a terminal in the worktree");
+        typeof(App).GetField("window", Hidden).SetValue(app, w);
+        // Only the question is asked here. Restart() itself would start another SkreetOs.
+        bool MayRestart() => (bool)typeof(App).GetMethod("MayEndTerminals", Hidden).Invoke(app, new object[] { true });
+        var shell = (PtySession)typeof(TerminalSession).GetField("pty", Hidden).GetValue(terminal);
+        Until(() => (shell = (PtySession)typeof(TerminalSession).GetField("pty", Hidden).GetValue(terminal)) != null && terminal.Buffer.CursorX > 0, "the shell's prompt");
+        Until(() => w.RunningInTerminals().Count == 0, "an idle shell");
+        Check(MayRestart(), "an idle terminal doesn't hold a restart back");
+        shell.Write("ping -n 60 127.0.0.1\r");
+        Until(() => w.RunningInTerminals().Count == 1, "the command");
+        foreach (var go in new[] { false, true })
+        {
+            string asked = null;
+            var answer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(0.3) };
+            answer.Tick += (_, _) =>
+            {
+                if (w.OwnedWindows.Cast<Window>().FirstOrDefault(d => d.Title == "Restart SkreetOs") is not Window d) return;
+                answer.Stop();
+                try
+                {
+                    asked = string.Join("\n", Inside(d).OfType<TextBlock>().Select(t => t.Text));
+                    Click(Inside(d).OfType<Button>().Single(b => b.Content as string == (go ? "Restart anyway" : "Cancel")));
+                }
+                catch (Exception ex) { asked = ex.ToString(); }
+                if (d.IsVisible) { asked += " (no answer taken)"; d.Close(); }   // never left open: the check would wait forever
+            };
+            answer.Start();
+            Check(MayRestart() == go && asked != null && asked.Contains("ping", StringComparison.OrdinalIgnoreCase) && asked.Contains("in " + Path.GetFileName(right.Worktree)), $"the restart waits for your answer ({go}): {asked}");
+            Check(w.RunningInTerminals().Count == 1, "asking ends nothing");
+        }
+        typeof(App).GetField("window", Hidden).SetValue(app, null);
+        Call("CloseTerminal", terminal);
         Named<TabControl>("Tabs").SelectedItem = Named<TabItem>("ChatTab");
 
         // ---------------- a worktree that's gone ----------------
@@ -156,7 +225,6 @@ static class WorktreeLive
         var (box, own, words) = (In<TextBox>("FolderBox"), In<CheckBox>("WorktreeCheck"), In<TextBlock>("WorktreeText"));
         bool Settled() => !words.Text.Contains("checking");
         void Folder(string folder) { box.Text = folder; Wait(0.5); Until(Settled, "the look at " + folder); }
-        void Click(ButtonBase x) { if (x is CheckBox c) c.IsChecked = c.IsChecked != true; x.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
         Call("OpenNewTask", null, null);
         Until(Settled, "the first look");
         In<CheckBox>("LaunchCheck").IsChecked = true;
@@ -220,6 +288,36 @@ static class WorktreeLive
         Check(In<CheckBox>("ProjectCheck").IsChecked == false, "and back");
         Shoot("task-archived");
         sheet.Close();
+
+        // Restored while a pane is still in the project folder: that one doesn't go on there.
+        pane.ApplyState(new PaneState { Tool = "claude", Folder = repo, TaskId = right.Id, Name = right.Key });
+        Check(pane.FolderProblem?.Contains("missing") == true, "missing");
+        Check(WorktreeArchive.RestoreTask(store, Titled("Right one"), gone.Archive).Ok, "restored");
+        Check(pane.FolderProblem?.Contains("own worktree") == true, "a pane left in the project folder: " + pane.FolderProblem);
+
+        // Filed without an agent: its first one gets the worktree, here for a schedule.
+        Call("OpenNewTask", null, null);
+        In<CheckBox>("LaunchCheck").IsChecked = false;
+        Folder(repo);
+        (In<TextBox>("PromptBox").Text, In<TextBox>("TitleBox").Text) = ("For later", "For later");
+        Click(In<Button>("SubmitBtn"));
+        Until(() => store.ListTasks(false).Any(t => t.Title == "For later") && ((TaskLaunchQueue)Field("launches")).Jobs[^1].State == LaunchState.Done, "the task to be filed");
+        Call("RefreshTasks");
+        var later = Titled("For later");
+        Check(later.Worktree == null && store.OwesWorktree(later.Id), "it's owed");
+        said = Finish(w.Execute(new(OrchestratorActions.Schedule, later.Key, When: DateTime.Now.AddHours(1).ToString("s"))));
+        Check(said.StartsWith("✓") && Titled("For later") is { Worktree: not null, NextSchedule: not null } && !store.OwesWorktree(later.Id), "scheduled in its own worktree: " + said);
+
+        // Auto-clean looks again before each one, and nothing moves or starts meanwhile.
+        store.CancelSchedules(later.Id);
+        store.MoveTask(later.Id, TaskState.Resolved, byUser: true);
+        var closed = store.GetTask(later.Id);
+        Check(w.MayAutoClean(closed, closed) && !pane.TaskBusy(later.Id), "a closed one may go");
+        typeof(MainWindow).GetField("cleaningTask", Hidden).SetValue(w, (long?)later.Id);
+        Check(!w.MayAutoClean(closed, closed) && pane.TaskBusy(later.Id), "not while something else has it");
+        typeof(MainWindow).GetField("cleaningTask", Hidden).SetValue(w, null);
+        store.MoveTask(later.Id, TaskState.InProgress, byUser: true);
+        Check(!w.MayAutoClean(closed, store.GetTask(later.Id)) && !w.MayAutoClean(closed, null), "not one you reopened");
 
         Check(File.ReadAllText(Path.Combine(repo, "a.txt")) == "one\n", "your checkout isn't touched");
         Check(faults.Count == 0, "nothing went wrong in the window" + string.Concat(faults.Take(3).Select(f => "\n" + f)));

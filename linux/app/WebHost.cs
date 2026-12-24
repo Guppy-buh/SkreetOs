@@ -94,7 +94,7 @@ namespace SkreetOs
             var store = NeedStore();
             // Before filing anything, so a task that can't have its worktree isn't left behind.
             if (r.Launch && (job.TaskId ?? r.TaskId) is long old && TaskWorktrees.Problem(store.GetTask(old)) is string gone) throw new WorktreeMissingException(gone);
-            if (r.Worktree && job.Repo == null)
+            if (job.MakesWorktree && job.Repo == null)
             {
                 var (repo, problem) = await Task.Run(() => TaskWorktrees.Look(r.Folder));
                 job.Repo = repo ?? throw new InvalidOperationException(problem + (r.TaskId == null ? " Untick the worktree box." : ""));
@@ -117,7 +117,7 @@ namespace SkreetOs
             Refresh();
         }
 
-        bool NeedsWorktree(LaunchJob job) => job.Request.Worktree && job.TaskId is long id && Store?.GetTask(id) is { Worktree: null };
+        bool NeedsWorktree(LaunchJob job) => job.MakesWorktree && job.TaskId is long id && Store?.GetTask(id) is { Worktree: null };
 
         async Task MakeWorktree(LaunchJob job)
         {
@@ -192,12 +192,13 @@ namespace SkreetOs
                 TaskItem t = null;
                 SkreetStore.Try(s => t = s.GetTask(d.TaskId));
                 if (t == null || t.IsClosed) continue;
-                if (Launch(t, d.Provider, d.Model, d.Effort, d.Permission, t.Prompt, byUser: false) is not string problem) continue;
+                bool owed = launches.OwesWorktree(t.Id), kept = owed || TaskWorktrees.IsMissing(t);
+                if ((owed ? TaskWorktrees.NotMade(t) : Launch(t, d.Provider, d.Model, d.Effort, d.Permission, t.Prompt, byUser: false)) is not string problem) continue;
                 SkreetStore.Try(s =>
                 {
                     // A repeating one has its next time: added each time, they'd all start at once when the worktree is back.
-                    if (d.Repeat == "none" || !TaskWorktrees.IsMissing(t)) s.AddSchedule(t.Id, DateTime.UtcNow.AddMinutes(5), "none", d.Provider, d.Model, d.Effort, d.Permission);
-                    s.AddNeedsYou(t.Id, t.Key, "SkreetOs", "blocked", (TaskWorktrees.IsMissing(t) ? "Its scheduled agent couldn't start. " : "Its scheduled agent couldn't start, so SkreetOs tries again every 5 minutes: ") + problem);
+                    if (d.Repeat == "none" || !kept) s.AddSchedule(t.Id, DateTime.UtcNow.AddMinutes(5), "none", d.Provider, d.Model, d.Effort, d.Permission);
+                    s.AddNeedsYou(t.Id, t.Key, "SkreetOs", "blocked", (kept ? "Its scheduled agent couldn't start. " : "Its scheduled agent couldn't start, so SkreetOs tries again every 5 minutes: ") + problem);
                 });
             }
         }
@@ -378,7 +379,7 @@ namespace SkreetOs
         {
             if (await loop.Do(() => YourFolder(folder)) is not string known) return new(false, "Pick a project folder first.");
             var problem = await Task.Run(() => TaskWorktrees.Look(known).Problem);
-            return new(problem == null, problem);
+            return new(problem == null || TaskWorktrees.Unsure(problem), problem);   // not sure: it stays ticked, so it isn't taken for a no
         }
 
         async Task<RemoteChanges> IRemoteHost.TaskChanges(long taskId)
@@ -479,7 +480,7 @@ namespace SkreetOs
             if (TaskWorktrees.Problem(t) is string gone) return Couldnt(gone);
             return await Submit(true, provider, (id, prefs) => new NewTaskRequest
             {
-                TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(prompt) ? t.Prompt ?? t.Title : prompt, Folder = t.WorkFolder, Worktree = launches.OwesWorktree(t.Id),
+                TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(prompt) ? t.Prompt ?? t.Title : prompt, Folder = t.WorkFolder, OwedWorktree = true,
                 Launch = true, Provider = id, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
             });
         });
@@ -616,7 +617,7 @@ namespace SkreetOs
             var prefs = Config.Tasks.For(provider);
             var job = launches.Enqueue(new NewTaskRequest
             {
-                TaskId = l.Task?.Id, Prompt = l.Prompt, Folder = l.Folder, Title = l.Title, Priority = l.Priority, Launch = true, Worktree = l.Worktree || l.Task != null && launches.OwesWorktree(l.Task.Id), Provider = provider,
+                TaskId = l.Task?.Id, Prompt = l.Prompt, Folder = l.Folder, Title = l.Title, Priority = l.Priority, Launch = true, Worktree = l.Worktree, OwedWorktree = l.Task != null, Provider = provider,
                 Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission, Files = l.Files, PhoneUtc = c.SentUtc, PcName = c.From, Halted = c.Halted
             });
             if (await job.Completion) return CommandEnd.Done("Started an agent on " + job.TaskKey);
@@ -687,7 +688,7 @@ namespace SkreetOs
                         if (TaskWorktrees.Problem(t) is string gone) return "✗ " + gone;
                         var job = Enqueue(new NewTaskRequest
                         {
-                            TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder, Worktree = launches.OwesWorktree(t.Id),
+                            TaskId = t.Id, Prompt = string.IsNullOrWhiteSpace(a.Prompt) ? t.Prompt ?? t.Title : a.Prompt, Folder = t.WorkFolder, OwedWorktree = true,
                             Launch = true, Provider = provider, Model = prefs.Model, Effort = prefs.Effort, Permission = prefs.Permission
                         });
                         return await job.Completion ? $"✓ Started an agent on {t.Key}" : $"✗ Couldn't start an agent on {t.Key}: {job.Error}";
@@ -703,7 +704,7 @@ namespace SkreetOs
                         if (!DateTime.TryParse(a.When, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var when)) return "✗ Unreadable time " + a.When;
                         if (when.ToUniversalTime() < DateTime.UtcNow.AddMinutes(-1)) return "✗ That time has passed";
                         if (TaskWorktrees.Problem(t) is string missing) return "✗ Not scheduled: " + missing;
-                        if (launches.OwesWorktree(t.Id)) return $"✗ Not scheduled: {t.Key}'s worktree couldn't be made yet. Start an agent on it first.";
+                        if (launches.OwesWorktree(t.Id)) return $"✗ Not scheduled: {t.Key} doesn't have its own worktree yet. Start an agent on it first.";
                         var store = NeedStore();
                         if (!string.IsNullOrWhiteSpace(a.Prompt)) store.SetPrompt(t.Id, a.Prompt);
                         store.AddSchedule(t.Id, when.ToUniversalTime(), "none", provider, prefs.Model, prefs.Effort, prefs.Permission);

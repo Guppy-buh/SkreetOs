@@ -34,6 +34,8 @@ static class TaskWorktreeTests
             Looks(temp, repo);
             ClearedLate(store, repo);
             Owes();
+            Owed(store, repo);
+            Astray(store, repo);
         }
         finally { (WorktreeArchive.Root, Git.WorktreeRoot) = (oldRoot, oldTrees); }
     }
@@ -169,6 +171,13 @@ static class TaskWorktreeTests
         var broken = Directory.CreateDirectory(Path.Combine(temp, "safe-broken")).FullName;
         File.WriteAllText(Path.Combine(broken, ".git"), "gitdir: nowhere\n");
         Check(TaskWorktrees.Unsure(TaskWorktrees.Look(broken).Problem) && TaskWorktrees.ForOrchestrator(null, broken).Refused != null && TaskWorktrees.ForOrchestrator(false, broken).Refused == null, "Git failing isn't taken for no repository");
+        // Also when only the last question fails: here the commit's list of files can't be read.
+        var damaged = MakeRepo(Path.Combine(temp, "safe-damaged"));
+        var tree = Git.Run(damaged, "rev-parse", "HEAD^{tree}").Out.Trim();
+        var kept = Path.Combine(damaged, ".git", "objects", tree.Substring(0, 2), tree.Substring(2));
+        File.SetAttributes(kept, FileAttributes.Normal);
+        File.Delete(kept);
+        Check(TaskWorktrees.Unsure(TaskWorktrees.Look(damaged).Problem) && TaskWorktrees.ForOrchestrator(null, damaged).Refused != null, "A damaged repository isn't taken for a folder outside it: " + TaskWorktrees.Look(damaged).Problem);
         Check(TaskWorktrees.ForOrchestrator(null, repo) is { Own: true, Refused: null } && TaskWorktrees.ForOrchestrator(true, repo).Own, "In a git folder it gets its own");
         Check(TaskWorktrees.ForOrchestrator(false, repo) is { Own: false, Refused: null } shared && shared.Note.Contains("shared"), "unless you asked for the shared folder");
     }
@@ -193,14 +202,47 @@ static class TaskWorktreeTests
         bool fail = true, made = false;
         var q = new TaskLaunchQueue(new LaunchSteps
         {
-            File = j => { j.TaskId = j.Request.TaskId ?? 7; return System.Threading.Tasks.Task.CompletedTask; }, NeedsWorktree = j => j.Request.Worktree && !made,
+            File = j => { j.TaskId = j.Request.TaskId ?? 7; return System.Threading.Tasks.Task.CompletedTask; }, NeedsWorktree = j => j.MakesWorktree && !made,
             MakeWorktree = _ => { if (fail) throw new InvalidOperationException("disk full"); made = true; return System.Threading.Tasks.Task.CompletedTask; },
             Launch = _ => System.Threading.Tasks.Task.CompletedTask
         });
-        LaunchJob Go(long? task) { var j = q.Enqueue(new NewTaskRequest { TaskId = task, Prompt = "p", Folder = "f", Launch = true, Provider = "claude", Worktree = task == null || q.OwesWorktree(task.Value) }); Check(j.Completion.Wait(5000), "The job ends"); return j; }
+        LaunchJob Go(long? task) { var j = q.Enqueue(new NewTaskRequest { TaskId = task, Prompt = "p", Folder = "f", Launch = true, Provider = "claude", Worktree = task == null, OwedWorktree = task != null }); Check(j.Completion.Wait(5000), "The job ends"); return j; }
         Check(!Go(null).Completion.Result && q.OwesWorktree(7) && !q.OwesWorktree(8), "It failed, so it's owed");
         Check(!Go(7).Completion.Result && q.OwesWorktree(7), "and still is after another failure");
+        // Queued behind the one that makes it, before that has failed: it doesn't go without either.
+        LaunchJob Add(bool own) => q.Enqueue(new NewTaskRequest { TaskId = 9, Prompt = "p", Folder = "f", Launch = true, Provider = "claude", Worktree = own, OwedWorktree = !own });
+        var (one, two) = (Add(true), Add(false));
+        Check(!one.Completion.Result && !two.Completion.Result && two.Error.Contains("disk full") && q.OwesWorktree(9), "The second launch owes it too");
+        Check(q.Enqueue(new NewTaskRequest { TaskId = 9, Prompt = "p", Folder = "f", Launch = true, Provider = "claude" }).Completion.Result && !q.OwesWorktree(9), "Unticked in the sheet, that's your choice");
+        // Filed for later: its first agent gets it.
+        Check(q.Enqueue(new NewTaskRequest { TaskId = 10, Prompt = "p", Folder = "f", WorktreeLater = true }).Completion.Result && q.OwesWorktree(10) && !made, "For later, nothing is made yet");
         fail = false;
         Check(Go(7).Completion.Result && made && !q.OwesWorktree(7), "The next launch made it");
+    }
+
+    static void Owed(SkreetStore store, string repo)
+    {
+        var t = Task(store, repo, "Owed");
+        Check(!store.OwesWorktree(t.Id), "Nothing is owed by itself");
+        store.OweWorktree(t.Id, true);
+        store.OweWorktree(t.Id, true);
+        Check(store.OwesWorktree(t.Id), "Kept in the database");
+        store.SetWorktree(t.Id, "x", "x", "x", "x");
+        Check(!store.OwesWorktree(t.Id), "Not once it has one");
+        store.ClearWorktree(t.Id);
+        store.OweWorktree(t.Id, false);
+        Check(!store.OwesWorktree(t.Id), "Settled");
+    }
+
+    // A chat left in the project folder doesn't go on there when the task has its worktree back.
+    static void Astray(SkreetStore store, string repo)
+    {
+        SkreetStore.Open(Path.Combine(Path.GetDirectoryName(repo), "db-astray", "skreetos.db"));
+        var shared = SkreetStore.Shared;
+        var (t, path) = WithWorktree(shared, repo, repo, "Has it back");
+        foreach (var stray in new[] { repo, Path.Combine(repo, "app") }) Check(TaskWorktrees.Problem(t.Id, stray)?.Contains("own worktree") == true, "Not in the project folder: " + stray);
+        foreach (var fine in new[] { path, Path.Combine(path, "app"), Path.GetTempPath(), null }) Check(TaskWorktrees.Problem(t.Id, fine) == null, "Fine: " + fine);
+        shared.ClearWorktree(t.Id);
+        Check(TaskWorktrees.Problem(t.Id, repo) == null, "Without a worktree it works there");
     }
 }

@@ -68,9 +68,10 @@ namespace SkreetOs
                 return;
             }
             if (looked is not var (folder, problem) || folder != WorktreeFolder) { Look(); return; }
-            WorktreeCheck.IsEnabled = problem == null;
+            bool can = problem == null || TaskWorktrees.Unsure(problem);   // not sure: it stays on, and going without is yours to say
+            WorktreeCheck.IsEnabled = can;
             // A task whose agents have worked in the project folder goes on there, unless you say otherwise.
-            WorktreeCheck.IsChecked = problem == null && (ownWorktree ?? (target == null || target.Agents.Count == 0));
+            WorktreeCheck.IsChecked = can && (ownWorktree ?? (target == null || target.Agents.Count == 0));
             WorktreeText.Text = problem == null ? OwnWorktreeText : "Work in its own git worktree. " + problem;
         }
 

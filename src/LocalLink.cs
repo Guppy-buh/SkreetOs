@@ -54,6 +54,13 @@ namespace SkreetOs
             return null;
         }
 
+        // The same for a [link](src/Foo.cs): one that isn't in the chat's folder may be in the worktree that's in. Else as it is: a click says it's gone.
+        public static string Linked(string target, string project, out int line)
+        {
+            var path = Resolve(target, project, out line);
+            return path != null && WorktreeOf(project) is string tree && FileRefs.Real(path) == null && Resolve(target, tree, out _) is string other && FileRefs.Real(other) != null ? other : path;
+        }
+
         // The task worktree a folder is in: <WorktreeRoot>/<repo>/<KEY>.
         static string WorktreeOf(string folder)
         {
@@ -125,10 +132,10 @@ namespace SkreetOs
             return Path.GetExtension(path) is { Length: > 1 } extension && AssocQueryStringW(IgnoreUnknown, Executable, extension, "open", text, ref length) == 0 ? text.ToString() : null;
         }
 
-        // Reveal programs, scripts, shortcuts and unknown types instead of executing them.
+        // Reveal programs, scripts, shortcuts and unknown types instead of executing them. Project files too: opening one can run its build steps.
         internal static bool OpenDirectly(string path) => Path.GetExtension(path).ToLowerInvariant() is
             ".txt" or ".md" or ".csv" or ".log" or ".json" or ".xml" or ".yaml" or ".yml" or
-            ".toml" or ".cs" or ".xaml" or ".csproj" or ".css" or ".html" or ".htm" or
+            ".toml" or ".cs" or ".xaml" or ".css" or ".html" or ".htm" or
             ".pdf" or ".docx" or ".xlsx" or ".pptx" or ".png" or ".jpg" or ".jpeg" or
             ".gif" or ".webp" or ".bmp" or ".mp3" or ".wav" or ".mp4";
 

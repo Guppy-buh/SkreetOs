@@ -18,7 +18,8 @@ internal static class FileLinkViewTests
     {
         var root = Path.Combine(temp, "link view");
         Directory.CreateDirectory(Path.Combine(root, "src", "my folder"));
-        foreach (var name in new[] { @"src\Foo.cs", @"src\a_b_c.cs", @"src\my folder\x y.txt", "app.js", ".env" }) File.WriteAllText(Path.Combine(root, name), "one\ntwo\n");
+        Directory.CreateDirectory(Path.Combine(root, "src", ".github"));
+        foreach (var name in new[] { @"src\Foo.cs", @"src\a_b_c.cs", @"src\my folder\x y.txt", @"src\.github\_a.yml", "app.js", ".env" }) File.WriteAllText(Path.Combine(root, name), "one\ntwo\n");
         return root;
     }
 
@@ -40,7 +41,22 @@ internal static class FileLinkViewTests
             Check(To(no, out _) == null, "never a file here: " + no);
         Check(To(@"C:\x\New folder (2)", out var none) == @"C:\x\New folder (2)" && none == 0, "a number that belongs to the name");
         Check(LocalLink.Resolve("src/Foo.cs", null, out _) == null, "a relative path needs the chat's folder");
-        foreach (var program in new[] { "a.exe", "a.cmd", "a.bat", "a.ps1", "a.lnk", "a.js", "a.vbs", "a.msi", "a" }) Check(!LocalLink.OpenDirectly(program), "programs aren't run: " + program);
+        foreach (var program in new[] { "a.exe", "a.cmd", "a.bat", "a.ps1", "a.lnk", "a.js", "a.vbs", "a.msi", "a.csproj", "a" }) Check(!LocalLink.OpenDirectly(program), "programs aren't run: " + program);
+
+        // A chat in a project in a subfolder of its task's worktree: links count from the worktree too, as names in the text do.
+        var trees = Git.WorktreeRoot;
+        try
+        {
+            Git.WorktreeRoot = Path.Combine(root, "trees");
+            var tree = Path.Combine(Git.WorktreeRoot, "repo", "AGE-001");
+            var app = Directory.CreateDirectory(Path.Combine(tree, "app", "src")).Parent.FullName;
+            Directory.CreateDirectory(Path.Combine(tree, "src"));
+            foreach (var name in new[] { @"src\Both.cs", @"app\src\Both.cs", @"src\Top.cs" }) File.WriteAllText(Path.Combine(tree, name), "x\n");
+            Check(LocalLink.Linked("src/Top.cs#L4", app, out var four) == Path.Combine(tree, "src", "Top.cs") && four == 4, "in the worktree");
+            Check(LocalLink.Linked("src/Both.cs", app, out _) == Path.Combine(app, "src", "Both.cs"), "the chat's own folder first");
+            Check(LocalLink.Linked("src/Gone.cs", app, out _) == Path.Combine(app, "src", "Gone.cs") && LocalLink.Linked("src/Foo.cs", root, out _) == foo && LocalLink.Linked("https://example.com", app, out _) == null, "others as before");
+        }
+        finally { Git.WorktreeRoot = trees; }
 
         // Its line, for an editor that can go there.
         Check(LocalLink.AtLine(@"C:\x\Code.exe", foo, 4).SequenceEqual(new[] { "--goto", foo + ":4" }) && LocalLink.AtLine(@"C:\x\notepad++.exe", foo, 4).SequenceEqual(new[] { "-n4", foo }) &&
@@ -81,6 +97,10 @@ internal static class FileLinkViewTests
             ("`src/Gone.cs:4` and src/Gone.cs", ""), ("`src` and `git status` and Node.js, app.js and/or e.g.", ""), ("```\nsrc/Foo.cs:1\n```", ""), (@"`\\server\share\Foo.cs`", "")
         })
             Check(Shown(text) == want, $"{text} gave {Shown(text)}");
+        // Markdown reads \. and \_ as an escape. In a file's name it's a folder's end; anywhere else the backslash goes, as before.
+        Check(Shown(@"See src\.github\_a.yml:2 now") == @"src\.github\_a.yml:2→src\.github\_a.yml, line 2", "a folder with a dot: " + Shown(@"See src\.github\_a.yml:2 now"));
+        var plain = new MarkdownView { DataContext = new ChatMessage { Role = "assistant", Speaker = "Claude", Text = @"Not \*bold\*, src\.gone\x.cs", ProjectFolder = root } };
+        Check(new TextRange(plain.Document.ContentStart, plain.Document.ContentEnd).Text.Trim() == @"Not *bold*, src.gone\x.cs", "escapes elsewhere: " + new TextRange(plain.Document.ContentStart, plain.Document.ContentEnd).Text);
         Check(Shown("`src/Foo.cs`", elsewhere: true) == "" && Shown("src/Foo.cs", folder: @"\\server\share") == "" && Shown("src/Foo.cs", role: "user") == "", "not another computer's files, a share's or your own message");
     }
 

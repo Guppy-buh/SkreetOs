@@ -350,6 +350,7 @@ namespace SkreetOs
             {
                 (made, var key) = store.CreateTask(project, title ?? Util.OneLine(w["prompt"], 70), priority ?? "medium");
                 store.SetPrompt(made, w["prompt"]);
+                if (w.On("worktree")) store.OweWorktree(made, true);   // made with its first agent
                 return CommandEnd.Done("Created " + key);
             });
             if (filed.State == CommandState.Done) await host.On(() => { host.Filed(made, w["prompt"], title != null, priority != null); return 0; });

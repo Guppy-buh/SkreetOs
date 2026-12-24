@@ -35,6 +35,8 @@ namespace SkreetOs
         // A word for a secret in a file's name, unless it's source code or a page about one: TokenParser.cs, password-reset.md.
         static readonly Regex SecretWord = new(@"(^|[^a-z])(secrets?|credentials?|passwords?|passwd|api[-_ ]?keys?|((access|auth|refresh|bearer)[-_ ]?)?tokens?|(private|secret)[-_ ]?keys?|recovery[-_ ]?codes?)([^a-z]|$)", Any);
         static readonly Regex SourceCode = new(@"\.(cs|csproj|xaml|razor|cshtml|[cm]?[jt]sx?|vue|svelte|css|scss|less|html?|py|rb|go|rs|java|kt|swift|c|h|cc|cpp|hpp|php|lua|sql|sh|ps1|md|mdx|rst)$", Any);
+        // Except when that word is all of it: secrets.py and passwords.sql hold them.
+        static readonly Regex SecretScript = new(@"^[._-]*(secrets?|credentials?|passwords?|passwd|api[-_]?keys?|tokens?|(private|secret)[-_]?keys?)\.(py|rb|php|[cm]?[jt]s|sh|ps1|sql|lua)$|^\.dev\.vars$|^\.secret[-_]key$", Any);
         static readonly Regex CopyEnding = new(@"(\.(bak|old|orig|save|copy|backup|local|swp|tmp)|~)+$", Any);   // server.key.bak
         static readonly HashSet<string> SecretFolders = new(StringComparer.OrdinalIgnoreCase) { ".git", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".gcloud", ".password-store", ".secrets", "secrets" };
         static readonly Regex PrivateKey = new("-----BEGIN [A-Z0-9 ]*PRIVATE KEY", RegexOptions.CultureInvariant);
@@ -133,7 +135,7 @@ namespace SkreetOs
             if (parts.Any(p => SecretFolders.Contains(p) || p.EndsWith(".git", StringComparison.OrdinalIgnoreCase))) return true;
             if (parts.Length == 0) return false;
             string name = parts[^1], plain = CopyEnding.Replace(name, "");
-            return new[] { name, plain }.Any(n => SecretName.IsMatch(n) || Approvals.Credential(n)) || SecretWord.IsMatch(plain) && !SourceCode.IsMatch(plain);
+            return new[] { name, plain }.Any(n => SecretName.IsMatch(n) || SecretScript.IsMatch(n) || Approvals.Credential(n)) || SecretWord.IsMatch(plain) && !SourceCode.IsMatch(plain);
         }
 
         // Also while an agent has it open. null: it grew past the limit meanwhile.

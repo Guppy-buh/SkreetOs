@@ -48,6 +48,8 @@ static class WindowsUpdateTests
         Check(Of(staged.Seen) == "Ready" && staged.Builds == 0, "A build that's already waiting wins");
         var old = await One(Source("param()"));
         Check(Of(old.Seen) == "Failed:Incompatible" && old.Skip == Sha && old.Builds == 0, "Can't be staged, and is skipped next time");
+        var none = await One(dir => { Directory.CreateDirectory(dir); return Task.FromResult(Sha); });
+        Check(Of(none.Seen) == "Failed:Incompatible" && none.Skip == Sha, "Without a build script it's skipped next time too: " + Of(none.Seen));
         var broken = await One(Source("param($StageFor)"), new UpdateException(UpdateProblem.None, UpdateStatusTests.Leak));
         Check(Of(broken.Seen) == "Building,Failed:Build" && broken.Skip == "before", "A failed build: " + Of(broken.Seen));
         var slow = await One(Source("param($StageFor)"), new OperationCanceledException());

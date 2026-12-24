@@ -27,7 +27,8 @@ namespace SkreetOs
         public bool Filed { get; internal set; }
         public bool WorktreeReady { get; internal set; }
         public bool Launched { get; internal set; }
-        internal bool Retried;
+        internal bool Retried, Owed;
+        public bool MakesWorktree => Request.Worktree || Owed;
         internal void MayGoOn() { if (!Retried && Request.Halted?.Invoke() is string why) throw new InvalidOperationException(why + "."); }
 
         public string Label => (TaskKey != null ? TaskKey + " · " : "") + Util.OneLine(Request.Title ?? Request.Prompt ?? "New task", 70);
@@ -72,9 +73,21 @@ namespace SkreetOs
         // One for later only makes a schedule now.
         public bool Starting(long task) { lock (gate) return jobs.Any(j => j.Request.Launch && j.Request.StartUtc == null && (j.TaskId ?? j.Request.TaskId) == task && (j.State is LaunchState.Queued or LaunchState.MakingWorktree or LaunchState.Launching)); }
 
-        // Its worktree was asked for, but making it failed. Starting its agent later has to make it first, not go without.
-        public bool OwesWorktree(long task) { lock (gate) return owed.Contains(task); }
+        // Its worktree was asked for, but isn't there yet: making it failed, or the task was filed for later. Starting its agent has to make
+        // it first, not go without. In the database, so a restart doesn't forget it; owed is for when that can't be written.
+        public bool OwesWorktree(long task)
+        {
+            bool saved = false;
+            SkreetStore.Try(s => saved = s.OwesWorktree(task));
+            lock (gate) return saved || owed.Contains(task);
+        }
         readonly HashSet<long> owed = new();
+
+        void Owe(long task, bool owes)
+        {
+            lock (gate) { if (owes) owed.Add(task); else owed.Remove(task); }
+            SkreetStore.Try(s => s.OweWorktree(task, owes));
+        }
 
         public LaunchJob Enqueue(NewTaskRequest request, NewTaskDraft draft = null)
         {
@@ -161,16 +174,19 @@ namespace SkreetOs
             try
             {
                 job.MayGoOn();
+                // Now, not when it was queued: the job before it may have failed to make the worktree.
+                if (!job.WorktreeReady) job.Owed = job.Request.OwedWorktree && (job.TaskId ?? job.Request.TaskId) is long old && OwesWorktree(old);
                 if (!job.Filed) { await steps.File(job); job.Filed = true; }
                 if (!job.WorktreeReady)
                 {
+                    if ((job.MakesWorktree || job.Request.WorktreeLater) && job.TaskId is long wants) Owe(wants, true);   // before it's made: SkreetOs may be closed meanwhile
                     if (steps.NeedsWorktree(job))
                     {
                         Set(job, LaunchState.MakingWorktree);
                         await steps.MakeWorktree(job);
                     }
                     job.WorktreeReady = true;
-                    if (job.TaskId is long has) lock (gate) owed.Remove(has);
+                    if (!job.Request.WorktreeLater && job.TaskId is long has) Owe(has, false);   // it has one, or you chose to go without
                 }
                 if (!job.Launched)
                 {
@@ -184,7 +200,7 @@ namespace SkreetOs
             {
                 job.Error = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
                 job.FinishedUtc = DateTime.UtcNow;
-                if (job.Request.Worktree && !job.WorktreeReady && job.TaskId is long without) lock (gate) owed.Add(without);
+                if (job.MakesWorktree && !job.WorktreeReady && job.TaskId is long without) Owe(without, true);
                 Set(job, LaunchState.Failed);
                 try { Failed?.Invoke(job); } catch { }
                 job.Finished.TrySetResult(false);

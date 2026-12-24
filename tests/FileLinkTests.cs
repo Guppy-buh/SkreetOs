@@ -69,7 +69,7 @@ internal static class FileLinkTests
         Write(Path.Combine(outside, "plain.txt"), Secret);
         Write(Path.Combine(temp, "my project 2", "x.txt"), Secret);   // a neighbour whose name starts the same
         var hidden = new[] { ".env", ".env.local", "prod.env", ".git/config", "sub/.git/HEAD", ".ssh/config", "id_rsa", "id_ed25519.pub", "server.pem", "server.key", "cert.pfx", ".npmrc", ".netrc", ".aws/config", "credentials.json", "secrets.yaml", "auth.json", ".bash_history",
-            "passwords.txt", "api_key.txt", "accessTokens.json", "my-secrets.json", "aws_credentials", "recovery-codes.txt", "prod.env.local", "server.key.bak", ".npmrc.old", ".mcp.json", "appsettings.Production.json", "repo.git/config" };
+            "passwords.txt", "api_key.txt", "accessTokens.json", "my-secrets.json", "aws_credentials", "recovery-codes.txt", "prod.env.local", "server.key.bak", ".npmrc.old", ".mcp.json", "appsettings.Production.json", "repo.git/config", "secrets.py", "config/passwords.sql", "api_key.sh", "credentials.php.bak", ".dev.vars" };
         foreach (var h in hidden) Write(Path.Combine(root, h), Secret);
 
         try
@@ -97,7 +97,7 @@ internal static class FileLinkTests
             Check(Get("gone.txt").Status == 404 && Get("src").Status == 404, "missing, and a folder");
             Check(Get("notes.txt").Status == 403, "a private key in an ordinary file");
             foreach (var h in hidden) Check(Get(h).Status == 403 && Get(h.ToUpperInvariant()).Status == 403, "kept private: " + h);
-            foreach (var fine in new[] { "src/TokenParser.cs", "src/tokens.css", "docs/password-reset.md", "src/monkey.txt", "a~1.txt", "package.json" }) { Write(Path.Combine(root, fine), "fine"); Check(Get(fine).Status == 200, "an ordinary file: " + fine); }
+            foreach (var fine in new[] { "src/TokenParser.cs", "src/token_parser.py", "src/Tokens.cs", "src/tokens.css", "docs/password-reset.md", "src/monkey.txt", "a~1.txt", "package.json" }) { Write(Path.Combine(root, fine), "fine"); Check(Get(fine).Status == 200, "an ordinary file: " + fine); }
             foreach (var bad in new[] { null, "", " ", "a\0b", "a\nb", new string('a', 2000) }) Check(Get(bad).Status == 400, "not a path: " + bad);
 
             foreach (var bad in new[] { "../outside/plain.txt", @"..\outside\plain.txt", "src/../../outside/plain.txt", "src/../src/a b.cs", "..", Path.Combine(outside, "plain.txt"), Path.Combine(temp, "my project 2", "x.txt"), "/etc/passwd", @"C:\Windows\win.ini", @"\\localhost\c$\x.txt", "//localhost/c$/x.txt" })

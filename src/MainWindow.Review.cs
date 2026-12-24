@@ -60,7 +60,7 @@ namespace SkreetOs
                 if (reviewTaskId == null || ReviewTask == null)
                 {
                     reviewTaskId = tasks.FirstOrDefault()?.Id;
-                    reviewFile = null; reviewFilesSig = reviewDiffSig = ""; reviewLine = 0;
+                    reviewFile = null; reviewFilesSig = reviewDiffSig = ""; reviewLine = 0; mergeArmed = discardArmed = default;
                 }
                 var task = ReviewTask;
                 if (task != null && Directory.Exists(task.Worktree ?? "") && task.BaseCommit != null)
@@ -317,6 +317,9 @@ namespace SkreetOs
         bool autoCleaning;
         static readonly TimeSpan AutoCleanEvery = TimeSpan.FromMinutes(15);
 
+        internal bool MayAutoClean(TaskItem due, TaskItem now) =>
+            now is { IsClosed: true } && now.Worktree == due.Worktree && !Launching(now.Id) && WorktreeBusy(now.Id) == null && WorktreeUser(now) == null;
+
         async void MaybeAutoCleanWorktrees()
         {
             if (App.Snapshot || autoCleaning || reviewActing || DateTime.UtcNow < nextAutoClean || !Git.Available) return;
@@ -333,14 +336,18 @@ namespace SkreetOs
                     due = due.Where(t => WorktreeUser(t) == null).ToList();
                 }
                 var retention = settings.ArchiveRetentionDays;
-                var outcomes = await Task.Run(() =>
+                bool any = false;
+                foreach (var t in due)
                 {
-                    var list = due.Select(t => janitor.Clean(t, now)).ToList();
-                    try { WorktreeArchive.Prune(retention, now); } catch { }
-                    return list;
-                });
-                foreach (var o in outcomes)
-                {
+                    // Looked at again: you may have reopened it, or started an agent on it, while the ones before it were cleaned.
+                    TaskItem still = null;
+                    SkreetStore.Try(s => still = s.GetTask(t.Id));
+                    if (!MayAutoClean(t, still)) continue;
+                    WorktreeJanitor.Outcome o;
+                    cleaningTask = t.Id;   // no agent starts on it until this is done
+                    try { o = await Task.Run(() => janitor.Clean(still, now)); }
+                    finally { cleaningTask = null; }
+                    any = true;
                     if (o.Result.Removed)
                     {
                         SkreetStore.Try(s => s.ClearWorktree(o.Task.Id, o.Task.Worktree));
@@ -349,7 +356,8 @@ namespace SkreetOs
                     }
                     else AddAlert(null, "warn", $"{o.Task.Key}: couldn't clean up its worktree. {o.Result.Problem}");
                 }
-                if (outcomes.Count > 0) { reviewTasksSig = reviewFilesSig = reviewDiffSig = ""; RefreshTasks(); RefreshReview(); }
+                await Task.Run(() => { try { WorktreeArchive.Prune(retention, now); } catch { } });
+                if (any) { reviewTasksSig = reviewFilesSig = reviewDiffSig = ""; RefreshTasks(); RefreshReview(); }
             }
             catch { }
             finally { autoCleaning = false; }

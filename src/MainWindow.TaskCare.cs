@@ -150,8 +150,9 @@ namespace SkreetOs
             RefreshReview();
         }
 
-        bool Launching(TaskItem t) =>
-            launches?.Jobs.Any(j => (j.TaskId ?? j.Request.TaskId) == t.Id && j.State is LaunchState.Queued or LaunchState.MakingWorktree or LaunchState.Launching) == true;
+        bool Launching(TaskItem t) => Launching(t.Id);
+        bool Launching(long id) =>
+            launches?.Jobs.Any(j => (j.TaskId ?? j.Request.TaskId) == id && j.State is LaunchState.Queued or LaunchState.MakingWorktree or LaunchState.Launching) == true;
 
         // ---------------- the strip ----------------
         // Every second (TickTasks) and after each change.

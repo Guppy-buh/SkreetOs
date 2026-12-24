@@ -70,7 +70,7 @@ namespace SkreetOs
             pane.ScaleChanged += p => SavePanes();
             pane.VoiceMutedChanged += p => SavePanes();
             pane.StatusActionRequested += PaneStatusAction;   // the status label's menu (MainWindow.StatusMenu.cs)
-            pane.TaskBusy = id => panes.Any(p => p.Busy && p.TaskId == id);
+            pane.TaskBusy = id => panes.Any(p => p.Busy && p.TaskId == id) || Launching(id) || WorktreeBusy(id) != null;
             WatchPaneForOrchestrator(pane);   // what agents do reaches the orchestrator's watcher (MainWindow.Orchestrator.cs)
         }
 

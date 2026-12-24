@@ -86,8 +86,8 @@ namespace SkreetOs
         public static string RepoRoot(string folder) =>
             Directory.Exists(folder ?? "") && Line(Run(folder, "rev-parse", "--show-toplevel")) is string top && top != "" ? Norm(top) : null;
 
-        // Whether the folder is part of the last commit, so a new worktree would have it.
-        public static bool InLastCommit(string folder) => Run(folder, "rev-parse", "--verify", "--quiet", "HEAD:./").Ok;
+        // Whether the folder is part of the last commit, so a new worktree would have it. null: git couldn't say.
+        public static bool? InLastCommit(string folder) => Run(folder, "ls-tree", "-d", "HEAD", "./") is { Ok: true } ? Run(folder, "rev-parse", "--verify", "--quiet", "HEAD:./").Code switch { 0 => true, 1 => false, _ => null } : null;
 
         public static string CurrentBranch(string repo) => Line(Run(repo, "symbolic-ref", "--short", "-q", "HEAD")) is string b && b != "" ? b : null;
         public static string Head(string repo) => Line(Run(repo, "rev-parse", "HEAD"));

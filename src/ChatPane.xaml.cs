@@ -375,7 +375,7 @@ namespace SkreetOs
 
         // Why nothing can be sent from here, or null. The task's worktree counts, also when this pane is in another folder: it may have
         // ended up in the project folder when the worktree went.
-        internal string FolderProblem => TaskWorktrees.Problem(TaskId) ?? (Directory.Exists(Folder) ? null : "Its folder doesn't exist any more.");
+        internal string FolderProblem => TaskWorktrees.Problem(TaskId, Folder) ?? (Directory.Exists(Folder) ? null : "Its folder doesn't exist any more.");
 
         public void SelectFramework(string newTool)
         {
